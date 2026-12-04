@@ -16,7 +16,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import auditor, closer, db, deals, hunter, net, pricing, qualifier, report
+from .. import auditor, closer, db, deals, hunter, net, notify, pricing, qualifier, report
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -1011,6 +1011,61 @@ def reports():
     cats = rows(c.execute("SELECT category, COUNT(*) n FROM messages WHERE kind='inbound' AND created_at>=? GROUP BY category", (since,)))
     return jsonify(days=days, series=_series(min(days, 180)), by_source=by_source, revenue=revenue,
                    reply_categories=cats, funnel=_funnel(), daily_summary=report.build(c))
+
+
+# ------------------------------------------------------------------ public (home page)
+# Plan prices for the SaaS. Owner can override them in config.yaml under saas.plans; the admin price
+# panel (roadmap M8) will edit the same data. Limits are not listed until they are decided.
+DEFAULT_PLANS = [
+    {"id": "starter", "name": "Starter", "price_usd": 49, "for": "One person finding their first clients"},
+    {"id": "growth", "name": "Growth", "price_usd": 149, "for": "A small agency that wants a steady pipeline", "featured": True},
+    {"id": "agency", "name": "Agency", "price_usd": 399, "for": "Teams selling several services or markets"},
+]
+_waitlist_hits: dict = {}
+EMAIL_RE = __import__("re").compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[a-zA-Z]{2,24}$")
+
+
+@bp.get("/public/plans")
+def public_plans():
+    plans = (cfg().get("saas") or {}).get("plans") or DEFAULT_PLANS
+    out = [{"id": str(p.get("id", "")), "name": str(p.get("name", "")), "price_usd": float(p.get("price_usd", 0)),
+            "for": str(p.get("for", "")), "features": [str(f) for f in p.get("features", [])][:12],
+            "featured": bool(p.get("featured"))} for p in plans][:6]
+    return jsonify(plans=out, status=(cfg().get("saas") or {}).get("status", "early_access"))
+
+
+@bp.post("/public/waitlist")
+def public_waitlist():
+    """Early-access request. CSRF-protected like every API write; 5 per IP per hour; honeypot field."""
+    d = body()
+    if d.get("company_url"):          # honeypot: hidden field, people never fill it
+        return jsonify(ok=True)
+    ip = request.remote_addr or "?"
+    t = time.time()
+    hits = [h for h in _waitlist_hits.get(ip, []) if t - h < 3600]
+    if len(hits) >= 5:
+        return jsonify(error="rate_limited", message="Too many requests. Try again in an hour."), 429
+    _waitlist_hits[ip] = hits + [t]
+    clip = lambda k, n: str(d.get(k) or "").strip()[:n]
+    email = clip("email", 254).lower()
+    if not EMAIL_RE.match(email):
+        return jsonify(error="bad_email", message="Enter a valid work email."), 400
+    plan = clip("plan", 20)
+    c = conn()
+    cur = c.execute("INSERT OR IGNORE INTO waitlist (email, name, company, website, sells, plan, ip, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                    (email, clip("name", 100), clip("company", 120), clip("website", 200), clip("sells", 500), plan, ip, iso(now())))
+    c.commit()
+    if cur.rowcount:
+        notify.owner("New early-access request", f"{clip('name', 100)} <{email}>\nCompany: {clip('company', 120)}\n"
+                     f"Website: {clip('website', 200)}\nPlan: {plan or '-'}\nSells: {clip('sells', 500)}")
+    return jsonify(ok=True)
+
+
+@bp.get("/waitlist")
+@api_login_required
+def waitlist_list():
+    return jsonify(items=rows(conn().execute(
+        "SELECT id, email, name, company, website, sells, plan, created_at FROM waitlist ORDER BY id DESC LIMIT 500")))
 
 
 # ------------------------------------------------------------------ settings

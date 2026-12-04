@@ -166,7 +166,7 @@ function SecurityTab({ first }: { first: boolean }) {
       setCur(""); setNw(""); setAgain("");
       qc.invalidateQueries({ queryKey: ["settings"] });
       refresh();
-      if (first) router.replace("/");
+      if (first) router.replace("/overview");
     },
     onError: toast.error,
   });

@@ -11,7 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 BASE = "http://127.0.0.1:43199"
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/adx-shots")
 OUT.mkdir(parents=True, exist_ok=True)
-PAGES = [("/", "Overview"), ("/today", "Today"), ("/hunter", "Lead Hunter"), ("/auditor", "Website Auditor"),
+PAGES = [("/overview", "Overview"), ("/today", "Today"), ("/hunter", "Lead Hunter"), ("/auditor", "Website Auditor"),
          ("/leads", "Leads"), ("/leads/view?id=4", "Test SaaS Startup"), ("/campaigns", "Email Campaigns"),
          ("/inbox", "Inbox"), ("/pipeline", "Sales Pipeline"), ("/proposals", "Proposals"),
          ("/proposals/edit?id=1", "Proposal for"), ("/reports", "Reports"), ("/settings?tab=integrations", "Settings"),
@@ -27,6 +27,30 @@ def watch(page, tag):
 
 with sync_playwright() as p:
     browser = p.chromium.launch()
+    # public home page, logged out, desktop + mobile
+    for vp, size in (("desktop", {"width": 1440, "height": 900}), ("mobile", {"width": 390, "height": 844})):
+        ctx = browser.new_context(viewport=size, reduced_motion="reduce")
+        page = ctx.new_page()
+        watch(page, f"home-{vp}")
+        page.goto(BASE + "/")
+        expect(page.get_by_role("heading", level=1)).to_contain_text("finds your next clients")
+        expect(page.get_by_text("$149").first).to_be_visible()
+        page.get_by_role("tab", name="Proposal").click()
+        expect(page.get_by_text("Sent only after you press Send.")).to_be_visible()
+        overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        if overflow > 1:
+            problems.append(f"home {vp}: page overflows horizontally by {overflow}px")
+        page.screenshot(path=str(OUT / f"{vp}-home.png"), full_page=True)
+        if vp == "desktop":
+            page.get_by_role("button", name="Request Growth").click()
+            expect(page.get_by_label("Plan you're interested in")).to_have_value("growth")
+            page.get_by_label("Work email").fill("nope")
+            page.get_by_role("button", name="Request early access").click()
+            expect(page.get_by_text("Enter an email like")).to_be_visible()
+            page.get_by_label("Work email").fill(f"e2e{int(time.time())}@agency.example")
+            page.get_by_role("button", name="Request early access").click()
+            expect(page.get_by_text("Request received")).to_be_visible()
+        ctx.close()
     for vp, size in (("desktop", {"width": 1440, "height": 900}), ("mobile", {"width": 390, "height": 844})):
         ctx = browser.new_context(viewport=size)
         page = ctx.new_page()

@@ -1,4 +1,5 @@
 "use client";
+import { Logo } from "@/components/logo";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -15,7 +16,7 @@ import { Switch, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 
 const NAV: { href: string; label: string; icon: typeof Gauge; badge?: "approvals" | "inbox" }[] = [
-  { href: "/", label: "Overview", icon: Gauge },
+  { href: "/overview", label: "Overview", icon: Gauge },
   { href: "/today", label: "Today", icon: CalendarCheck, badge: "approvals" },
   { href: "/hunter", label: "Lead Hunter", icon: Radar },
   { href: "/auditor", label: "Website Auditor", icon: ShieldCheck },
@@ -69,7 +70,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         "fixed inset-y-0 left-0 z-50 flex flex-col border-r border-line bg-surface transition-[width,transform] duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0",
         collapsed ? "lg:w-[60px]" : "lg:w-[232px]", "w-[260px]", mobileOpen ? "translate-x-0" : "-translate-x-full")}>
         <div className="flex h-14 items-center justify-between gap-2 border-b border-line px-3">
-          <Link href="/" className="flex items-center gap-2 overflow-hidden" aria-label="AdxLead home">
+          <Link href="/overview" className="flex items-center gap-2 overflow-hidden" aria-label="AdxLead overview">
             <Logo />
             {!collapsed && <span className="text-[15px] font-semibold tracking-[-0.01em]">AdxLead</span>}
           </Link>
@@ -91,14 +92,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 }
 
-function Logo() {
-  return (
-    <svg viewBox="0 0 28 28" className="size-7 shrink-0" aria-hidden>
-      <rect width="28" height="28" rx="7" fill="var(--color-pine)" />
-      <path d="M7 19.5 12 8h4l5 11.5h-3.4l-1-2.5h-5.2l-1 2.5H7Zm5.4-5.2h3.2L14 10.2l-1.6 4.1Z" fill="#fff" />
-    </svg>
-  );
-}
 
 function Nav({ collapsed, path }: { collapsed: boolean; path: string }) {
   const { data: counts } = useQuery({
@@ -267,7 +260,7 @@ function Notifications() {
               </Link>
             )}
             {data?.items.length ? data.items.map((n) => (
-              <Link key={n.id} href={n.lead_id ? `/leads/view?id=${n.lead_id}` : "/"} onClick={() => setOpen(false)}
+              <Link key={n.id} href={n.lead_id ? `/leads/view?id=${n.lead_id}` : "/today"} onClick={() => setOpen(false)}
                 className={cx("flex gap-2.5 border-b border-line px-4 py-2.5 last:border-0 hover:bg-sunken", n.unread && "bg-pine-tint/40")}>
                 <span className={cx("mt-1.5 size-1.5 shrink-0 rounded-full", n.unread ? "bg-pine" : "bg-transparent")} />
                 <span className="min-w-0 flex-1">

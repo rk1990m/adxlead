@@ -103,6 +103,17 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+CREATE TABLE IF NOT EXISTS waitlist (   -- early-access requests from the public home page
+    id INTEGER PRIMARY KEY,
+    email TEXT UNIQUE NOT NULL,
+    name TEXT,
+    company TEXT,
+    website TEXT,                  -- stored only, never fetched
+    sells TEXT,
+    plan TEXT,
+    ip TEXT,
+    created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS ix_messages_due ON messages(status, scheduled_at);
 CREATE INDEX IF NOT EXISTS ix_leads_status ON leads(status);
 """

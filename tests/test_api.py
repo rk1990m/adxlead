@@ -332,3 +332,31 @@ def test_each_thread_gets_its_own_db_connection(a):
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert not errors and len(seen) == 8
+
+
+def test_public_plans_default_and_no_login_needed(client):
+    r = client.get("/api/v1/public/plans")
+    assert r.status_code == 200
+    assert [p["price_usd"] for p in r.get_json()["plans"]] == [49, 149, 399]
+
+
+def test_waitlist_csrf_validation_dedupe_honeypot_and_rate_limit(client, monkeypatch):
+    sent = []
+    monkeypatch.setattr(notify, "owner", lambda subj, body, *a, **k: sent.append(body) or True)
+    api._waitlist_hits.clear()
+    csrf = client.get("/api/v1/auth/me").get_json()["csrf"]
+    post = lambda j, tok=csrf: client.post("/api/v1/public/waitlist", json=j, headers={"X-CSRF-Token": tok})
+    assert post({"email": "a@b.co"}, tok="wrong").status_code == 403
+    assert post({"email": "not-an-email"}).status_code == 400
+    assert post({"email": "Owner@Agency.example", "name": "Sam", "website": "http://127.0.0.1/admin"}).status_code == 200
+    assert post({"email": "owner@agency.example"}).status_code == 200          # duplicate: ok, stored once
+    assert post({"email": "bot@spam.example", "company_url": "x"}).status_code == 200  # honeypot: silently dropped
+    rows_ = webapp.conn().execute("SELECT email FROM waitlist").fetchall()
+    assert [r[0] for r in rows_] == ["owner@agency.example"] and len(sent) == 1
+    assert post({"email": "c@d.example"}).status_code == 200
+    assert post({"email": "e@f.example"}).status_code == 200                  # 5th counted request
+    assert post({"email": "g@h.example"}).status_code == 429                  # 5 per IP per hour
+
+
+def test_waitlist_list_needs_login(client):
+    assert client.get("/api/v1/waitlist").status_code == 401
