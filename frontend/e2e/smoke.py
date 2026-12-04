@@ -12,7 +12,7 @@ BASE = "http://127.0.0.1:43199"
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/adx-shots")
 OUT.mkdir(parents=True, exist_ok=True)
 PAGES = [("/overview", "Overview"), ("/today", "Today"), ("/hunter", "Lead Hunter"), ("/auditor", "Website Auditor"),
-         ("/leads", "Leads"), ("/leads/view?id=4", "Test SaaS Startup"), ("/campaigns", "Email Campaigns"),
+         ("/leads", "Leads"), ("/leads/view?id=4", "Test SaaS Startup"), ("/emails", "Emails"), ("/campaigns", "Campaigns"), ("/campaigns/edit?id=2", "Test SEO Studio"),
          ("/inbox", "Inbox"), ("/pipeline", "Sales Pipeline"), ("/proposals", "Proposals"),
          ("/proposals/edit?id=1", "Proposal for"), ("/reports", "Reports"), ("/settings?tab=integrations", "Settings"),
          ("/settings?tab=general", "Settings"), ("/settings?tab=security", "Settings")]
@@ -120,6 +120,24 @@ with sync_playwright() as p:
 
     page.goto(BASE + "/inbox")
     expect(page.get_by_text("Test Shopify Store").first).to_be_visible()
+
+    # campaigns: create one, filter leads by campaign, no proposals without a price list
+    page.goto(BASE + "/campaigns/edit")
+    name = f"E2E Campaign {int(time.time())}"
+    page.get_by_label("Campaign name").fill(name)
+    page.get_by_label("Offer in one or two lines").fill("Bookkeeping for small dental practices.")
+    page.get_by_role("button", name="Create campaign").click()
+    expect(page.get_by_text("Campaign created.")).to_be_visible()
+    expect(page.get_by_role("heading", level=1)).to_contain_text(name)
+    page.goto(BASE + "/campaigns")
+    expect(page.get_by_text(name)).to_be_visible()
+    page.goto(BASE + "/leads")
+    page.get_by_role("combobox", name="Campaign").select_option(label="Test SEO Studio")
+    expect(page.get_by_text("Test Physio Leeds").filter(visible=True).first).to_be_visible()
+    expect(page.get_by_text("Test Bakery").filter(visible=True)).to_have_count(0)
+    page.get_by_role("combobox", name="Campaign").select_option(label="All campaigns")
+    page.goto(BASE + "/leads/view?id=12")
+    expect(page.get_by_text("has no price list").first).to_be_visible()
     ctx.close()
     browser.close()
 

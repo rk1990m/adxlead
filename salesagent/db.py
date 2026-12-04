@@ -114,6 +114,17 @@ CREATE TABLE IF NOT EXISTS waitlist (   -- early-access requests from the public
     ip TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS campaigns (   -- one per website/offer the owner sells; leads belong to one
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',   -- active | paused
+    is_default INTEGER NOT NULL DEFAULT 0,   -- the first campaign: empty fields use the main Settings
+    pricing TEXT NOT NULL DEFAULT 'none',    -- cloudesk (built-in price list + proposals) | none
+    settings TEXT NOT NULL DEFAULT '{}',     -- JSON overrides: offer, qualifier, hunter targets, sequence, sending
+    mailbox TEXT NOT NULL DEFAULT '{}',      -- JSON; empty = main mailbox. Password stored with crypto.encrypt
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS ix_messages_due ON messages(status, scheduled_at);
 CREATE INDEX IF NOT EXISTS ix_leads_status ON leads(status);
 """
@@ -137,7 +148,16 @@ def connect(path=None):
     if path != ":memory:":
         conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn):
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(leads)")}
+    if "campaign_id" not in cols:
+        conn.execute("ALTER TABLE leads ADD COLUMN campaign_id INTEGER REFERENCES campaigns(id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_leads_campaign ON leads(campaign_id, status)")
+    conn.commit()
 
 
 def get_lead(conn, lead_id):
@@ -154,6 +174,10 @@ def add_lead(conn, **fields):
             return None
     if fields.get("email") and conn.execute("SELECT 1 FROM leads WHERE email=?", (fields["email"],)).fetchone():
         return None
+    if not fields.get("campaign_id"):
+        row = conn.execute("SELECT id FROM campaigns WHERE is_default=1").fetchone()
+        if row:
+            fields["campaign_id"] = row["id"]
     ts = now()
     fields.update(created_at=ts, updated_at=ts)
     cols = ", ".join(fields)

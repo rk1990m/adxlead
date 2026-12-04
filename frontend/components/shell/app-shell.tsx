@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3, Bell, CalendarCheck, ChevronsLeft, ChevronsRight, FileText, Gauge, Inbox, KanbanSquare, LogOut,
-  Mail, Menu, Plug, Radar, Search, Settings, ShieldCheck, Users, X,
+  Mail, Menu, Plug, Radar, Search, Settings, ShieldCheck, Users, X, Megaphone,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { ago, eventLabel, STATUS_LABEL } from "@/lib/format";
@@ -21,7 +21,8 @@ const NAV: { href: string; label: string; icon: typeof Gauge; badge?: "approvals
   { href: "/hunter", label: "Lead Hunter", icon: Radar },
   { href: "/auditor", label: "Website Auditor", icon: ShieldCheck },
   { href: "/leads", label: "Leads", icon: Users },
-  { href: "/campaigns", label: "Email Campaigns", icon: Mail },
+  { href: "/campaigns", label: "Campaigns", icon: Megaphone },
+  { href: "/emails", label: "Emails", icon: Mail },
   { href: "/inbox", label: "Inbox", icon: Inbox, badge: "inbox" },
   { href: "/pipeline", label: "Sales Pipeline", icon: KanbanSquare },
   { href: "/proposals", label: "Proposals", icon: FileText },

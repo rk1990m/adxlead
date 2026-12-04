@@ -24,9 +24,20 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 | Settings | `settings_store.py`, `crypto.py` | Keys (encrypted) + business settings saved from the dashboard (DB overrides .env / config.yaml) |
 | Network | `net.py` | `fetch_page` = SSRF-guarded fetch for untrusted URLs |
 
+## Campaigns (one per website/offer)
+- Table `campaigns`; every lead has `campaign_id`. The default campaign is created from Settings on first start
+  (`campaigns.ensure_default`) and its empty fields use the main Settings. Other campaigns inherit only the
+  sender name and postal address - never the main offer's company, title, facts, booking link or ideal customer.
+- Agents call `campaigns.for_lead(conn, cfg, lead)` before working on a lead; Hunter runs each active campaign
+  with its own targets (`hunter.run`), a source runs for a non-default campaign only if that campaign sets it up.
+- `pricing='cloudesk'` = Cloudesk Work price list + proposal builder; `none` = no proposals (`deals.NoPriceList`)
+  and no Cloudesk Work wording in emails (`writer.GENERIC_*`, audit page uses the campaign's pitch).
+- A campaign may have its own mailbox (password via `crypto.encrypt`); own mailboxes have their own daily cap and
+  inbox; campaigns on the main mailbox share the main limit. Paused campaign: no searches, no cold emails.
+
 ## Commands
 ```bash
-python -m salesagent find            # Hunter + Auditor + Qualifier (cron: daily)
+python -m salesagent find            # Hunter + Auditor + Qualifier (cron: daily, every active campaign)
 python -m salesagent work            # inbox + deals + sequence + send (cron: every 15 min)
 python -m salesagent audit acme.com  # audit one domain
 python -m salesagent propose 42 --role full-stack-developer:2 --package growth --billing monthly --notes "..." [--send]

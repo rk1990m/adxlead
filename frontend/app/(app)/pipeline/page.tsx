@@ -1,4 +1,6 @@
 "use client";
+import { CampaignFilter } from "@/components/campaign-select";
+import { useCampaignFilter } from "@/lib/hooks";
 import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -24,8 +26,9 @@ export default function PipelinePage() {
   const [active, setActive] = useState<Card | null>(null);
   const [mobileStage, setMobileStage] = useState("interested");
   const dq = useDebounced(q);
-  const key = ["pipeline", dq];
-  const { data, isLoading, error, refetch } = useQuery({ queryKey: key, queryFn: () => api.get<{ columns: Column[] }>(`/pipeline?q=${encodeURIComponent(dq)}`), refetchInterval: 60_000 });
+  const [campaign] = useCampaignFilter();
+  const key = ["pipeline", dq, campaign];
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: key, queryFn: () => api.get<{ columns: Column[] }>(`/pipeline?q=${encodeURIComponent(dq)}&campaign=${campaign}`), refetchInterval: 60_000 });
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
 
   const move = useMutation({
@@ -70,7 +73,8 @@ export default function PipelinePage() {
   return (
     <>
       <PageHeader title="Sales Pipeline" description="Drag a lead to another stage to update it. Stages the agent manages itself (like Contacted) can't be dropped into."
-        actions={<div className="flex w-full gap-2 sm:w-auto">
+        actions={<div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          <CampaignFilter />
           <div className="min-w-0 flex-1 sm:w-48 sm:flex-none"><Input aria-label="Search pipeline" placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
           <div className="shrink-0"><Select aria-label="Source" value={source} onChange={(e) => setSource(e.target.value)}>
             <option value="">All sources</option>{Object.entries(SOURCE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}

@@ -1,6 +1,9 @@
 "use client";
+import { CampaignPicker } from "@/components/campaign-select";
+import { useCampaignFilter } from "@/lib/hooks";
+import type { Campaign } from "@/lib/campaigns";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Briefcase, Building2, MapPin, Newspaper, Search, Star, Upload } from "lucide-react";
 import { api } from "@/lib/api";
@@ -33,23 +36,31 @@ export default function HunterPage() {
   const [jobId, setJobId] = useState<string | null>(null);
   const job = useJob(jobId, [["leads"], ["hunter-recent"], ["jobs"]]);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [filterCampaign] = useCampaignFilter();
+  const [campaignId, setCampaignId] = useState("");
+  const camps = useQuery({ queryKey: ["campaigns"], queryFn: () => api.get<{ items: Campaign[] }>("/campaigns") });
+  const chosen = camps.data?.items.find((c) => String(c.id) === campaignId) || camps.data?.items.find((c) => (filterCampaign ? String(c.id) === filterCampaign : c.is_default));
+  useEffect(() => { setNiches(null); setCities(null); setTerms(null); }, [chosen?.id]);
+  const hs = chosen?.settings.hunter || {};
+  const useMain = !chosen || chosen.is_default;
+  const pick = (own: string[] | undefined, main: string[] | undefined) => (own?.length ? own : useMain ? main || [] : []);
 
-  const nichesV = niches ?? (meta?.defaults.niches || []).join(", ");
-  const citiesV = cities ?? (meta?.defaults.cities || []).join("\n");
-  const termsV = terms ?? (meta?.defaults.search_terms || []).join(", ");
+  const nichesV = niches ?? pick(hs.maps?.niches, meta?.defaults.niches).join(", ");
+  const citiesV = cities ?? pick(hs.maps?.cities, meta?.defaults.cities).join("\n");
+  const termsV = terms ?? pick(hs.job_boards?.search_terms, meta?.defaults.search_terms).join(", ");
 
   const recent = useQuery({ queryKey: ["hunter-recent"], queryFn: () => api.get<{ items: Lead[]; total: number }>("/leads?sort=newest&page_size=15") });
   const jobs = useQuery({ queryKey: ["jobs"], queryFn: () => api.get<{ items: Job[] }>("/jobs"), refetchInterval: job?.status === "running" ? 3000 : false });
 
   const run = useMutation({
     mutationFn: () => api.post<{ job: Job }>("/hunter/run", {
-      sources, niches: lines(nichesV), cities: lines(citiesV), search_terms: lines(termsV), audit,
+      sources, niches: lines(nichesV), cities: lines(citiesV), search_terms: lines(termsV), audit, campaign_id: chosen?.id,
     }),
     onSuccess: (r) => { setJobId(r.job.id); toast.success("Searching. You can leave this page; it keeps running."); },
     onError: toast.error,
   });
   const upload = useMutation({
-    mutationFn: (file: File) => { const f = new FormData(); f.append("file", file); return api.upload<{ added: number; duplicates: number; skipped: number }>("/hunter/import", f); },
+    mutationFn: (file: File) => { const f = new FormData(); f.append("file", file); if (chosen) f.append("campaign_id", String(chosen.id)); return api.upload<{ added: number; duplicates: number; skipped: number }>("/hunter/import", f); },
     onSuccess: (r) => {
       toast.success(`Imported ${r.added} leads${r.duplicates ? `, ${r.duplicates} already existed` : ""}${r.skipped ? `, ${r.skipped} rows skipped` : ""}.`);
       qc.invalidateQueries({ queryKey: ["hunter-recent"] });
@@ -65,6 +76,10 @@ export default function HunterPage() {
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-6">
           <Panel title="Where to look">
+            {(camps.data?.items.length || 0) > 1 && (
+              <div className="mb-4 max-w-sm"><CampaignPicker id="hunt-campaign" value={chosen ? String(chosen.id) : ""} onChange={setCampaignId} />
+                <p className="mt-1 text-[12.5px] text-muted">New leads join this campaign. The fields below start from its targets.</p></div>
+            )}
             <div className="grid gap-2 sm:grid-cols-2">
               {SOURCES.map((s) => {
                 const on = sources.includes(s.id);
@@ -110,7 +125,7 @@ export default function HunterPage() {
 
         <div className="space-y-6">
           <Panel title="Import a CSV">
-            <p className="text-[13px] text-muted">Columns we understand: company, website, email, phone, contact name, city, country. Duplicates are skipped.</p>
+            <p className="text-[13px] text-muted">Columns we understand: company, website, email, phone, contact name, city, country. Duplicates are skipped.{(camps.data?.items.length || 0) > 1 && chosen ? ` Rows join ${chosen.name}.` : ""}</p>
             <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
               onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = ""; }} />
             <Button className="mt-3 w-full" icon={<Upload className="size-4" />} loading={upload.isPending} onClick={() => fileRef.current?.click()}>Choose CSV file</Button>

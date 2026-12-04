@@ -13,7 +13,7 @@ import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from . import db, llm, net, notify, pricing
+from . import campaigns, db, llm, net, notify, pricing
 from .config import env
 from .schedule import iso, parse
 from .writer import short_signature
@@ -52,10 +52,17 @@ Return {{"scope": "bullet points as plain text lines starting with - "}}""",
     return "\n".join(lines)
 
 
+class NoPriceList(ValueError):
+    """The lead's campaign has no built-in price list, so the proposal builder can't price it."""
+
+
 def create_proposal(conn, lead_id, roles, cfg, package=None, billing=None, notes="", partner_code=False,
                     extra_discount_percent=0):
-    dcfg = cfg.get("deals", {})
     lead = db.get_lead(conn, lead_id)
+    cfg = campaigns.for_lead(conn, cfg, lead)
+    if not campaigns.uses_cloudesk_pricing(cfg):
+        raise NoPriceList(f"The campaign {cfg['_campaign']['name']!r} has no price list. Send your own quote by email.")
+    dcfg = cfg.get("deals", {})
     q = pricing.quote(roles, package or dcfg.get("default_package", "growth"),
                       billing or dcfg.get("default_billing", "monthly"), new_client=True,
                       partner_code=partner_code, extra_discount_percent=extra_discount_percent,
@@ -131,6 +138,7 @@ This offer is valid until {q['valid_until']}. Happy to answer any questions."""
 def send_proposal(conn, deal_id, cfg, http_post=None):
     deal = get_deal(conn, deal_id)
     lead = db.get_lead(conn, deal["lead_id"])
+    cfg = campaigns.for_lead(conn, cfg, lead)
     link_id, url = create_payment_link(deal, lead, cfg, http_post)
     subject, body = proposal_email(deal, lead, cfg, url)
     db.add_message(conn, lead["id"], "proposal", subject, body, status="approved")
@@ -151,6 +159,7 @@ def payment_status(link_id, http_get=None):
 
 def mark_won(conn, deal, cfg, how="Razorpay payment"):
     lead = db.get_lead(conn, deal["lead_id"])
+    cfg = campaigns.for_lead(conn, cfg, lead)
     conn.execute("UPDATE deals SET status='paid', paid_at=? WHERE id=?", (db.now(), deal["id"]))
     conn.commit()
     db.set_status(conn, lead["id"], "won", how)
@@ -185,12 +194,13 @@ def tick(conn, cfg, now=None, http_get=None):
         n = deal["followups_sent"]
         if n < len(days) and now >= parse(deal["sent_at"]) + timedelta(days=days[n]) and not db.autopilot_paused(conn):
             lead = db.get_lead(conn, deal["lead_id"])
+            lcfg = campaigns.for_lead(conn, cfg, lead)
             first = (lead["contact_name"] or "").split()
             text = ("Just checking you saw the proposal - happy to adjust anything." if n == 0 else
                     f"Quick reminder that the proposal is valid until {deal['quote']['valid_until']}. "
                     "If the timing isn't right, just let me know.")
-            body = f"{'Hi ' + first[0] + ',' if first else 'Hi,'}\n\n{text}\n\n{proposal_url(deal)}" + short_signature(cfg["offer"])
-            db.add_message(conn, lead["id"], "proposal", f"Re: Your {cfg['offer']['company']} proposal", body,
+            body = f"{'Hi ' + first[0] + ',' if first else 'Hi,'}\n\n{text}\n\n{proposal_url(deal)}" + short_signature(lcfg["offer"])
+            db.add_message(conn, lead["id"], "proposal", f"Re: Your {lcfg['offer']['company']} proposal", body,
                            status="approved", step=n + 1)
             conn.execute("UPDATE deals SET followups_sent=? WHERE id=?", (n + 1, deal["id"]))
             conn.commit()

@@ -1,4 +1,6 @@
 "use client";
+import { CampaignFilter, CampaignPicker } from "@/components/campaign-select";
+import { useCampaignFilter } from "@/lib/hooks";
 import Link from "next/link";
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -33,9 +35,11 @@ function LeadsView() {
   const [jobId, setJobId] = useState<string | null>(null);
   const job = useJob(jobId, [["leads"]]);
   const dq = useDebounced(q);
+  const [campaign] = useCampaignFilter();
 
   const filters = new URLSearchParams();
   if (dq) filters.set("q", dq);
+  if (campaign) filters.set("campaign", campaign);
   if (status) filters.set("status", status);
   if (source) filters.set("source", source);
   if (minScore) filters.set("min_score", minScore);
@@ -75,6 +79,7 @@ function LeadsView() {
       <Panel pad={false}>
         <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
           <Input aria-label="Search" placeholder="Search company, email, city…" value={q} onChange={(e) => setQ(e.target.value)} className="w-full sm:w-64" />
+          <CampaignFilter />
           <Select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)} className="w-auto">
             <option value="">All statuses</option>
             {(meta?.statuses || []).map((s) => <option key={s} value={s}>{STATUS_LABEL[s] || s}</option>)}
@@ -128,7 +133,9 @@ function AddLeadDialog({ open, onClose }: { open: boolean; onClose: () => void }
   const qc = useQueryClient();
   const toast = useToast();
   const router = useRouter();
-  const [f, setF] = useState({ company: "", website: "", email: "", contact_name: "", city: "" });
+  const [f, setF] = useState({ company: "", website: "", email: "", contact_name: "", city: "", campaign_id: "" });
+  const [filterCampaign] = useCampaignFilter();
+  useEffect(() => { if (open) setF((x) => ({ ...x, campaign_id: filterCampaign })); }, [open, filterCampaign]);
   const [err, setErr] = useState<{ msg: string; leadId?: number } | null>(null);
   const m = useMutation({
     mutationFn: () => api.post<{ lead: Lead }>("/leads", f),
@@ -136,7 +143,7 @@ function AddLeadDialog({ open, onClose }: { open: boolean; onClose: () => void }
       toast.success(`${r.lead.company} added.`);
       qc.invalidateQueries({ queryKey: ["leads"] });
       onClose();
-      setF({ company: "", website: "", email: "", contact_name: "", city: "" });
+      setF({ company: "", website: "", email: "", contact_name: "", city: "", campaign_id: "" });
       router.push(`/leads/view?id=${r.lead.id}`);
     },
     onError: (e) => setErr({ msg: e.message, leadId: e instanceof ApiError ? (e.data.lead_id as number | undefined) : undefined }),
@@ -147,6 +154,7 @@ function AddLeadDialog({ open, onClose }: { open: boolean; onClose: () => void }
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={m.isPending} disabled={!f.company && !f.website} onClick={() => m.mutate()}>Add lead</Button></>}>
       <div className="space-y-3">
         <Field label="Company" htmlFor="c"><Input id="c" value={f.company} onChange={set("company")} /></Field>
+        <CampaignPicker id="add-campaign" value={f.campaign_id} onChange={(v) => setF({ ...f, campaign_id: v })} />
         <Field label="Website" htmlFor="w" hint="We'll audit it and look for contact emails."><Input id="w" placeholder="acme.com" value={f.website} onChange={set("website")} /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Contact name" htmlFor="n"><Input id="n" value={f.contact_name} onChange={set("contact_name")} /></Field>

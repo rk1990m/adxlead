@@ -9,7 +9,7 @@ import re
 
 from bs4 import BeautifulSoup
 
-from . import db, llm, net
+from . import campaigns, db, llm, net
 from .sources.jobboards import is_recruiter
 
 log = logging.getLogger(__name__)
@@ -57,7 +57,7 @@ def first_name_from_email(email):
 def ask_claude(lead, text, cfg):
     prompt = f"""You qualify B2B leads for {cfg['offer']['company']}: {cfg['offer']['one_liner']}
 
-Ideal customer: {cfg.get('qualifier', {}).get('ideal_customer', '')}
+Ideal customer: {cfg.get('qualifier', {}).get('ideal_customer') or 'a business that would plausibly buy what we offer'}
 
 Lead: {lead['company']} | source: {lead['source']} | signal: {lead['signal'] or ''}
 Website text:
@@ -71,6 +71,7 @@ Return {{"fit": true/false, "reason": "one short sentence", "contact_name": "Ful
 
 
 def qualify_lead(conn, lead, cfg):
+    cfg = campaigns.for_lead(conn, cfg, lead)
     qcfg = cfg.get("qualifier", {})
     reasons = []
     if not lead["email"]:

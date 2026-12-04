@@ -106,6 +106,7 @@ export type Lead = {
   audit_views: number;
   audit_token?: string | null;
   fit_reason?: string | null;
+  campaign_id?: number | null;
   created_at: string;
   updated_at: string;
 };
@@ -177,4 +178,7 @@ export type Meta = {
   max_extra_discount: number;
   defaults: { niches: string[]; cities: string[]; search_terms: string[] };
   public_base_url: string;
+  campaigns: CampaignInfo[];
 };
+
+export type CampaignInfo = { id: number; name: string; status: "active" | "paused"; is_default: boolean; pricing: "cloudesk" | "none" };

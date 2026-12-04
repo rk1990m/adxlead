@@ -1,4 +1,5 @@
 "use client";
+import { useMeta } from "@/lib/hooks";
 import Link from "next/link";
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -36,6 +37,8 @@ function LeadView() {
     onError: toast.error,
   });
   const status = useMutation({ mutationFn: (s: string) => api.patch(`/leads/${id}`, { status: s }), onSuccess: () => { refresh(); toast.success("Status updated."); }, onError: toast.error });
+  const { data: meta } = useMeta();
+  const move = useMutation({ mutationFn: (cid: string) => api.patch(`/leads/${id}`, { campaign_id: Number(cid) }), onSuccess: () => { refresh(); toast.success("Moved to the other campaign."); }, onError: toast.error });
   const del = useMutation({ mutationFn: () => api.del(`/leads/${id}`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["leads"] }); toast.success("Lead deleted."); router.push("/leads"); }, onError: toast.error });
 
   if (!id) return <EmptyState title="No lead selected" action={<Link href="/leads"><Button>Back to leads</Button></Link>} />;
@@ -43,6 +46,10 @@ function LeadView() {
   if (isLoading || !data) return <SkeletonRows rows={10} />;
   const { lead } = data;
   const inbound = data.messages.filter((m) => m.kind === "inbound");
+  const camps = meta?.campaigns || [];
+  const camp = camps.find((c) => c.id === lead.campaign_id) || camps.find((c) => c.is_default);
+  const canPropose = !camp || camp.pricing === "cloudesk";
+  const movable = ["new", "audited", "ready", "disqualified", "lost", "nurture", "skipped"].includes(lead.status);
   const outgoing = data.messages.filter((m) => m.kind !== "inbound");
   const stageIdx = STAGE_FLOW.indexOf(lead.status);
 
@@ -63,8 +70,9 @@ function LeadView() {
         <div className="flex flex-wrap gap-2">
           {lead.website && <Button icon={<RefreshCcw className="size-4" />} loading={audit.isPending} onClick={() => audit.mutate()}>{data.audit ? "Re-run audit" : "Run audit"}</Button>}
           {lead.status === "audited" && <Button icon={<Sparkles className="size-4" />} loading={qualify.isPending} onClick={() => qualify.mutate()}>Qualify</Button>}
-          {["replied", "interested", "meeting_booked", "proposal_sent"].includes(lead.status) &&
-            <Link href={`/proposals/edit?lead=${lead.id}`}><Button variant="primary" icon={<FileText className="size-4" />}>Create proposal</Button></Link>}
+          {["replied", "interested", "meeting_booked", "proposal_sent"].includes(lead.status) && (canPropose
+            ? <Link href={`/proposals/edit?lead=${lead.id}`}><Button variant="primary" icon={<FileText className="size-4" />}>Create proposal</Button></Link>
+            : <span className="self-center text-[12.5px] text-muted" title="This campaign has no price list">Send your quote by email ({camp?.name} has no price list)</span>)}
           <Select aria-label="Move to stage" className="w-auto" value="" onChange={async (e) => {
             const s = e.target.value;
             if (!s) return;
@@ -106,6 +114,15 @@ function LeadView() {
                 <dt className="text-muted">Location</dt><dd>{[lead.city, lead.country].filter(Boolean).join(", ") || "–"}</dd>
                 <dt className="text-muted">Lead score</dt><dd><ScorePill score={lead.score} /></dd>
                 <dt className="text-muted">Found</dt><dd>{dateTime(lead.created_at)}</dd>
+                {camps.length > 1 && <>
+                  <dt className="self-center text-muted">Campaign</dt>
+                  <dd>{movable ? (
+                    <Select aria-label="Campaign" value={String(camp?.id ?? "")} disabled={move.isPending} className="h-8 text-[13px]"
+                      onChange={async (e) => { const v = e.target.value; const to = camps.find((c) => String(c.id) === v);
+                        if (to && await confirm({ title: `Move to ${to.name}?`, body: "Future emails for this lead will speak for that business.", confirm: "Move" })) move.mutate(v); }}>
+                      {camps.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </Select>) : <span title="In a conversation: can't move now">{camp?.name}</span>}</dd>
+                </>}
               </dl>
             </Panel>
             <Panel title="Why they're a lead">

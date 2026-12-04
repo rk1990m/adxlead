@@ -7,7 +7,7 @@ import logging
 import sys
 from contextlib import contextmanager
 
-from . import auditor, closer, db, deals, hunter, mailer, qualifier, report, sequencer, settings_store
+from . import campaigns, auditor, closer, db, deals, hunter, mailer, qualifier, report, sequencer, settings_store
 from .config import ROOT, load_config
 
 SOURCES = ["maps", "job_boards", "hiring", "funding", "agency_reviews"]
@@ -73,6 +73,7 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     h = sub.add_parser("hunt", help="Agent 1: find new leads")
     h.add_argument("--source", action="append", choices=SOURCES)
+    h.add_argument("--campaign", type=int, help="only this campaign id")
     a = sub.add_parser("audit", help="Agent 2: audit websites (or one domain)")
     a.add_argument("domain", nargs="?")
     sub.add_parser("qualify", help="Agent 3: qualify audited leads")
@@ -106,9 +107,10 @@ def main(argv=None):
     settings_store.migrate_plaintext(conn)
     settings_store.apply_env(conn)
     cfg = settings_store.apply_config(conn, load_config(args.config))
+    campaigns.ensure_default(conn, cfg)
     out = None
     if args.cmd == "hunt":
-        out = {"new_leads": hunter.run(conn, cfg, only=args.source)}
+        out = {"new_leads": hunter.run(conn, cfg, only=args.source, campaign_id=args.campaign)}
     elif args.cmd == "audit":
         if args.domain:
             from . import net

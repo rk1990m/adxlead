@@ -1,4 +1,6 @@
 "use client";
+import { CampaignFilter } from "@/components/campaign-select";
+import { useCampaignFilter } from "@/lib/hooks";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,13 +24,14 @@ const BOXES: { id: string; label: string }[] = [
 export default function InboxPage() {
   const [box, setBox] = useState("all");
   const [openId, setOpenId] = useState<number | null>(null);
-  const counts = useQuery({ queryKey: ["inbox", "counts"], queryFn: () => api.get<Record<string, number>>("/inbox/counts"), refetchInterval: 60_000 });
-  const list = useQuery({ queryKey: ["inbox", box], queryFn: () => api.get<{ items: Conv[] }>(`/inbox?box=${box}`), refetchInterval: 60_000 });
-  useEffect(() => { setOpenId(null); }, [box]);
+  const [campaign] = useCampaignFilter();
+  const counts = useQuery({ queryKey: ["inbox", "counts", campaign], queryFn: () => api.get<Record<string, number>>(`/inbox/counts?campaign=${campaign}`), refetchInterval: 60_000 });
+  const list = useQuery({ queryKey: ["inbox", box, campaign], queryFn: () => api.get<{ items: Conv[] }>(`/inbox?box=${box}&campaign=${campaign}`), refetchInterval: 60_000 });
+  useEffect(() => { setOpenId(null); }, [box, campaign]);
 
   return (
     <>
-      <PageHeader title="Inbox" description="Every reply, sorted by the agent. Sensitive or unclear replies wait for your approval; nothing unapproved is sent in that case." />
+      <PageHeader title="Inbox" description="Every reply, sorted by the agent. Sensitive or unclear replies wait for your approval; nothing unapproved is sent in that case." actions={<CampaignFilter />} />
       <div className="md:hidden mb-3">
         <Select aria-label="Folder" value={box} onChange={(e) => setBox(e.target.value)}>
           {BOXES.map((b) => <option key={b.id} value={b.id}>{b.label} ({counts.data?.[b.id] ?? 0})</option>)}

@@ -16,7 +16,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import auditor, closer, db, deals, hunter, net, notify, pricing, qualifier, report
+from .. import auditor, campaigns, closer, crypto, db, deals, hunter, net, notify, pricing, qualifier, report
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -193,6 +193,7 @@ def meta():
         defaults={"niches": c["hunter"]["maps"].get("niches", []), "cities": c["hunter"]["maps"].get("cities", []),
                   "search_terms": c["hunter"].get("job_boards", {}).get("search_terms", [])},
         public_base_url=env("PUBLIC_BASE_URL"),
+        campaigns=[campaigns.info(x) for x in campaigns.all_campaigns(conn())],
     )
 
 
@@ -335,6 +336,9 @@ def _lead_filters(args):
         if vals:
             where.append(f"{key} IN ({','.join('?' * len(vals))})")
             params += vals
+    if args.get("campaign"):
+        where.append("campaign_id = ?")
+        params.append(int(args["campaign"]))
     if args.get("min_score"):
         where.append("COALESCE(score,0) >= ?")
         params.append(int(args["min_score"]))
@@ -355,7 +359,7 @@ def leads_list():
     total = conn().execute(f"SELECT COUNT(*) FROM leads WHERE {where}", params).fetchone()[0]
     items = rows(conn().execute(
         f"SELECT id, source, company, website, domain, email, contact_name, contact_role, phone, city, country, niche, "
-        f"signal, status, score, seq_step, audit_views, created_at, updated_at FROM leads WHERE {where} ORDER BY {order} "
+        f"signal, status, score, seq_step, audit_views, campaign_id, created_at, updated_at FROM leads WHERE {where} ORDER BY {order} "
         f"LIMIT ? OFFSET ?", (*params, size, (page - 1) * size)))
     return jsonify(items=items, total=total, page=page, page_size=size)
 
@@ -410,6 +414,14 @@ def lead_update(lead_id):
         fields["domain"] = net.domain_of(fields["website"])
     if fields:
         db.update_lead(c, lead_id, **fields)
+    if data.get("campaign_id") and int(data["campaign_id"]) != lead["campaign_id"]:
+        target = campaigns.get(c, int(data["campaign_id"]))
+        if not target:
+            return jsonify(error="bad_campaign", message="That campaign doesn't exist."), 400
+        if lead["status"] not in MOVABLE:
+            return jsonify(error="in_conversation", message="This lead is in a conversation. Finish it before moving it to another campaign."), 409
+        db.update_lead(c, lead_id, campaign_id=target["id"])
+        db.log_event(c, lead_id, "campaign_moved", target["name"])
     status = data.get("status")
     if status:
         if status not in db.STATUSES:
@@ -443,6 +455,16 @@ def lead_delete(lead_id):
     return jsonify(ok=True)
 
 
+def _campaign_arg(v):
+    """None = default campaign, False = unknown id, else the id."""
+    if v in (None, "", 0, "0"):
+        return None
+    try:
+        return int(v) if campaigns.get(conn(), int(v)) else False
+    except (TypeError, ValueError):
+        return False
+
+
 @bp.post("/leads")
 @api_login_required
 def lead_create():
@@ -457,9 +479,12 @@ def lead_create():
                          (domain, email)).fetchone()
     if dup:
         return jsonify(error="duplicate", message=f"Already in your leads as {dup['company']}.", lead_id=dup["id"]), 409
+    cid = _campaign_arg(data.get("campaign_id"))
+    if cid is False:
+        return jsonify(error="bad_campaign", message="That campaign doesn't exist."), 400
     lid = db.add_lead(conn(), source="manual", company=company or domain, website=website, domain=domain, email=email,
                       contact_name=data.get("contact_name"), city=data.get("city"), country=data.get("country"),
-                      signal="Added by hand")
+                      signal="Added by hand", campaign_id=cid)
     if not lid:
         return jsonify(error="duplicate", message="This lead already exists."), 409
     return jsonify(lead=dict(db.get_lead(conn(), lid))), 201
@@ -563,7 +588,13 @@ def hunter_run():
     sources = [s for s in data.get("sources", []) if s in ("maps", "job_boards", "hiring", "funding", "agency_reviews")]
     if not sources:
         return jsonify(error="no_sources", message="Pick at least one source."), 400
-    conf = cfg()
+    cid = _campaign_arg(data.get("campaign_id"))
+    if cid is False:
+        return jsonify(error="bad_campaign", message="That campaign doesn't exist."), 400
+    camp = campaigns.get(conn(), cid or campaigns.default_id(conn()))
+    conf = campaigns.merged(cfg(), camp) if camp else cfg()
+    for key in ("maps", "job_boards"):
+        conf["hunter"].setdefault(key, {})
     if data.get("niches"):
         conf["hunter"]["maps"]["niches"] = [str(x).strip() for x in data["niches"] if str(x).strip()][:20]
     if data.get("cities"):
@@ -578,7 +609,7 @@ def hunter_run():
     def work(progress):
         c = db.connect(path)
         progress("Searching " + ", ".join(sources))
-        added = hunter.run(c, conf, only=sources)
+        added = hunter._run_one(c, conf, sources, camp["id"] if camp else None)
         out = {"new_leads": added}
         if auto and added:
             progress(f"Auditing {added} new leads")
@@ -587,7 +618,7 @@ def hunter_run():
             out["ready"] = qualifier.run(c, conf, limit=300)
         return out
 
-    job = start_job("hunt", "Find leads: " + ", ".join(sources), work)
+    job = start_job("hunt", (f"{camp['name']}: " if camp and len(campaigns.all_campaigns(conn())) > 1 else "") + "Find leads: " + ", ".join(sources), work)
     if not job:
         return jsonify(error="busy", message="A lead search is already running."), 409
     return jsonify(job=job), 202
@@ -619,6 +650,9 @@ def hunter_import():
     data = f.read(5 * 1024 * 1024 + 1)
     if len(data) > 5 * 1024 * 1024:
         return jsonify(error="too_large", message="CSV must be under 5 MB."), 400
+    cid = _campaign_arg(request.form.get("campaign_id"))
+    if cid is False:
+        return jsonify(error="bad_campaign", message="That campaign doesn't exist."), 400
     added = dup = bad = 0
     for row in _import_rows(data.decode("utf-8-sig", "replace")):
         website = net.normalize_url(row["website"]) if row["website"] else None
@@ -632,7 +666,7 @@ def hunter_import():
         lid = db.add_lead(conn(), source="import", company=company, website=website, domain=domain,
                           email=(row["email"] or "").lower() or None, phone=row["phone"],
                           contact_name=row["contact_name"], city=row["city"], country=row["country"],
-                          signal=f"Imported from {f.filename}"[:200])
+                          signal=f"Imported from {f.filename}"[:200], campaign_id=cid)
         if lid:
             added += 1
         else:
@@ -696,6 +730,13 @@ def audits_list():
 
 
 # ------------------------------------------------------------------ inbox + messages
+def _camp_param():
+    try:
+        return int(request.args.get("campaign") or 0)
+    except ValueError:
+        return 0
+
+
 @bp.get("/inbox")
 @api_login_required
 def inbox():
@@ -705,8 +746,8 @@ def inbox():
     c = conn()
     convs = []
     for r in c.execute("SELECT l.id AS lead_id, l.company, l.email, l.contact_name, l.status, MAX(m.id) AS last_id "
-                       "FROM messages m JOIN leads l ON l.id=m.lead_id WHERE m.kind='inbound' "
-                       "GROUP BY l.id ORDER BY last_id DESC LIMIT 300"):
+                       "FROM messages m JOIN leads l ON l.id=m.lead_id WHERE m.kind='inbound' AND (? = 0 OR l.campaign_id = ?) "
+                       "GROUP BY l.id ORDER BY last_id DESC LIMIT 300", (_camp_param(), _camp_param())):
         last = c.execute("SELECT * FROM messages WHERE id=?", (r["last_id"],)).fetchone()
         pending = c.execute("SELECT id, status, note FROM messages WHERE lead_id=? AND kind='reply' AND "
                             "status IN ('escalated','draft','approved') ORDER BY id DESC LIMIT 1", (r["lead_id"],)).fetchone()
@@ -726,8 +767,10 @@ def inbox():
 @api_login_required
 def inbox_counts():
     c = conn()
-    out = {"approval": c.execute("SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='reply' AND status IN ('escalated','draft')").fetchone()[0]}
-    latest = c.execute("SELECT m.category FROM messages m WHERE m.id IN (SELECT MAX(id) FROM messages WHERE kind='inbound' GROUP BY lead_id)").fetchall()
+    cp = _camp_param()
+    inc = "(? = 0 OR lead_id IN (SELECT id FROM leads WHERE campaign_id = ?))"
+    out = {"approval": c.execute(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='reply' AND status IN ('escalated','draft') AND {inc}", (cp, cp)).fetchone()[0]}
+    latest = c.execute(f"SELECT m.category FROM messages m WHERE m.id IN (SELECT MAX(id) FROM messages WHERE kind='inbound' AND {inc} GROUP BY lead_id)", (cp, cp)).fetchall()
     cats = [r[0] for r in latest]
     out["all"] = len(cats)
     for k, v in INBOX_BOXES.items():
@@ -785,33 +828,46 @@ def reply_create(lead_id):
 @bp.get("/campaign")
 @api_login_required
 def campaign():
+    """Email numbers for one campaign (?campaign=id) or all of them."""
     c = conn()
-    one = lambda sql, p=(): c.execute(sql, p).fetchone()[0]
+    cp = _camp_param()
+    camp = campaigns.get(c, cp) if cp else None
+    if cp and not camp:
+        abort(404)
+    ins = " AND lead_id IN (SELECT id FROM leads WHERE campaign_id=?)" if cp else ""
+    lw = " AND campaign_id=?" if cp else ""
+    p = (cp,) if cp else ()
+    one = lambda sql, params=(): c.execute(sql, (*params, *p)).fetchone()[0]
     steps = []
     for step, label in ((1, "Email 1 (audit)"), (2, "Follow-up 1"), (3, "Follow-up 2"), (4, "Breakup"), (5, "Check-in")):
-        sent = one("SELECT COUNT(*) FROM messages WHERE step=? AND kind IN ('first','followup','nurture') AND status='sent'", (step,))
+        sent = one(f"SELECT COUNT(*) FROM messages WHERE step=? AND kind IN ('first','followup','nurture') AND status='sent'{ins}", (step,))
         steps.append({"step": step, "label": label, "sent": sent,
-                      "queued": one("SELECT COUNT(*) FROM messages WHERE step=? AND kind IN ('first','followup','nurture') "
-                                    "AND status IN ('approved','draft')", (step,))})
-    recipients = one("SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='first'")
+                      "queued": one(f"SELECT COUNT(*) FROM messages WHERE step=? AND kind IN ('first','followup','nurture') "
+                                    f"AND status IN ('approved','draft'){ins}", (step,))})
     stats = {
-        "recipients": recipients,
-        "sent": one("SELECT COUNT(*) FROM messages WHERE status='sent' AND kind IN ('first','followup','nurture')"),
-        "bounced": one("SELECT COUNT(*) FROM leads WHERE status='bounced'"),
-        "replies": one("SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='inbound'"),
-        "unsubscribed": one("SELECT COUNT(*) FROM leads WHERE status='unsubscribed'"),
-        "interested": one("SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='inbound' AND category='interested'"),
-        "in_sequence": one("SELECT COUNT(*) FROM leads WHERE status='in_sequence'"),
+        "recipients": one(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='first'{ins}"),
+        "sent": one(f"SELECT COUNT(*) FROM messages WHERE status='sent' AND kind IN ('first','followup','nurture'){ins}"),
+        "bounced": one(f"SELECT COUNT(*) FROM leads WHERE status='bounced'{lw}"),
+        "replies": one(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='inbound'{ins}"),
+        "unsubscribed": one(f"SELECT COUNT(*) FROM leads WHERE status='unsubscribed'{lw}"),
+        "interested": one(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='inbound' AND category='interested'{ins}"),
+        "in_sequence": one(f"SELECT COUNT(*) FROM leads WHERE status='in_sequence'{lw}"),
     }
     stats["delivered"] = max(stats["sent"] - stats["bounced"], 0)
     from .. import mailer
-    sc = cfg().get("sending", {})
+    conf = campaigns.merged(cfg(), camp) if camp else cfg()
+    key = ((campaigns.mailbox(camp) or {}).get("key", "main") if camp else None) if campaigns.all_campaigns(c) else None
+    cap_conf = conf if key not in (None, "main") else cfg()
+    sc = conf.get("sending", {})
+    qw = "m.status IN ('approved','draft','escalated') AND m.kind IN ('first','followup','nurture')" + (" AND l.campaign_id=?" if cp else "")
     return jsonify(
         stats=stats, steps=steps, autopilot=cfg().get("autopilot", True), paused=db.autopilot_paused(c),
-        sending={"daily_limit": sc.get("daily_limit"), "cap_today": mailer.daily_cap(c, cfg()), "sent_today": mailer.sent_today(c),
+        campaign=campaigns.info(camp) if camp else None,
+        sending={"daily_limit": cap_conf.get("sending", {}).get("daily_limit"), "cap_today": mailer.daily_cap(c, cap_conf, key=key),
+                 "sent_today": mailer.sent_today(c, key=key), "mailbox": key or "main",
                  "window": f"{sc.get('window_start', '09:00')}-{sc.get('window_end', '11:30')}", "weekdays_only": sc.get("weekdays_only", True),
-                 "followup_days": cfg().get("sequence", {}).get("followup_days", [3, 4, 7])},
-        queue=_message_rows("m.status IN ('approved','draft','escalated') AND m.kind IN ('first','followup','nurture')", limit=200),
+                 "followup_days": conf.get("sequence", {}).get("followup_days", [3, 4, 7])},
+        queue=_message_rows(qw, p, limit=200),
     )
 
 
@@ -852,8 +908,10 @@ def pipeline():
     cols = {s: [] for s, _, _ in STAGES}
     status_to_stage = {st: s for s, _, sts in STAGES for st in sts}
     q = request.args.get("q", "").strip().lower()
-    for r in c.execute("SELECT id, company, contact_name, email, status, score, source, updated_at, audit_views FROM leads "
-                       "WHERE status NOT IN ('disqualified','skipped','bounced','unsubscribed','nurture') ORDER BY updated_at DESC LIMIT 2000"):
+    cp = _camp_param()
+    for r in c.execute("SELECT id, company, contact_name, email, status, score, source, campaign_id, updated_at, audit_views FROM leads "
+                       "WHERE status NOT IN ('disqualified','skipped','bounced','unsubscribed','nurture') AND (? = 0 OR campaign_id = ?) "
+                       "ORDER BY updated_at DESC LIMIT 2000", (cp, cp)):
         d = dict(r)
         if q and q not in (d["company"] or "").lower() and q not in (d["email"] or "").lower():
             continue
@@ -918,8 +976,11 @@ def deal_create():
         a = _quote_args(data)
     except ValueError as exc:
         return jsonify(error="bad_request", message=str(exc)), 400
-    did = deals.create_proposal(conn(), lead["id"], a["roles"], cfg(), a["package"], a["billing"],
-                                str(data.get("notes", ""))[:5000], a["partner_code"], a["extra"])
+    try:
+        did = deals.create_proposal(conn(), lead["id"], a["roles"], cfg(), a["package"], a["billing"],
+                                    str(data.get("notes", ""))[:5000], a["partner_code"], a["extra"])
+    except deals.NoPriceList as exc:
+        return jsonify(error="no_price_list", message=str(exc)), 409
     if data.get("scope"):
         conn().execute("UPDATE deals SET scope=? WHERE id=?", (str(data["scope"])[:8000], did))
         conn().commit()
@@ -1009,8 +1070,218 @@ def reports():
     revenue = _daily("SELECT substr(paid_at,1,10) d, SUM(json_extract(quote,'$.first_payment')) FROM deals WHERE status='paid' AND paid_at >= ? GROUP BY d",
                      min(days, 180))
     cats = rows(c.execute("SELECT category, COUNT(*) n FROM messages WHERE kind='inbound' AND created_at>=? GROUP BY category", (since,)))
-    return jsonify(days=days, series=_series(min(days, 180)), by_source=by_source, revenue=revenue,
+    by_campaign = []
+    for camp in campaigns.all_campaigns(c):
+        one = lambda sql: c.execute(sql, (camp["id"], since)).fetchone()[0]
+        lq = "SELECT id FROM leads WHERE campaign_id=?"
+        by_campaign.append({"id": camp["id"], "name": camp["name"],
+            "found": one("SELECT COUNT(*) FROM leads WHERE campaign_id=? AND created_at>=?"),
+            "contacted": one(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE lead_id IN ({lq}) AND kind='first' AND status='sent' AND sent_at>=?"),
+            "replied": one(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE lead_id IN ({lq}) AND kind='inbound' AND created_at>=?"),
+            "interested": one(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE lead_id IN ({lq}) AND kind='inbound' AND category='interested' AND created_at>=?"),
+            "won": one(f"SELECT COUNT(*) FROM deals WHERE lead_id IN ({lq}) AND status='paid' AND paid_at>=?")})
+    return jsonify(days=days, series=_series(min(days, 180)), by_source=by_source, by_campaign=by_campaign, revenue=revenue,
                    reply_categories=cats, funnel=_funnel(), daily_summary=report.build(c))
+
+
+# ------------------------------------------------------------------ campaigns (one per website/offer)
+MOVABLE = ("new", "audited", "ready", "disqualified", "lost", "nurture", "skipped")
+
+
+def _list(v, n=30, size=120):
+    if isinstance(v, str):
+        v = v.replace(",", "\n").splitlines()
+    return [str(x).strip()[:size] for x in (v or []) if str(x).strip()][:n]
+
+
+def _url_ok(v):
+    return not v or v.startswith(("https://", "http://"))
+
+
+def _clean_settings(data):
+    """Whitelist + type-check the campaign settings the app sends."""
+    o = data.get("offer") or {}
+    offer = {k: str(o.get(k) or "").strip()[:1500] for k in campaigns.OFFER_KEYS if k != "proof_points"}
+    offer["proof_points"] = _list(o.get("proof_points"), 12, 300)
+    offer["banned_phrases"] = _list(o.get("banned_phrases"), 50, 120)
+    for k in ("website", "booking_link"):
+        if not _url_ok(offer[k]):
+            raise ValueError(f"{k.replace('_', ' ').title()} must start with https://")
+    h = data.get("hunter") or {}
+    hunter = {"maps": {"niches": _list((h.get("maps") or {}).get("niches")), "cities": _list((h.get("maps") or {}).get("cities"))},
+              "job_boards": {"search_terms": _list((h.get("job_boards") or {}).get("search_terms")),
+                             "countries": [c.upper()[:2] for c in _list((h.get("job_boards") or {}).get("countries"), 10)]},
+              "hiring": {"keywords": _list((h.get("hiring") or {}).get("keywords"))},
+              "funding": {"enabled": bool((h.get("funding") or {}).get("enabled"))},
+              "agency_reviews": {"enabled": bool((h.get("agency_reviews") or {}).get("enabled"))}}
+    q = data.get("qualifier") or {}
+    seq = data.get("sequence") or {}
+    snd = data.get("sending") or {}
+
+    def num(v, lo, hi):
+        if v in (None, ""):
+            return None
+        n = int(float(v))
+        if not lo <= n <= hi:
+            raise ValueError(f"{n} is outside {lo}-{hi}")
+        return n
+    days = [num(d, 1, 60) for d in (seq.get("followup_days") or []) if d not in (None, "")][:3]
+    return {"offer": offer, "hunter": hunter,
+            "qualifier": {"ideal_customer": str(q.get("ideal_customer") or "").strip()[:1500], "min_score": num(q.get("min_score"), 0, 100)},
+            "sequence": {"followup_days": days if len(days) == 3 else []},
+            "sending": {"daily_limit": num(snd.get("daily_limit"), 1, 500)}}
+
+
+def _clean_mailbox(data, old):
+    m = {k: str(data.get(k) or "").strip()[:200] for k in campaigns.MAILBOX_KEYS if k != "smtp_password"}
+    for k in ("smtp_port", "imap_port"):
+        if m[k] and not m[k].isdigit():
+            raise ValueError("Ports must be numbers.")
+    if m["from_email"] and "@" not in m["from_email"]:
+        raise ValueError("From address must be an email address.")
+    if data.get("smtp_password"):
+        m["smtp_password"] = crypto.encrypt(str(data["smtp_password"]))
+    elif not data.get("clear_password") and m["smtp_host"]:
+        m["smtp_password"] = old.get("smtp_password", "")
+    else:
+        m["smtp_password"] = ""
+    return m
+
+
+def _campaign_out(camp, with_stats=False):
+    c = conn()
+    s = campaigns._json(camp["settings"])
+    mb = campaigns._json(camp["mailbox"])
+    out = {**campaigns.info(camp), "settings": s, "created_at": camp["created_at"],
+           "mailbox": {**{k: mb.get(k, "") for k in campaigns.MAILBOX_KEYS if k != "smtp_password"},
+                       "password_set": bool(mb.get("smtp_password")),
+                       "password_unreadable": bool(mb.get("smtp_password")) and _unreadable(mb["smtp_password"])}}
+    if with_stats:
+        one = lambda sql: c.execute(sql, (camp["id"],)).fetchone()[0]
+        lead_q = "SELECT id FROM leads WHERE campaign_id=?"
+        key = (campaigns.mailbox(camp) or {}).get("key", "main")
+        from .. import mailer
+        lcfg = campaigns.merged(cfg(), camp)
+        cap_cfg = lcfg if key != "main" else cfg()
+        out["stats"] = {
+            "leads": one("SELECT COUNT(*) FROM leads WHERE campaign_id=?"),
+            "in_sequence": one("SELECT COUNT(*) FROM leads WHERE campaign_id=? AND status='in_sequence'"),
+            "sent": one(f"SELECT COUNT(*) FROM messages WHERE status='sent' AND kind IN ('first','followup','nurture') AND lead_id IN ({lead_q})"),
+            "replies": one(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='inbound' AND lead_id IN ({lead_q})"),
+            "interested": one(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='inbound' AND category='interested' AND lead_id IN ({lead_q})"),
+            "won": one(f"SELECT COUNT(*) FROM deals WHERE status='paid' AND lead_id IN ({lead_q})"),
+            "revenue": one(f"SELECT COALESCE(SUM(json_extract(quote,'$.first_payment')),0) FROM deals WHERE status='paid' AND lead_id IN ({lead_q})"),
+            "mailbox": key, "sent_today": mailer.sent_today(c, key=key), "cap_today": mailer.daily_cap(c, cap_cfg, key=key),
+        }
+        hs = lcfg.get("hunter", {})
+        out["sources_on"] = [src for src in campaigns.SOURCES if hs.get(src, {}).get("enabled", True)]
+    return out
+
+
+def _unreadable(v):
+    try:
+        crypto.decrypt(v)
+        return False
+    except crypto.SecretUnreadable:
+        return True
+
+
+@bp.get("/campaigns")
+@api_login_required
+def campaigns_list():
+    return jsonify(items=[_campaign_out(c, True) for c in campaigns.all_campaigns(conn())],
+                   main={k: (cfg().get("offer", {}).get(k) or "") for k in campaigns.OFFER_KEYS if k != "proof_points"})
+
+
+@bp.get("/campaigns/<int:cid>")
+@api_login_required
+def campaign_get(cid):
+    camp = campaigns.get(conn(), cid) or abort(404)
+    return jsonify(campaign=_campaign_out(camp, True))
+
+
+def _save_campaign(camp, data):
+    c = conn()
+    name = str(data.get("name", camp["name"] if camp else "")).strip()[:80]
+    if not name:
+        raise ValueError("Give the campaign a name.")
+    dup = c.execute("SELECT 1 FROM campaigns WHERE lower(name)=lower(?) AND id!=?", (name, camp["id"] if camp else 0)).fetchone()
+    if dup:
+        raise ValueError("Another campaign already has this name.")
+    status = data.get("status", camp["status"] if camp else "active")
+    pricing_ = data.get("pricing", camp["pricing"] if camp else "none")
+    if status not in ("active", "paused") or pricing_ not in campaigns.PRICING:
+        raise ValueError("Unknown status or pricing.")
+    settings = json.dumps(_clean_settings(data["settings"])) if "settings" in data else (camp["settings"] if camp else "{}")
+    old_mb = campaigns._json(camp["mailbox"]) if camp else {}
+    mailbox = json.dumps(_clean_mailbox(data["mailbox"], old_mb)) if "mailbox" in data else (camp["mailbox"] if camp else "{}")
+    if camp:
+        c.execute("UPDATE campaigns SET name=?, status=?, pricing=?, settings=?, mailbox=?, updated_at=? WHERE id=?",
+                  (name, status, pricing_, settings, mailbox, db.now(), camp["id"]))
+        cid = camp["id"]
+    else:
+        cid = c.execute("INSERT INTO campaigns (name, status, is_default, pricing, settings, mailbox, created_at, updated_at) "
+                        "VALUES (?,?,0,?,?,?,?,?)", (name, status, pricing_, settings, mailbox, db.now(), db.now())).lastrowid
+    c.commit()
+    db.log_event(c, None, "campaign_saved", f"{name} ({status})")
+    return campaigns.get(c, cid)
+
+
+@bp.post("/campaigns")
+@api_login_required
+def campaign_create():
+    try:
+        camp = _save_campaign(None, body())
+    except (ValueError, TypeError) as exc:
+        return jsonify(error="bad_request", message=str(exc)), 400
+    return jsonify(campaign=_campaign_out(camp, True)), 201
+
+
+@bp.patch("/campaigns/<int:cid>")
+@api_login_required
+def campaign_update(cid):
+    camp = campaigns.get(conn(), cid) or abort(404)
+    try:
+        camp = _save_campaign(camp, body())
+    except (ValueError, TypeError) as exc:
+        return jsonify(error="bad_request", message=str(exc)), 400
+    return jsonify(campaign=_campaign_out(camp, True))
+
+
+@bp.delete("/campaigns/<int:cid>")
+@api_login_required
+def campaign_delete(cid):
+    """Delete a campaign. Its leads move to the default campaign; nothing else is lost."""
+    c = conn()
+    camp = campaigns.get(c, cid) or abort(404)
+    if camp["is_default"]:
+        return jsonify(error="default", message="The default campaign can't be deleted."), 409
+    active = c.execute("SELECT COUNT(*) FROM leads WHERE campaign_id=? AND status IN ('in_sequence','replied','interested',"
+                       "'meeting_booked','proposal_sent')", (cid,)).fetchone()[0]
+    if active:
+        return jsonify(error="active_leads", message=f"{active} leads in this campaign are in conversation. Pause it instead."), 409
+    moved = c.execute("UPDATE leads SET campaign_id=? WHERE campaign_id=?", (campaigns.default_id(c), cid)).rowcount
+    c.execute("DELETE FROM campaigns WHERE id=?", (cid,))
+    c.commit()
+    db.log_event(c, None, "campaign_deleted", f"{camp['name']} ({moved} leads moved to the default campaign)")
+    return jsonify(ok=True, moved=moved)
+
+
+@bp.post("/campaigns/<int:cid>/test-mailbox")
+@api_login_required
+def campaign_test_mailbox(cid):
+    camp = campaigns.get(conn(), cid) or abort(404)
+    mb = campaigns.mailbox(camp)
+    if not mb or not mb["own_server"]:
+        return jsonify(ok=False, message="This campaign uses the main mailbox. Test it in Settings, Integrations."), 400
+    import smtplib
+    try:
+        with smtplib.SMTP(mb["smtp_host"], int(mb.get("smtp_port") or 587), timeout=20) as s:
+            s.starttls()
+            s.login(mb["smtp_user"], mb["smtp_password"])
+    except Exception as exc:
+        return jsonify(ok=False, message=f"Sign-in failed: {str(exc)[:200]}"), 400
+    return jsonify(ok=True, message=f"Signed in to {mb['smtp_host']} as {mb['smtp_user']}.")
 
 
 # ------------------------------------------------------------------ public (home page)

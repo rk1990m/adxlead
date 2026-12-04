@@ -90,6 +90,11 @@ function Builder() {
   if ((dealId && !deal.data) || (!dealId && !lead.data) || !meta) return <SkeletonRows rows={10} />;
   const theLead = dealId ? deal.data!.deal.lead : lead.data!.lead;
   const d = deal.data?.deal;
+  const leadCamp = meta.campaigns.find((c) => c.id === theLead.campaign_id) || meta.campaigns.find((c) => c.is_default);
+  if (!dealId && leadCamp && leadCamp.pricing !== "cloudesk") {
+    return <EmptyState title={`${leadCamp.name} has no price list`} body="The proposal builder only knows the Cloudesk Work price list. Send your quote to this lead by email, or turn on the price list in the campaign settings."
+      action={<Link href={`/leads/view?id=${theLead.id}`}><Button>Back to {theLead.company}</Button></Link>} />;
+  }
 
   async function confirmSend() {
     if (!q) return;

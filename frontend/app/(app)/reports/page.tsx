@@ -12,6 +12,7 @@ type Reports = {
   days: number;
   series: SeriesPoint[];
   by_source: SourceRow[];
+  by_campaign: (Omit<SourceRow, "source"> & { id: number; name: string })[];
   revenue: { date: string; value: number }[];
   reply_categories: { category: string | null; n: number }[];
   funnel: { stage: string; value: number }[];
@@ -82,6 +83,23 @@ export default function ReportsPage() {
               </table></div>
             ) : <EmptyState title="No leads in this period" body="Run the Lead Hunter to find some." />}
           </Panel>
+
+          {data.by_campaign.length > 1 && (
+            <Panel title="By campaign" pad={false}>
+              <div className="overflow-x-auto"><table className="w-full text-left text-[13px]">
+                <thead className="border-b border-line text-[12px] text-muted"><tr>
+                  {["Campaign", "Found", "Contacted", "Replied", "Reply rate", "Interested", "Won"].map((h, i) => <th key={h} className={`py-2 font-medium ${i ? "px-3 text-right" : "px-4"}`}>{h}</th>)}</tr></thead>
+                <tbody className="divide-y divide-line">{data.by_campaign.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-4 py-2.5 font-medium">{r.name}</td>
+                    {[r.found, r.contacted, r.replied].map((v, i) => <td key={i} className="num px-3 py-2.5 text-right">{number(v)}</td>)}
+                    <td className="num px-3 py-2.5 text-right text-muted">{r.contacted ? pct(r.replied, r.contacted) : "–"}</td>
+                    <td className="num px-3 py-2.5 text-right">{number(r.interested)}</td>
+                    <td className="num px-3 py-2.5 text-right font-medium text-pine">{number(r.won)}</td>
+                  </tr>))}</tbody>
+              </table></div>
+            </Panel>
+          )}
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Panel title="Revenue from paid proposals" action={<span className="num text-[13px] font-semibold">{money(revenueTotal, 2)}</span>}>

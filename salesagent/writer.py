@@ -8,7 +8,7 @@ Step 5: nurture check-in after ~90 days
 """
 import logging
 
-from . import db, llm, pricing
+from . import campaigns, db, llm, pricing
 from .config import env
 
 log = logging.getLogger(__name__)
@@ -36,6 +36,25 @@ STEP_GOALS = {
     5: "Check-in after a few months. Friendly, 2-3 sentences, ask if development help is on their radar now.",
 }
 
+# For campaigns that sell something else than Cloudesk Work: angles and steps built only on the
+# campaign's own one-liner and proof points.
+GENERIC_ANGLES = {
+    "maps": ANGLES["maps"],
+    "hiring": "They are hiring right now, which shows they are growing. Connect that to what we offer, briefly.",
+    "funding": "They just raised money. Congratulate them briefly, then connect their next stage to what we offer.",
+    "agency_reviews": "They had a bad experience with a previous provider. Show empathy without naming or attacking "
+                      "anyone, and explain plainly how we work.",
+}
+GENERIC_STEPS = {
+    1: STEP_GOALS[1],
+    2: "Follow-up 1 (they did not reply). 2-3 sentences. Add ONE new reason taken only from the facts above. "
+       "Do not repeat the first email.",
+    3: "Follow-up 2. A different angle: explain in plain words what working together would look like, using only "
+       "the facts above. Under 80 words.",
+    4: STEP_GOALS[4],
+    5: "Check-in after a few months. Friendly, 2-3 sentences, ask if this is on their radar now.",
+}
+
 SYSTEM = ("You write short B2B sales emails that sound like a real founder wrote them by hand. "
           "No hype, no buzzwords, no exclamation marks, no fake familiarity, never invent facts, numbers, "
           "clients or results. Plain text only. Never compare prices with any country.")
@@ -61,7 +80,7 @@ def greeting(lead):
     return f"Hi {name[0]}," if name else "Hi,"
 
 
-def build_prompt(lead, audit, step, offer, max_words, previous):
+def build_prompt(lead, audit, step, offer, max_words, previous, cloudesk=True):
     issues = (audit or {}).get("issues", [])[:3]
     issue_lines = "\n".join(f"- {i['text']}" for i in issues) or "- (no major website problems found)"
     link = audit_url(lead) or "(no link)"
@@ -70,7 +89,7 @@ def build_prompt(lead, audit, step, offer, max_words, previous):
 About {offer.get('company')}: {offer.get('one_liner')}
 Facts you may use (nothing else):
 {chr(10).join('- ' + p for p in offer.get('proof_points', []))}
-- {pricing.price_summary_text()}
+{('- ' + pricing.price_summary_text()) if cloudesk else ''}
 
 Prospect: {lead['company']} ({lead['niche'] or ''}, {lead['city'] or lead['country'] or ''})
 Contact: {lead['contact_name'] or 'unknown'} {('(' + lead['contact_role'] + ')') if lead['contact_role'] else ''}
@@ -80,8 +99,8 @@ Audit findings:
 {issue_lines}
 Free audit report link: {link}
 
-Angle: {ANGLES.get(lead['source'], ANGLES['maps'])}
-This step: {STEP_GOALS[step]}
+Angle: {(ANGLES if cloudesk else GENERIC_ANGLES).get(lead['source'], ANGLES['maps'])}
+This step: {(STEP_GOALS if cloudesk else GENERIC_STEPS)[step]}
 Earlier emails we sent (do not repeat them):
 {previous or '(none)'}
 
@@ -95,7 +114,34 @@ Rules:
 Return JSON: {{"subject": "...", "body": "..."}}"""
 
 
-def template(lead, audit, step, offer):
+def generic_template(lead, audit, step, offer):
+    """Fallback without Claude for campaigns other than Cloudesk Work: only the campaign's own words."""
+    issues = (audit or {}).get("issues", [])
+    company, link = lead["company"], audit_url(lead)
+    link_line = f"\n\nI put the full findings in a free audit here: {link}" if link else ""
+    what = (offer.get("one_liner") or "").strip()
+    cta = offer.get("call_to_action") or "Worth a short call?"
+    if step == 1:
+        if issues:
+            t = issues[0]["text"]
+            opener, subject = f"I was looking at {company}'s website and noticed: {t[0].lower()}{t[1:]}", f"quick note about {company}'s website"
+        else:
+            opener, subject = f"I took a quick look at {company}'s website.", f"idea for {company}"
+        body = f"{opener}{link_line}\n\n{offer.get('company')}: {what}\n\n{cta}" if what else f"{opener}{link_line}\n\n{cta}"
+    elif step == 2:
+        subject, body = None, f"Just bumping this in case it got buried. {cta}"
+    elif step == 3:
+        subject, body = None, (f"In short, {what[0].lower() + what[1:] if what else 'we can help with this'}\n\nWorth a short call?")
+    elif step == 4:
+        subject, body = None, f"I'll stop following up after this one. If it becomes a priority later, just reply.{link_line}"
+    else:
+        subject, body = f"checking in, {company}", f"It's been a few months since I reached out. Is this on your radar now? {cta}"
+    return subject, f"{greeting(lead)}\n\n{body}"
+
+
+def template(lead, audit, step, offer, cloudesk=True):
+    if not cloudesk:
+        return generic_template(lead, audit, step, offer)
     issues = (audit or {}).get("issues", [])
     company, link = lead["company"], audit_url(lead)
     link_line = f"\n\nI put the full findings in a free audit here: {link}" if link else ""
@@ -131,12 +177,14 @@ def template(lead, audit, step, offer):
 
 def write(conn, lead, step, cfg, previous=""):
     """Returns (subject, body). Subject is None for in-thread follow-ups (steps 2-4)."""
+    cfg = campaigns.for_lead(conn, cfg, lead)
+    cloudesk = campaigns.uses_cloudesk_pricing(cfg)
     offer = cfg.get("offer", {})
     audit = db.latest_audit(conn, lead["id"])
     banned = offer.get("banned_phrases", [])
     subject = body = None
     if llm.available():
-        prompt = build_prompt(lead, audit, step, offer, cfg.get("sequence", {}).get("max_words", 120), previous)
+        prompt = build_prompt(lead, audit, step, offer, cfg.get("sequence", {}).get("max_words", 120), previous, cloudesk)
         for _ in range(2):
             try:
                 out = llm.ask_json(prompt, system=SYSTEM, model=cfg.get("model", "claude-haiku-5-5"))
@@ -147,7 +195,7 @@ def write(conn, lead, step, cfg, previous=""):
             except Exception as exc:
                 log.warning("Writer: Claude failed for %s step %d: %s", lead["company"], step, exc)
     if not body:
-        subject, body = template(lead, audit, step, offer)
+        subject, body = template(lead, audit, step, offer, cloudesk)
     if step in (1, 5) and not subject:
-        subject = template(lead, audit, step, offer)[0]
+        subject = template(lead, audit, step, offer, cloudesk)[0]
     return subject, body + signature(offer)

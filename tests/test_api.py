@@ -188,11 +188,12 @@ def test_csv_import_with_duplicates(a):
 def test_hunter_run_job(a, monkeypatch):
     from salesagent import hunter as h
     seen = {}
-    monkeypatch.setattr(h, "run", lambda c, conf, only=None: seen.update(only=only, niches=conf["hunter"]["maps"]["niches"]) or 0)
+    monkeypatch.setattr(h, "_run_one", lambda c, conf, only, cid: seen.update(only=only, niches=conf["hunter"]["maps"]["niches"], cid=cid) or 0)
     r = a.post("/hunter/run", {"sources": ["maps"], "niches": ["gym"], "cities": ["Leeds, UK"]})
     assert r.status_code == 202
     job = wait_job(a, r.get_json()["job"]["id"])
-    assert job["status"] == "done" and seen == {"only": ["maps"], "niches": ["gym"]}
+    default = webapp.conn().execute("SELECT id FROM campaigns WHERE is_default=1").fetchone()[0]
+    assert job["status"] == "done" and seen == {"only": ["maps"], "niches": ["gym"], "cid": default}
     assert a.post("/hunter/run", {"sources": []}).status_code == 400
 
 
@@ -360,3 +361,50 @@ def test_waitlist_csrf_validation_dedupe_honeypot_and_rate_limit(client, monkeyp
 
 def test_waitlist_list_needs_login(client):
     assert client.get("/api/v1/waitlist").status_code == 401
+
+
+def test_campaigns_api_secrets_filters_moves_and_delete(a):
+    c = webapp.conn()
+    default = c.execute("SELECT id FROM campaigns WHERE is_default=1").fetchone()[0]
+    r = a.post("/campaigns", {"name": "Rank Studio", "pricing": "none",
+                              "settings": {"offer": {"one_liner": "Local SEO", "booking_link": "javascript:alert(1)"}}})
+    assert r.status_code == 400                                   # links must be http(s)
+    r = a.post("/campaigns", {"name": "Rank Studio", "settings": {"offer": {"one_liner": "Local SEO"},
+                              "hunter": {"maps": {"niches": "physio, chiropractor", "cities": "Leeds, UK"}}},
+                              "mailbox": {"smtp_host": "smtp.rank.example", "smtp_user": "a@rank.example", "smtp_password": "pw-secret"}})
+    assert r.status_code == 201, r.get_json()
+    camp = r.get_json()["campaign"]
+    assert "pw-secret" not in json.dumps(r.get_json()) and camp["mailbox"]["password_set"]
+    assert camp["settings"]["hunter"]["maps"]["niches"] == ["physio", "chiropractor"]
+    stored = c.execute("SELECT mailbox FROM campaigns WHERE id=?", (camp["id"],)).fetchone()[0]
+    assert "pw-secret" not in stored and "enc:v1:" in stored     # encrypted at rest
+    assert a.post("/campaigns", {"name": "rank studio"}).status_code == 400   # names are unique
+    # editing without a password keeps the saved one
+    a.patch(f"/campaigns/{camp['id']}", {"mailbox": {"smtp_host": "smtp.rank.example", "smtp_user": "a@rank.example"}})
+    assert "enc:v1:" in c.execute("SELECT mailbox FROM campaigns WHERE id=?", (camp["id"],)).fetchone()[0]
+
+    l1 = a.post("/leads", {"company": "Physio One", "website": "physio1.example", "campaign_id": camp["id"]}).get_json()["lead"]
+    a.post("/leads", {"company": "Dev Shop", "website": "devshop.example"})
+    assert a.post("/leads", {"company": "X", "website": "x.example", "campaign_id": 999}).status_code == 400
+    assert [l["company"] for l in a.get(f"/leads?campaign={camp['id']}").get_json()["items"]] == ["Physio One"]
+    assert len(a.get("/campaigns").get_json()["items"]) == 2
+    assert a.get(f"/campaign?campaign={camp['id']}").status_code == 200
+
+    # moving a lead in conversation is refused; a new lead can move
+    db.update_lead(c, l1["id"], status="interested")
+    assert a.patch(f"/leads/{l1['id']}", {"campaign_id": default}).status_code == 409
+    db.update_lead(c, l1["id"], status="new")
+    assert a.patch(f"/leads/{l1['id']}", {"campaign_id": default}).get_json()["lead"]["campaign_id"] == default
+    a.patch(f"/leads/{l1['id']}", {"campaign_id": camp["id"]})
+
+    # proposals: this campaign has no price list
+    db.update_lead(c, l1["id"], status="interested")
+    r = a.post("/deals", {"lead_id": l1["id"], "roles": [{"role": "full-stack-developer", "seats": 1}]})
+    assert r.status_code == 409 and r.get_json()["error"] == "no_price_list"
+    # delete: refused while a lead is in conversation, then leads move to the default campaign
+    assert a.delete(f"/campaigns/{camp['id']}").status_code == 409
+    db.update_lead(c, l1["id"], status="lost")
+    r = a.delete(f"/campaigns/{camp['id']}")
+    assert r.status_code == 200 and r.get_json()["moved"] == 1
+    assert db.get_lead(c, l1["id"])["campaign_id"] == default
+    assert a.delete(f"/campaigns/{default}").status_code == 409  # default stays

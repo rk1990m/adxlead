@@ -23,7 +23,7 @@ from cryptography.fernet import Fernet  # noqa: E402
 
 os.environ["ADXLEAD_MASTER_KEY"] = Fernet.generate_key().decode()
 
-from salesagent import db, notify, pricing  # noqa: E402
+from salesagent import campaigns, db, notify, pricing  # noqa: E402
 from salesagent.web import app as webapp  # noqa: E402
 
 notify.owner = lambda *a, **k: True
@@ -77,6 +77,18 @@ for st, status in (("proposal_sent", "sent"), ("won", "paid"), ("meeting_booked"
               (ids[st], status, json.dumps(q), "- Rebuild the booking page\n- Weekly staging QC and GitHub handover", "", secrets.token_urlsafe(10),
                iso(now - timedelta(days=5)), iso(now - timedelta(days=4)) if status != "draft" else None,
                iso(now - timedelta(days=1)) if status == "paid" else None, 3 if status != "draft" else 0))
+c.commit()
+
+# a second business with its own campaign
+campaigns.ensure_default(c, webapp.cfg())
+seo = c.execute("INSERT INTO campaigns (name, status, is_default, pricing, settings, mailbox, created_at, updated_at) VALUES (?,?,0,'none',?,'{}',?,?)",
+                ("Test SEO Studio", "active", json.dumps({"offer": {"one_liner": "Local SEO for clinics, paid monthly.", "sender_name": "Asha"},
+                 "hunter": {"maps": {"niches": ["physiotherapist"], "cities": ["Leeds, UK"]}}}), iso(now), iso(now))).lastrowid
+for n, (company, status) in enumerate([("Test Physio Leeds", "ready"), ("Test Chiro Clinic", "interested"), ("Test Sports Rehab", "audited")]):
+    slug = company.lower().replace(" ", "-")
+    lid = db.add_lead(c, source="maps", company=company, website=f"https://{slug}.example", domain=f"{slug}.example",
+                      email=f"hi@{slug}.example", country="GB", city="Leeds, UK", campaign_id=seo)
+    db.update_lead(c, lid, status=status, score=60 + n)
 c.commit()
 
 if __name__ == "__main__":

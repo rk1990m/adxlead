@@ -15,7 +15,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import db, llm, mailer, notify, pricing
+from . import campaigns, db, llm, mailer, notify, pricing
 from .schedule import iso
 from .writer import short_signature
 
@@ -77,11 +77,13 @@ def thread_text(conn, lead_id):
 
 def analyse(conn, lead, text, cfg):
     """Returns dict(category, confidence, needs_human, reason, reply)."""
+    cfg = campaigns.for_lead(conn, cfg, lead)
     offer = cfg.get("offer", {})
+    prices = pricing.price_summary_text() if campaigns.uses_cloudesk_pricing(cfg) else "Do not quote any prices."
     if llm.available():
         prompt = f"""You are {offer.get('sender_name')} from {offer.get('company')}, handling a prospect's reply.
 About us: {offer.get('one_liner')}
-Facts you may use (nothing else): {'; '.join(offer.get('proof_points', []))}. {pricing.price_summary_text()}
+Facts you may use (nothing else): {'; '.join(offer.get('proof_points', []))}. {prices}
 Booking link: {offer.get('booking_link')}
 
 Conversation so far:
@@ -127,6 +129,7 @@ def find_lead(conn, msg):
 
 
 def handle_reply(conn, lead, msg, cfg, now):
+    cfg = campaigns.for_lead(conn, cfg, lead)
     ccfg = cfg.get("closer", {})
     a = analyse(conn, lead, msg["body"], cfg)
     cat = a["category"]
@@ -189,6 +192,7 @@ def handle_calendly(conn, msg, cfg):
         lead = conn.execute("SELECT * FROM leads WHERE domain=?", (domain,)).fetchone()
     if not lead:
         return None
+    cfg = campaigns.for_lead(conn, cfg, lead)
     db.cancel_pending(conn, lead["id"])
     db.set_status(conn, lead["id"], "meeting_booked", msg["subject"])
     notify.owner(f"Meeting booked: {lead['company']}",
@@ -231,12 +235,20 @@ def process(conn, msg, cfg, now=None):
 
 
 def run(conn, cfg, fetch=mailer.fetch_inbox):
+    """Read the main inbox, then every campaign mailbox that has its own login."""
     n = 0
-    try:
-        for msg in fetch():
-            if process(conn, msg, cfg):
-                n += 1
-    except Exception as exc:
-        log.warning("Closer: could not read inbox (check IMAP settings): %s", exc)
+    boxes = [None] + [mb for mb in (campaigns.mailbox(c) for c in campaigns.all_campaigns(conn)) if mb and mb["own_server"]]
+    seen = set()
+    for mb in boxes:
+        ident = (mb or {}).get("smtp_user", "main").lower()
+        if ident in seen:
+            continue
+        seen.add(ident)
+        try:
+            for msg in (fetch(mailbox=mb) if mb else fetch()):
+                if process(conn, msg, cfg):
+                    n += 1
+        except Exception as exc:
+            log.warning("Closer: could not read inbox %s (check IMAP settings): %s", "main" if mb is None else ident, exc)
     log.info("Closer: processed %d new inbox items", n)
     return n

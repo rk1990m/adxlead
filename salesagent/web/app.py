@@ -13,7 +13,7 @@ from functools import wraps
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from .. import cli, db, deals, pricing
+from .. import campaigns, cli, db, deals, pricing
 from .. import settings_store as ss
 from ..config import env, load_config
 
@@ -50,6 +50,7 @@ def conn():
                 ss.migrate_plaintext(c)
                 ss.apply_env(c)
                 ss.ensure_password(c, env("DASHBOARD_PASSWORD"))
+                campaigns.ensure_default(c, ss.apply_config(c, load_config()))
                 app.secret_key = ss.flask_secret(c, env("FLASK_SECRET"))
                 app.config["SESSION_COOKIE_SECURE"] = env("PUBLIC_BASE_URL").startswith("https") and not app.testing
                 _local.__dict__.clear()
@@ -481,15 +482,18 @@ def _count_view(table, col_id, token_col, token):
 @app.route("/audit/<token>")
 def audit_page(token):
     row = _count_view("leads", "id", "audit_token", token)
-    return render_template("audit_public.html", lead=row, audit=db.latest_audit(conn(), row["id"]), offer=cfg()["offer"])
+    lcfg = campaigns.for_lead(conn(), cfg(), row)
+    return render_template("audit_public.html", lead=row, audit=db.latest_audit(conn(), row["id"]), offer=lcfg["offer"],
+                           cloudesk=campaigns.uses_cloudesk_pricing(lcfg))
 
 
 @app.route("/proposal/<token>")
 def proposal_page(token):
     row = _count_view("deals", "id", "token", token)
     d = deals.get_deal(conn(), row["id"])
-    return render_template("proposal_public.html", deal=d, q=d["quote"], lead=db.get_lead(conn(), d["lead_id"]),
-                           offer=cfg()["offer"])
+    lead = db.get_lead(conn(), d["lead_id"])
+    return render_template("proposal_public.html", deal=d, q=d["quote"], lead=lead,
+                           offer=campaigns.for_lead(conn(), cfg(), lead)["offer"])
 
 
 from .api import bp as api_bp  # noqa: E402  (registered last: it imports helpers from this module)

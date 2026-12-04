@@ -8,7 +8,7 @@ Replies, bounces and unsubscribes stop the sequence (handled by the inbox/closer
 import logging
 from datetime import datetime, timedelta, timezone
 
-from . import db, writer
+from . import campaigns, db, writer
 from .schedule import iso, lead_tz, next_send_time, parse
 
 log = logging.getLogger(__name__)
@@ -34,6 +34,7 @@ def _first_sent(conn, lead_id):
 
 
 def queue_step(conn, lead, step, cfg, now):
+    cfg = campaigns.for_lead(conn, cfg, lead)
     subject, body = writer.write(conn, lead, step, cfg, _previous_text(conn, lead["id"]))
     first = _first_sent(conn, lead["id"])
     kind = "first" if step == 1 else ("nurture" if step == 5 else "followup")
@@ -55,11 +56,17 @@ def tick(conn, cfg, now=None):
         log.info("Sequencer: autopilot paused")
         return 0
     now = now or datetime.now(timezone.utc)
-    gaps = cfg.get("sequence", {}).get("followup_days", [3, 4, 7])
-    nurture_days = int(cfg.get("sequence", {}).get("nurture_after_days", 90))
+    paused = {r["id"] for r in conn.execute("SELECT id FROM campaigns WHERE status='paused'")}
     queued = 0
 
+    def settings(lead):
+        c = campaigns.for_lead(conn, cfg, lead)
+        return (c.get("sequence", {}).get("followup_days", [3, 4, 7]) or [3, 4, 7],
+                int(c.get("sequence", {}).get("nurture_after_days", 90)))
+
     for lead in conn.execute("SELECT * FROM leads WHERE status='ready' ORDER BY score DESC").fetchall():
+        if lead["campaign_id"] in paused:
+            continue
         if db.is_suppressed(conn, lead["email"]):
             db.set_status(conn, lead["id"], "unsubscribed")
             continue
@@ -67,9 +74,12 @@ def tick(conn, cfg, now=None):
         queued += 1
 
     for lead in conn.execute("SELECT * FROM leads WHERE status='in_sequence'").fetchall():
+        if lead["campaign_id"] in paused:
+            continue
         last = _last_seq_message(conn, lead["id"])
         if not last or last["status"] != "sent":
             continue  # waiting to be sent (or waiting for approval)
+        gaps, nurture_days = settings(lead)
         sent = parse(last["sent_at"])
         step = last["step"]
         if step in (1, 2, 3):
@@ -83,6 +93,8 @@ def tick(conn, cfg, now=None):
             db.set_status(conn, lead["id"], "lost", "no reply after nurture check-in")
 
     for lead in conn.execute("SELECT * FROM leads WHERE status='nurture' AND next_action_at IS NOT NULL").fetchall():
+        if lead["campaign_id"] in paused:
+            continue
         if now >= parse(lead["next_action_at"]) and not db.is_suppressed(conn, lead["email"]):
             queue_step(conn, lead, 5, cfg, now)
             queued += 1
