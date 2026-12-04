@@ -12,19 +12,46 @@ export type CampaignSettings = {
   };
   qualifier?: { ideal_customer?: string; min_score?: number | null };
   sequence?: { followup_days?: number[] };
-  sending?: { daily_limit?: number | null };
+  sending?: { daily_limit?: number | null; from_name?: string };
 };
 
-export type CampaignMailbox = {
-  from_name: string; from_email: string; smtp_host: string; smtp_port: string; smtp_user: string;
-  imap_host: string; imap_port: string; password_set: boolean; password_unreadable: boolean;
+export type PriceItem = { id?: string; name: string; price: number | string; billing: string; description: string };
+
+export type Payment = {
+  provider: "" | "razorpay" | "stripe" | "link" | "manual" | "none";
+  link_url: string; instructions: string; razorpay_key_id: string;
+  razorpay_secret_set: boolean; stripe_secret_set: boolean; effective: string;
+};
+
+export type Mailbox = {
+  id: number; is_main: boolean; label: string; address: string; from_name: string; from_email: string;
+  smtp_host: string; smtp_port: string; smtp_user: string; imap_host: string; imap_port: string;
+  daily_limit: number | null; status: "active" | "paused"; configured: boolean; password_set: boolean; password_unreadable: boolean;
+  sent_today: number; cap_today: number; campaigns: { id: number; name: string }[];
 };
 
 export type Campaign = CampaignInfo & {
   settings: CampaignSettings;
-  mailbox: CampaignMailbox;
   created_at: string;
+  mailbox_ids: number[];
+  price_list: PriceItem[];
+  payment: Payment;
   sources_on?: string[];
+  autopilot?: boolean;
+  mailboxes?: { id: number; label: string; is_main: boolean }[];
   stats?: { leads: number; in_sequence: number; sent: number; replies: number; interested: number; won: number; revenue: number;
-    mailbox: string; sent_today: number; cap_today: number };
+    sent_today: number; cap_today: number };
 };
+
+export type CampaignsResponse = {
+  items: Campaign[];
+  main: Record<string, string>;
+  mailboxes: Mailbox[];
+  autopilot: boolean;
+  max_extra_discount: number;
+  ai: boolean;
+  currencies: string[];
+  billing: Record<string, string>;
+};
+
+export const STATUS_TEXT: Record<string, string> = { draft: "Not started", active: "Running", paused: "Paused", stopped: "Stopped" };

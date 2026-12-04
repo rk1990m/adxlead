@@ -168,3 +168,75 @@ def price_summary_text():
             f"Packages: Starter 10h/week or 40h/month, Growth 20h/week or 80h/month, Dedicated 40h/week "
             f"or 160h/month. 20% OFF New Year Discount applicable on Monthly Plans for a new client's first "
             f"12 months. 3+ seats get 10% off the total, 5+ seats 20%.")
+
+
+# ---------------------------------------------------------------- the owner's own price list (any business)
+BILLING = {"one_time": "one-time", "hourly": "per hour", "weekly": "per week", "monthly": "per month", "yearly": "per year"}
+CURRENCIES = ("USD", "EUR", "GBP", "INR", "AUD", "CAD", "SGD", "AED")
+
+
+def clean_price_list(items):
+    """Validate a price list from the app or an import. Returns [{id, name, price, billing, description}]."""
+    out, seen = [], set()
+    for n, it in enumerate(items or []):
+        name = str(it.get("name") or "").strip()[:120]
+        if not name:
+            continue
+        try:
+            price = float(str(it.get("price", "")).replace(",", "").replace("$", "").strip() or "nan")
+        except ValueError:
+            raise ValueError(f"Price for {name!r} is not a number.")
+        if not price >= 0:
+            raise ValueError(f"Price for {name!r} is missing.")
+        billing = str(it.get("billing") or "one_time").strip().lower().replace("-", "_").replace(" ", "_")
+        billing = {"once": "one_time", "onetime": "one_time", "one": "one_time", "month": "monthly", "per_month": "monthly",
+                   "week": "weekly", "per_week": "weekly", "year": "yearly", "annual": "yearly", "annually": "yearly",
+                   "hour": "hourly", "per_hour": "hourly"}.get(billing, billing)
+        if billing not in BILLING:
+            raise ValueError(f"Billing for {name!r} must be one of: {', '.join(BILLING)}.")
+        iid = str(it.get("id") or f"i{n + 1}")[:20]
+        while iid in seen:
+            iid += "x"
+        seen.add(iid)
+        out.append({"id": iid, "name": name, "price": _money(price), "billing": billing,
+                    "description": str(it.get("description") or "").strip()[:300]})
+    return out[:200]
+
+
+def list_quote(price_list, chosen, currency="USD", extra_discount_percent=0, max_extra_discount=0):
+    """Quote from the owner's price list. chosen: [{"id": item id, "qty": n}].
+    First payment = one-time items + the first period of every recurring item, minus the extra discount
+    (capped by deals.max_extra_discount). Recurring items continue at full price."""
+    by_id = {str(i["id"]): i for i in price_list}
+    lines = []
+    for c in chosen:
+        it = by_id.get(str(c.get("id")))
+        if not it:
+            raise ValueError("That item is not in this campaign's price list.")
+        qty = float(c.get("qty") or 1)
+        if qty <= 0 or qty > 10000:
+            raise ValueError("Quantity must be between 1 and 10,000.")
+        lines.append({"id": it["id"], "name": it["name"], "description": it.get("description", ""), "billing": it["billing"],
+                      "billing_label": BILLING[it["billing"]], "qty": qty, "unit_price": it["price"], "total": _money(it["price"] * qty)})
+    if not lines:
+        raise ValueError("Pick at least one item.")
+    subtotal = _money(sum(l["total"] for l in lines))
+    discounts, first = [], subtotal
+    extra = min(max(float(extra_discount_percent or 0), 0), float(max_extra_discount or 0))
+    if extra:
+        amt = _money(subtotal * extra / 100)
+        discounts.append({"label": "Discount", "percent": extra, "amount": amt, "applies": "first payment"})
+        first = _money(subtotal - amt)
+    recurring = {}
+    for l in lines:
+        if l["billing"] in ("weekly", "monthly", "yearly"):
+            recurring[l["billing"]] = _money(recurring.get(l["billing"], 0) + l["total"])
+    kinds = sorted({l["billing"] for l in lines}, key=list(BILLING).index)
+    return {
+        "kind": "list", "currency": currency, "lines": lines, "subtotal": subtotal, "discounts": discounts,
+        "first_payment": first, "recurring": [{"billing": b, "label": BILLING[b], "amount": a} for b, a in recurring.items()],
+        "total_saving_first_payment": _money(subtotal - first),
+        # fields the lists and emails already show for every proposal
+        "package_name": "Custom", "billing": " + ".join(BILLING[k] for k in kinds), "period": "payment",
+        "seats": int(sum(l["qty"] for l in lines)), "previous_total": subtotal, "list_total": subtotal,
+    }

@@ -366,45 +366,60 @@ def test_waitlist_list_needs_login(client):
 def test_campaigns_api_secrets_filters_moves_and_delete(a):
     c = webapp.conn()
     default = c.execute("SELECT id FROM campaigns WHERE is_default=1").fetchone()[0]
-    r = a.post("/campaigns", {"name": "Rank Studio", "pricing": "none",
-                              "settings": {"offer": {"one_liner": "Local SEO", "booking_link": "javascript:alert(1)"}}})
-    assert r.status_code == 400                                   # links must be http(s)
-    r = a.post("/campaigns", {"name": "Rank Studio", "settings": {"offer": {"one_liner": "Local SEO"},
-                              "hunter": {"maps": {"niches": "physio, chiropractor", "cities": "Leeds, UK"}}},
-                              "mailbox": {"smtp_host": "smtp.rank.example", "smtp_user": "a@rank.example", "smtp_password": "pw-secret"}})
+    assert a.post("/campaigns", {"name": "Rank Studio", "settings": {"offer": {"booking_link": "javascript:alert(1)"}}}).status_code == 400
+    assert a.post("/campaigns", {"name": "X", "pricing": "cloudesk"}).status_code == 400        # Cloudesk Work list is not for others
+    assert a.post("/campaigns", {"name": "X", "pricing": "list", "price_list": []}).status_code == 400
+    # a shared mailbox, password encrypted and never returned
+    r = a.post("/mailboxes", {"label": "Rank 1", "smtp_host": "smtp.rank.example", "smtp_user": "a@rank.example", "smtp_password": "pw-secret", "daily_limit": 30})
+    assert r.status_code == 201 and "pw-secret" not in json.dumps(r.get_json())
+    box = r.get_json()["mailbox"]
+    assert "pw-secret" not in c.execute("SELECT smtp_password FROM mailboxes WHERE id=?", (box["id"],)).fetchone()[0]
+    assert a.post("/mailboxes", {"smtp_host": "smtp.rank.example", "smtp_user": "A@rank.example", "smtp_password": "x"}).status_code == 409
+    r = a.post("/campaigns", {"name": "Rank Studio", "mode": "auto", "pricing": "list", "currency": "GBP",
+                              "price_list": [{"name": "SEO setup", "price": "500", "billing": "one-time"}],
+                              "payment": {"provider": "stripe", "stripe_secret": "sk_test_secret"}, "mailbox_ids": [box["id"]],
+                              "settings": {"offer": {"one_liner": "Local SEO"}, "hunter": {"maps": {"niches": "physio, chiropractor", "cities": ["Leeds, UK"]}}}})
     assert r.status_code == 201, r.get_json()
     camp = r.get_json()["campaign"]
-    assert "pw-secret" not in json.dumps(r.get_json()) and camp["mailbox"]["password_set"]
-    assert camp["settings"]["hunter"]["maps"]["niches"] == ["physio", "chiropractor"]
-    stored = c.execute("SELECT mailbox FROM campaigns WHERE id=?", (camp["id"],)).fetchone()[0]
-    assert "pw-secret" not in stored and "enc:v1:" in stored     # encrypted at rest
+    assert camp["status"] == "draft" and camp["mode"] == "auto" and camp["mailbox_ids"] == [box["id"]]
+    assert camp["payment"]["stripe_secret_set"] and "sk_test_secret" not in json.dumps(r.get_json())
+    assert camp["settings"]["hunter"]["maps"]["niches"] == ["physio", "chiropractor"] and camp["price_list"][0]["billing"] == "one_time"
     assert a.post("/campaigns", {"name": "rank studio"}).status_code == 400   # names are unique
-    # editing without a password keeps the saved one
-    a.patch(f"/campaigns/{camp['id']}", {"mailbox": {"smtp_host": "smtp.rank.example", "smtp_user": "a@rank.example"}})
-    assert "enc:v1:" in c.execute("SELECT mailbox FROM campaigns WHERE id=?", (camp["id"],)).fetchone()[0]
+    assert a.post(f"/campaigns/{camp['id']}/status", {"status": "active"}).get_json()["campaign"]["status"] == "active"
+    assert any(x["id"] == camp["id"] for x in a.get(f"/mailboxes").get_json()["items"][1]["campaigns"])
 
     l1 = a.post("/leads", {"company": "Physio One", "website": "physio1.example", "campaign_id": camp["id"]}).get_json()["lead"]
     a.post("/leads", {"company": "Dev Shop", "website": "devshop.example"})
     assert a.post("/leads", {"company": "X", "website": "x.example", "campaign_id": 999}).status_code == 400
     assert [l["company"] for l in a.get(f"/leads?campaign={camp['id']}").get_json()["items"]] == ["Physio One"]
-    assert len(a.get("/campaigns").get_json()["items"]) == 2
     assert a.get(f"/campaign?campaign={camp['id']}").status_code == 200
 
-    # moving a lead in conversation is refused; a new lead can move
     db.update_lead(c, l1["id"], status="interested")
     assert a.patch(f"/leads/{l1['id']}", {"campaign_id": default}).status_code == 409
-    db.update_lead(c, l1["id"], status="new")
-    assert a.patch(f"/leads/{l1['id']}", {"campaign_id": default}).get_json()["lead"]["campaign_id"] == default
-    a.patch(f"/leads/{l1['id']}", {"campaign_id": camp["id"]})
-
-    # proposals: this campaign has no price list
-    db.update_lead(c, l1["id"], status="interested")
-    r = a.post("/deals", {"lead_id": l1["id"], "roles": [{"role": "full-stack-developer", "seats": 1}]})
-    assert r.status_code == 409 and r.get_json()["error"] == "no_price_list"
+    q = a.post("/deals/quote", {"lead_id": l1["id"], "items": [{"id": "i1", "qty": 2}]}).get_json()["quote"]
+    assert q["kind"] == "list" and q["first_payment"] == 1000 and q["currency"] == "GBP"
+    r = a.post("/deals", {"lead_id": l1["id"], "items": [{"id": "i1"}]})
+    assert r.status_code == 201
+    # mailbox delete removes it from campaigns; main can't be deleted
+    assert a.delete(f"/mailboxes/{box['id']}").status_code == 200
+    assert a.get(f"/campaigns/{camp['id']}").get_json()["campaign"]["mailbox_ids"] == []
+    main = a.get("/mailboxes").get_json()["items"][0]
+    assert main["is_main"] and a.delete(f"/mailboxes/{main['id']}").status_code == 409
     # delete: refused while a lead is in conversation, then leads move to the default campaign
     assert a.delete(f"/campaigns/{camp['id']}").status_code == 409
     db.update_lead(c, l1["id"], status="lost")
     r = a.delete(f"/campaigns/{camp['id']}")
     assert r.status_code == 200 and r.get_json()["moved"] == 1
-    assert db.get_lead(c, l1["id"])["campaign_id"] == default
-    assert a.delete(f"/campaigns/{default}").status_code == 409  # default stays
+    assert a.delete(f"/campaigns/{default}").status_code == 409
+
+
+def test_website_import_and_suggestions_need_claude_or_fall_back(a, monkeypatch):
+    from salesagent import site_import
+    monkeypatch.setattr(site_import, "read_site", lambda url: [{"url": "https://rank.example/", "title": "Rank Studio | Local SEO",
+                        "description": "Local SEO for clinics.", "site_name": "", "text": "We help clinics", "links": []}])
+    r = a.post("/campaigns/import-website", {"url": "rank.example"}).get_json()
+    assert r["company"] == "Rank Studio" and r["one_liner"] == "Local SEO for clinics." and r["used_ai"] is False
+    assert a.post("/campaigns/suggest-targets", {"one_liner": "SEO"}).status_code == 400     # no Claude key in tests
+    r = a.c.post("/api/v1/campaigns/parse-price-list", headers=a.h(),
+                 data={"file": (io.BytesIO(b"name,price,billing\nAudit,99,monthly\n"), "p.csv")}, content_type="multipart/form-data")
+    assert r.status_code == 200 and r.get_json()["items"][0]["billing"] == "monthly"

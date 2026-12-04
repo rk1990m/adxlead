@@ -12,7 +12,7 @@ BASE = "http://127.0.0.1:43199"
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/adx-shots")
 OUT.mkdir(parents=True, exist_ok=True)
 PAGES = [("/overview", "Overview"), ("/today", "Today"), ("/hunter", "Lead Hunter"), ("/auditor", "Website Auditor"),
-         ("/leads", "Leads"), ("/leads/view?id=4", "Test SaaS Startup"), ("/emails", "Emails"), ("/campaigns", "Campaigns"), ("/campaigns/edit?id=2", "Test SEO Studio"),
+         ("/leads", "Leads"), ("/leads/view?id=4", "Test SaaS Startup"), ("/emails", "Emails"), ("/campaigns", "Campaigns"), ("/campaigns/edit?id=2", "Test SEO Studio"), ("/campaigns/new", "Create a campaign"), ("/settings?tab=mailboxes", "Settings"),
          ("/inbox", "Inbox"), ("/pipeline", "Sales Pipeline"), ("/proposals", "Proposals"),
          ("/proposals/edit?id=1", "Proposal for"), ("/reports", "Reports"), ("/settings?tab=integrations", "Settings"),
          ("/settings?tab=general", "Settings"), ("/settings?tab=security", "Settings")]
@@ -121,23 +121,68 @@ with sync_playwright() as p:
     page.goto(BASE + "/inbox")
     expect(page.get_by_text("Test Shopify Store").first).to_be_visible()
 
-    # campaigns: create one, filter leads by campaign, no proposals without a price list
-    page.goto(BASE + "/campaigns/edit")
+    # campaigns: the 5-step wizard, start / pause / stop, filter leads
+    page.goto(BASE + "/campaigns/new")
     name = f"E2E Campaign {int(time.time())}"
     page.get_by_label("Campaign name").fill(name)
     page.get_by_label("Offer in one or two lines").fill("Bookkeeping for small dental practices.")
-    page.get_by_role("button", name="Create campaign").click()
-    expect(page.get_by_text("Campaign created.")).to_be_visible()
-    expect(page.get_by_role("heading", level=1)).to_contain_text(name)
-    page.goto(BASE + "/campaigns")
-    expect(page.get_by_text(name)).to_be_visible()
+    page.get_by_role("button", name="Next: Prices and payment").click()
+    page.get_by_role("button", name="My price list").click()
+    page.get_by_role("button", name="Add item").click()
+    page.get_by_label("Item 1 name").fill("Monthly bookkeeping")
+    page.get_by_label("Item 1 price").fill("250")
+    page.get_by_label("Item 1 billing").select_option("monthly")
+    page.get_by_role("button", name="Bank transfer").click()
+    page.get_by_label("How to pay").fill("Bank: Test Bank")
+    page.get_by_role("button", name="Next: Who to find").click()
+    page.get_by_label("Business types").fill("dentist")
+    page.get_by_label("Cities").fill("Leeds, UK")
+    page.get_by_role("button", name="Next: Mailboxes").click()
+    expect(page.get_by_text("Main mailbox").first).to_be_visible()
+    page.get_by_role("button", name="Next: Mode and review").click()
+    expect(page.get_by_text("1 items in USD")).to_be_visible()
+    page.get_by_role("button", name="Create campaign", exact=True).click()
+    expect(page.get_by_text("Start it from the list")).to_be_visible()
+    row = page.locator("section", has_text=name).first
+    expect(row.get_by_text("Not started")).to_be_visible()
+    row.get_by_role("button", name="Start").click()
+    expect(row.get_by_text("Running")).to_be_visible()
+    row.get_by_role("button", name="Pause").click()
+    page.get_by_role("dialog").get_by_role("button", name="Pause").click()
+    expect(row.get_by_text("Paused", exact=True)).to_be_visible()
+    row.get_by_role("button", name="Stop").click()
+    page.get_by_role("dialog").get_by_role("button", name="Stop campaign").click()
+    expect(row.get_by_text("Stopped")).to_be_visible()
+
+    # a shared mailbox from Settings
+    page.goto(BASE + "/settings?tab=mailboxes")
+    page.get_by_role("button", name="Add mailbox").click()
+    page.get_by_label("Login (email address)").fill(f"e2e{int(time.time())}@rank.example")
+    page.get_by_role("textbox", name="App password").fill("app-pass-123")
+    page.get_by_label("SMTP server").fill("smtp.rank.example")
+    page.get_by_role("dialog").get_by_role("button", name="Add mailbox").click()
+    expect(page.get_by_text("Any campaign can use it now.")).to_be_visible()
+    expect(page.get_by_text("#2")).to_be_visible()
+
     page.goto(BASE + "/leads")
     page.get_by_role("combobox", name="Campaign").select_option(label="Test SEO Studio")
     expect(page.get_by_text("Test Physio Leeds").filter(visible=True).first).to_be_visible()
     expect(page.get_by_text("Test Bakery").filter(visible=True)).to_have_count(0)
     page.get_by_role("combobox", name="Campaign").select_option(label="All campaigns")
-    page.goto(BASE + "/leads/view?id=12")
-    expect(page.get_by_text("has no price list").first).to_be_visible()
+
+    # a proposal from the campaign's own price list
+    page.goto(BASE + "/proposals/edit?lead=12")
+    page.get_by_label("Include SEO setup").check()
+    page.get_by_label("Include Monthly SEO").check()
+    expect(page.locator("section[aria-label='Proposal preview']")).to_contain_text("£800.00")
+    expect(page.locator("section[aria-label='Proposal preview']")).to_contain_text("Then £300.00 per month")
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.get_by_text("Draft saved.")).to_be_visible()
+    page.wait_for_url(lambda u: "id=" in u)
+    page.get_by_role("button", name="Send proposal").click()
+    expect(page.get_by_role("dialog")).to_contain_text("£800.00")
+    page.get_by_role("dialog").get_by_role("button", name="Cancel").click()   # never actually send in tests
+    page.screenshot(path=str(OUT / "desktop-list-proposal.png"), full_page=True)
     ctx.close()
     browser.close()
 

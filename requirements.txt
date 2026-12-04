@@ -9,3 +9,4 @@ responses>=0.25
 python-jobspy>=1.1.80
 dnspython>=2.6
 cryptography>=42
+openpyxl>=3.1

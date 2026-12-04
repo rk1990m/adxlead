@@ -117,11 +117,28 @@ CREATE TABLE IF NOT EXISTS waitlist (   -- early-access requests from the public
 CREATE TABLE IF NOT EXISTS campaigns (   -- one per website/offer the owner sells; leads belong to one
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'active',   -- active | paused
+    status TEXT NOT NULL DEFAULT 'active',   -- draft | active | paused | stopped
     is_default INTEGER NOT NULL DEFAULT 0,   -- the first campaign: empty fields use the main Settings
-    pricing TEXT NOT NULL DEFAULT 'none',    -- cloudesk (built-in price list + proposals) | none
+    pricing TEXT NOT NULL DEFAULT 'none',    -- cloudesk (built-in) | list (own price list) | none
     settings TEXT NOT NULL DEFAULT '{}',     -- JSON overrides: offer, qualifier, hunter targets, sequence, sending
     mailbox TEXT NOT NULL DEFAULT '{}',      -- JSON; empty = main mailbox. Password stored with crypto.encrypt
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mailboxes (   -- every sending address; #1 is the main mailbox from Settings
+    id INTEGER PRIMARY KEY,
+    is_main INTEGER NOT NULL DEFAULT 0,      -- main = credentials come from Settings / .env
+    label TEXT,
+    from_name TEXT,
+    from_email TEXT,
+    smtp_host TEXT,
+    smtp_port TEXT,
+    smtp_user TEXT,
+    smtp_password TEXT,                      -- crypto.encrypt
+    imap_host TEXT,
+    imap_port TEXT,
+    daily_limit INTEGER,                     -- empty = the limit in Settings
+    status TEXT NOT NULL DEFAULT 'active',   -- active | paused
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -152,10 +169,22 @@ def connect(path=None):
     return conn
 
 
+def _add_column(conn, table, col, decl):
+    if col not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+
+
 def _migrate(conn):
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(leads)")}
-    if "campaign_id" not in cols:
-        conn.execute("ALTER TABLE leads ADD COLUMN campaign_id INTEGER REFERENCES campaigns(id)")
+    _add_column(conn, "leads", "campaign_id", "INTEGER REFERENCES campaigns(id)")
+    _add_column(conn, "leads", "mailbox_id", "INTEGER")          # the mailbox that wrote to this lead first
+    _add_column(conn, "messages", "mailbox_id", "INTEGER")       # the mailbox that sent this message
+    _add_column(conn, "campaigns", "mode", "TEXT NOT NULL DEFAULT 'settings'")   # settings | auto | manual
+    _add_column(conn, "campaigns", "mailbox_ids", "TEXT NOT NULL DEFAULT '[]'")  # [] = main mailbox
+    _add_column(conn, "campaigns", "price_list", "TEXT NOT NULL DEFAULT '[]'")
+    _add_column(conn, "campaigns", "currency", "TEXT NOT NULL DEFAULT 'USD'")
+    _add_column(conn, "campaigns", "payment", "TEXT NOT NULL DEFAULT '{}'")      # provider + keys (encrypted)
+    _add_column(conn, "deals", "payment_provider", "TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_messages_mailbox ON messages(mailbox_id, sent_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_leads_campaign ON leads(campaign_id, status)")
     conn.commit()
 

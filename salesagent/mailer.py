@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 
-from . import campaigns, db
+from . import campaigns, db, mailboxes
 from .config import env
 from .schedule import in_window, iso, lead_tz, next_send_time, parse
 
@@ -50,32 +50,21 @@ def send(to, subject, body, in_reply_to=None, mailbox=None):
     return msg_id
 
 
-def _key_filter(conn, key):
-    """SQL condition limiting messages to campaigns that send through this mailbox key (None = all)."""
-    if key is None:
-        return "", ()
-    ids = [c["id"] for c in campaigns.all_campaigns(conn) if (campaigns.mailbox(c) or {}).get("key", "main") == key]
-    cond = "m.lead_id IN (SELECT id FROM leads WHERE campaign_id IN (%s)%s)" % (
-        ",".join("?" * len(ids)) or "NULL", " OR campaign_id IS NULL" if key == "main" else "")
-    return " AND " + cond, tuple(ids)
-
-
-def sent_today(conn, now=None, key=None):
+def sent_today(conn, now=None):
+    """Emails sent today from every mailbox."""
     now = now or datetime.now(timezone.utc)
-    cond, params = _key_filter(conn, key)
-    return conn.execute(f"SELECT COUNT(*) FROM messages m WHERE m.status='sent' AND m.sent_at LIKE ?{cond}",
-                        (now.date().isoformat() + "%", *params)).fetchone()[0]
+    return conn.execute("SELECT COUNT(*) FROM messages WHERE status='sent' AND sent_at LIKE ?",
+                        (now.date().isoformat() + "%",)).fetchone()[0]
 
 
-def daily_cap(conn, cfg, now=None, key=None):
-    """Warm-up: start low and grow every few days until daily_limit."""
+def daily_cap(conn, cfg, now=None):
+    """Warm-up for the main limit: start low and grow every few days until daily_limit."""
     scfg = cfg.get("sending", {})
     limit = int(scfg.get("daily_limit", 40))
     w = scfg.get("warmup") or {}
     if not w:
         return limit
-    cond, params = _key_filter(conn, key)
-    first = conn.execute(f"SELECT MIN(m.sent_at) FROM messages m WHERE m.status='sent'{cond}", params).fetchone()[0]
+    first = conn.execute("SELECT MIN(sent_at) FROM messages WHERE status='sent'").fetchone()[0]
     if not first:
         return min(limit, int(w.get("start", 10)))
     days = ((now or datetime.now(timezone.utc)) - parse(first)).days
@@ -83,24 +72,24 @@ def daily_cap(conn, cfg, now=None, key=None):
 
 
 def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
-    """Send approved emails whose time has come. Returns how many were sent."""
+    """Send approved emails whose time has come. Returns how many were sent.
+
+    Cold emails (first, follow-ups, check-in) only go for running campaigns, inside the prospect's morning,
+    and within each mailbox's daily limit. A lead's first cold email picks the campaign mailbox with the most
+    room left; everything after that comes from the same mailbox."""
     now = now or datetime.now(timezone.utc)
     if db.autopilot_paused(conn):
         log.info("Sender: autopilot paused")
         return 0
-    # Each mailbox has its own daily cap and warm-up: campaigns with their own SMTP login count
-    # separately, the rest share the main mailbox.
     camps = {c["id"]: c for c in campaigns.all_campaigns(conn)}
-    boxes = {cid: campaigns.mailbox(c) for cid, c in camps.items()}
-    rooms, used = {}, {}
+    use_boxes = bool(mailboxes.all_mailboxes(conn))
+    rooms = {}
+    legacy = {"room": None, "used": 0}
 
-    def room_for(key, lead_cfg):
-        if key not in rooms:
-            # the shared main mailbox follows the main limit; a campaign's own limit applies to its own mailbox
-            limit_cfg = lead_cfg if key != "main" else cfg
-            rooms[key] = daily_cap(conn, limit_cfg, now, key if camps else None) - sent_today(conn, now, key if camps else None)
-            used[key] = 0
-        return rooms[key] - used[key]
+    def room(mb):
+        if mb["id"] not in rooms:
+            rooms[mb["id"]] = mailboxes.daily_cap(conn, mb, cfg, now) - mailboxes.sent_today(conn, mb, now)
+        return rooms[mb["id"]]
 
     rows = conn.execute(
         "SELECT m.*, l.email AS to_email FROM messages m JOIN leads l ON l.id=m.lead_id "
@@ -109,41 +98,59 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
     n = 0
     for m in rows:
         lead = db.get_lead(conn, m["lead_id"])
-        lead_cfg = campaigns.for_lead(conn, cfg, lead)
-        cid = lead["campaign_id"] or campaigns.default_id(conn)
-        box = boxes.get(cid)
-        key = (box or {}).get("key", "main")
         if not m["to_email"] or db.is_suppressed(conn, m["to_email"]):
             conn.execute("UPDATE messages SET status='skipped', note='suppressed or no email' WHERE id=?", (m["id"],))
             conn.commit()
             continue
-        if m["kind"] in WINDOWED:
-            if cid in camps and camps[cid]["status"] == "paused":
-                continue  # paused campaign: cold emails wait, replies and proposals still go
+        lead_cfg = campaigns.for_lead(conn, cfg, lead)
+        camp = camps.get(lead["campaign_id"] or campaigns.default_id(conn))
+        cold = m["kind"] in WINDOWED
+        if cold:
+            if camp is not None and camp["status"] != "active":
+                continue  # paused, stopped or not started: cold emails wait, replies and proposals still go
             tz = lead_tz(lead_cfg, lead)
             if not in_window(lead_cfg, tz, now):
-                conn.execute("UPDATE messages SET scheduled_at=? WHERE id=?",
-                             (iso(next_send_time(lead_cfg, tz, now)), m["id"]))
+                conn.execute("UPDATE messages SET scheduled_at=? WHERE id=?", (iso(next_send_time(lead_cfg, tz, now)), m["id"]))
                 conn.commit()
                 continue
-            if room_for(key, lead_cfg) <= 0:
-                continue  # replies/proposals still go out; cold emails wait for tomorrow
+        box = None
+        if use_boxes:
+            box = mailboxes.get(conn, lead["mailbox_id"]) if lead["mailbox_id"] else None
+            if box is not None:
+                if cold and (box["status"] != "active" or room(box) <= 0):
+                    continue
+            else:
+                pool = mailboxes.for_campaign(conn, camp) if camp is not None else [mailboxes.get(conn, mailboxes.main_id(conn))]
+                pool = [b for b in pool if b is not None and (not cold or room(b) > 0)]
+                if not pool:
+                    continue  # every mailbox of this campaign is at today's limit
+                box = max(pool, key=room) if cold else pool[0]
+        elif cold:
+            if legacy["room"] is None:
+                legacy["room"] = daily_cap(conn, cfg, now) - sent_today(conn, now)
+            if legacy["used"] >= legacy["room"]:
+                continue
+        details = mailboxes.creds(box, lead_cfg.get("sending", {}).get("from_name")) if box is not None else None
         try:
-            if box:
-                msg_id = sender(m["to_email"], m["subject"], m["body"], m["in_reply_to"], mailbox=box)
+            if details:
+                msg_id = sender(m["to_email"], m["subject"], m["body"], m["in_reply_to"], mailbox=details)
             else:
                 msg_id = sender(m["to_email"], m["subject"], m["body"], m["in_reply_to"])
         except Exception as exc:
             log.error("send failed to %s: %s", m["to_email"], exc)
             continue
-        conn.execute("UPDATE messages SET status='sent', sent_at=?, message_id=? WHERE id=?",
-                     (iso(now), msg_id, m["id"]))
+        conn.execute("UPDATE messages SET status='sent', sent_at=?, message_id=?, mailbox_id=? WHERE id=?",
+                     (iso(now), msg_id, box["id"] if box is not None else None, m["id"]))
+        if box is not None and not lead["mailbox_id"]:
+            conn.execute("UPDATE leads SET mailbox_id=? WHERE id=?", (box["id"], lead["id"]))
         conn.commit()
         db.log_event(conn, m["lead_id"], f"sent:{m['kind']}", m["subject"])
         n += 1
-        if m["kind"] in WINDOWED:
-            room_for(key, lead_cfg)
-            used[key] += 1
+        if cold:
+            if box is not None:
+                rooms[box["id"]] = room(box) - 1
+            else:
+                legacy["used"] += 1
         sleep(int(cfg.get("sending", {}).get("min_seconds_between", 60)) + random.randint(0, 30))
     log.info("Sender: sent %d emails", n)
     return n

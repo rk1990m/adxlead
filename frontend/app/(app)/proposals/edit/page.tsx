@@ -10,6 +10,7 @@ import { useDebounced, useMeta } from "@/lib/hooks";
 import { dateTime, money } from "@/lib/format";
 import { Badge, Button, Checkbox, EmptyState, ErrorState, Field, Input, Panel, Select, SkeletonRows, StatusBadge, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
+import { ListProposal } from "@/components/list-proposal";
 
 type RoleRow = { role: string; seats: number };
 
@@ -91,9 +92,12 @@ function Builder() {
   const theLead = dealId ? deal.data!.deal.lead : lead.data!.lead;
   const d = deal.data?.deal;
   const leadCamp = meta.campaigns.find((c) => c.id === theLead.campaign_id) || meta.campaigns.find((c) => c.is_default);
+  if ((d && (d.quote as unknown as { kind?: string }).kind === "list") || (!d && leadCamp?.pricing === "list")) {
+    return <ListProposal lead={theLead} campaignId={leadCamp!.id} deal={d as unknown as Parameters<typeof ListProposal>[0]["deal"]} />;
+  }
   if (!dealId && leadCamp && leadCamp.pricing !== "cloudesk") {
-    return <EmptyState title={`${leadCamp.name} has no price list`} body="The proposal builder only knows the Cloudesk Work price list. Send your quote to this lead by email, or turn on the price list in the campaign settings."
-      action={<Link href={`/leads/view?id=${theLead.id}`}><Button>Back to {theLead.company}</Button></Link>} />;
+    return <EmptyState title={`${leadCamp.name} has no price list`} body="Send your quote to this lead by email, or add a price list to the campaign."
+      action={<Link href={`/campaigns/edit?id=${leadCamp.id}`}><Button>Open the campaign</Button></Link>} />;
   }
 
   async function confirmSend() {

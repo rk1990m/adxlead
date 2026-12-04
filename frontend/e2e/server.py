@@ -81,9 +81,15 @@ c.commit()
 
 # a second business with its own campaign
 campaigns.ensure_default(c, webapp.cfg())
-seo = c.execute("INSERT INTO campaigns (name, status, is_default, pricing, settings, mailbox, created_at, updated_at) VALUES (?,?,0,'none',?,'{}',?,?)",
+from salesagent import mailboxes  # noqa: E402
+mailboxes.ensure_main(c)
+seo = c.execute("INSERT INTO campaigns (name, status, is_default, pricing, mode, currency, settings, price_list, payment, mailbox, created_at, updated_at) "
+                "VALUES (?,?,0,'list','manual','GBP',?,?,?,'{}',?,?)",
                 ("Test SEO Studio", "active", json.dumps({"offer": {"one_liner": "Local SEO for clinics, paid monthly.", "sender_name": "Asha"},
-                 "hunter": {"maps": {"niches": ["physiotherapist"], "cities": ["Leeds, UK"]}}}), iso(now), iso(now))).lastrowid
+                 "hunter": {"maps": {"niches": ["physiotherapist"], "cities": ["Leeds, UK"]}}}),
+                 json.dumps([{"id": "setup", "name": "SEO setup", "price": 500, "billing": "one_time", "description": "Audit and fixes"},
+                             {"id": "monthly", "name": "Monthly SEO", "price": 300, "billing": "monthly", "description": "Reports and content"}]),
+                 json.dumps({"provider": "manual", "instructions": "Bank transfer to Test Bank, account 0000"}), iso(now), iso(now))).lastrowid
 for n, (company, status) in enumerate([("Test Physio Leeds", "ready"), ("Test Chiro Clinic", "interested"), ("Test Sports Rehab", "audited")]):
     slug = company.lower().replace(" ", "-")
     lid = db.add_lead(c, source="maps", company=company, website=f"https://{slug}.example", domain=f"{slug}.example",

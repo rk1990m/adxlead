@@ -7,7 +7,7 @@ import logging
 import sys
 from contextlib import contextmanager
 
-from . import campaigns, auditor, closer, db, deals, hunter, mailer, qualifier, report, sequencer, settings_store
+from . import campaigns, mailboxes, auditor, closer, db, deals, hunter, mailer, qualifier, report, sequencer, settings_store
 from .config import ROOT, load_config
 
 SOURCES = ["maps", "job_boards", "hiring", "funding", "agency_reviews"]
@@ -108,6 +108,7 @@ def main(argv=None):
     settings_store.apply_env(conn)
     cfg = settings_store.apply_config(conn, load_config(args.config))
     campaigns.ensure_default(conn, cfg)
+    mailboxes.ensure_main(conn)
     out = None
     if args.cmd == "hunt":
         out = {"new_leads": hunter.run(conn, cfg, only=args.source, campaign_id=args.campaign)}

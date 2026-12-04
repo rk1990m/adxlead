@@ -8,6 +8,37 @@
 <div class="wrap">
   <div class="brand"><b>{{ offer.company }}</b><span>Proposal · valid until {{ q.valid_until }}</span></div>
   <h1>Proposal for {{ lead.company }}</h1>
+{% if q.kind == 'list' %}
+  <p class="lede">{% if lead.contact_name %}Prepared for {{ lead.contact_name }}.{% endif %}</p>
+
+  {% if deal.scope %}<h2>What we'll deliver</h2>
+  <div class="card"><pre>{{ deal.scope }}</pre></div>{% endif %}
+
+  <h2>Price</h2>
+  <div class="card">
+    <table>
+      <tr><th>Item</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Total</th></tr>
+      {% for l in q.lines %}
+      <tr><td>{{ l.name }}{% if l.description %}<br><span class="mut">{{ l.description }}</span>{% endif %}</td><td class="r">{{ '%g'|format(l.qty) }}</td>
+          <td class="r">{{ money(l.unit_price) }} {{ l.billing_label }}</td><td class="r">{{ money(l.total) }}</td></tr>
+      {% endfor %}
+      {% for d in q.discounts %}
+      <tr><td colspan="3">{{ d.label }} <span class="pill">-{{ '%g'|format(d.percent) }}%</span><br><span class="mut">{{ d.applies }}</span></td>
+          <td class="r save">- {{ money(d.amount) }}</td></tr>
+      {% endfor %}
+      <tr class="total"><td colspan="3">First payment</td><td class="r">{{ money(q.first_payment) }}</td></tr>
+    </table>
+    {% if q.recurring %}<p class="mut">{% for r in q.recurring %}Then {{ money(r.amount) }} {{ r.label }}. {% endfor %}</p>{% endif %}
+  </div>
+
+  <div class="cta">
+    <h2>Ready to start?</h2>
+    {% if deal.payment_url %}<a class="btn light" href="{{ deal.payment_url }}" target="_blank" rel="noopener">Pay {{ money(q.first_payment) }}</a>
+    {% elif pay_instructions %}<p>How to pay:</p><pre style="white-space:pre-wrap;font:inherit">{{ pay_instructions }}</pre>
+    {% else %}<p>Reply to the email and we'll take it from there.</p>{% endif %}
+    {% if offer.booking_link %}<a class="btn" style="margin-left:8px" href="{{ offer.booking_link }}" target="_blank" rel="noopener">Questions? Book a call</a>{% endif %}
+  </div>
+{% else %}
   <p class="lede">{% if lead.contact_name %}Prepared for {{ lead.contact_name }}. {% endif %}A dedicated development team on the {{ q.package_name }} plan, billed {{ q.billing }}.</p>
 
   <h2>What we'll deliver first</h2>
@@ -60,6 +91,7 @@
     {% if deal.payment_url %}<a class="btn light" href="{{ deal.payment_url }}" target="_blank" rel="noopener">Pay ${{ '{:,.2f}'.format(q.first_payment) }} and start</a>{% endif %}
     <a class="btn" style="margin-left:8px" href="{{ offer.booking_link }}" target="_blank" rel="noopener">Questions? Book a call</a>
   </div>
+{% endif %}
   <footer>{{ offer.company }} · {{ offer.website }} · {{ offer.postal_address }}</footer>
 </div>
 </body>

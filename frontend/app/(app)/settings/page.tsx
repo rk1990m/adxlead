@@ -7,6 +7,8 @@ import { api } from "@/lib/api";
 import { Badge, Button, ErrorState, Field, Input, PageHeader, Panel, PasswordInput, SkeletonRows, Switch, Tabs, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { useAuth } from "@/components/providers";
+import { MailboxDialog } from "@/components/mailbox-dialog";
+import type { Mailbox } from "@/lib/campaigns";
 
 type KeyField = { name: string; label: string; help: string; secret: boolean; group: string; value: string | null; is_set: boolean; masked: string | null; unreadable: boolean };
 type BizField = { path: string; label: string; help: string; kind: "text" | "int" | "bool" | "csv" | "lines"; value: unknown };
@@ -17,6 +19,7 @@ const TABS = [
   { id: "sending", label: "Sending" },
   { id: "hunter", label: "Lead sources" },
   { id: "integrations", label: "Integrations" },
+  { id: "mailboxes", label: "Mailboxes" },
   { id: "security", label: "Security" },
 ];
 const BIZ_TAB: Record<string, string[]> = {
@@ -150,6 +153,60 @@ function IntegrationGroup({ group, fields }: { group: string; fields: KeyField[]
   );
 }
 
+function MailboxesTab() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Mailbox | null>(null);
+  const q = useQuery({ queryKey: ["mailboxes"], queryFn: () => api.get<{ items: Mailbox[] }>("/mailboxes") });
+  const inv = () => { qc.invalidateQueries({ queryKey: ["mailboxes"] }); qc.invalidateQueries({ queryKey: ["campaigns"] }); };
+  const test = useMutation({ mutationFn: (id: number) => api.post<{ message: string }>(`/mailboxes/${id}/test`), onSuccess: (r) => toast.success(r.message), onError: toast.error });
+  const toggle = useMutation({ mutationFn: (m: Mailbox) => api.patch(`/mailboxes/${m.id}`, { status: m.status === "active" ? "paused" : "active" }), onSuccess: inv, onError: toast.error });
+  const del = useMutation({ mutationFn: (id: number) => api.del(`/mailboxes/${id}`), onSuccess: () => { toast.success("Mailbox removed."); inv(); }, onError: toast.error });
+  if (q.error) return <ErrorState error={q.error} retry={q.refetch} />;
+  if (!q.data) return <SkeletonRows rows={4} />;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="max-w-[70ch] text-[13px] text-muted">Every address that sends emails. A campaign can use several: cold emails are spread across them, each within its own daily limit. Passwords are encrypted and never shown again.</p>
+        <Button variant="primary" onClick={() => { setEditing(null); setOpen(true); }}>Add mailbox</Button>
+      </div>
+      <Panel pad={false}>
+        <ul className="divide-y divide-line">
+          {q.data.items.map((m, n) => (
+            <li key={m.id} className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2 text-[14px] font-medium">
+                  <span className="num text-faint">#{n + 1}</span>{m.label}
+                  {m.is_main && <Badge tone="bg-sunken text-muted">From Settings</Badge>}
+                  {!m.configured && <Badge tone="bg-amber-tint text-amber">Not set up</Badge>}
+                  {m.password_unreadable && <Badge tone="bg-danger-tint text-danger">Re-enter password</Badge>}
+                  {m.status === "paused" && <Badge tone="bg-amber-tint text-amber">Paused</Badge>}
+                </div>
+                <div className="text-[12.5px] text-muted">{m.address || "No address yet"}{m.campaigns.length ? ` · used by ${m.campaigns.map((c) => c.name).join(", ")}` : " · not used by a campaign"}</div>
+              </div>
+              <span className="num shrink-0 text-[13px] text-muted">Today {m.sent_today} of {m.cap_today}</span>
+              <div className="flex shrink-0 flex-wrap gap-1.5">
+                {m.configured && <Button size="sm" loading={test.isPending && test.variables === m.id} onClick={() => test.mutate(m.id)}>{m.is_main ? "Send test email" : "Test sign-in"}</Button>}
+                {m.is_main ? <Button size="sm" variant="ghost" onClick={() => router.replace("/settings?tab=integrations")}>Edit in Integrations</Button> : <>
+                  <Button size="sm" variant="ghost" onClick={() => { setEditing(m); setOpen(true); }}>Edit</Button>
+                  <Button size="sm" variant="ghost" onClick={() => toggle.mutate(m)}>{m.status === "active" ? "Pause" : "Resume"}</Button>
+                  <Button size="sm" variant="ghost" className="text-danger" onClick={async () => {
+                    if (await confirm({ title: `Remove ${m.label}?`, body: "Campaigns stop sending from it. Leads it wrote to get their next email from another mailbox of their campaign.", confirm: "Remove mailbox", danger: true })) del.mutate(m.id);
+                  }}>Remove</Button>
+                </>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Panel>
+      <MailboxDialog open={open} onClose={() => setOpen(false)} mailbox={editing} />
+    </div>
+  );
+}
+
 function SecurityTab({ first }: { first: boolean }) {
   const toast = useToast();
   const router = useRouter();
@@ -211,6 +268,7 @@ function SettingsInner() {
       <div className="mt-5">
         {error ? <ErrorState error={error} retry={refetch} /> : isLoading || !data ? <SkeletonRows rows={8} /> : (
           tab === "security" ? <SecurityTab first={first || data.first_login} />
+          : tab === "mailboxes" ? <MailboxesTab />
           : tab === "integrations" ? (
             <div className="space-y-4">
               <p className="flex items-center gap-2 text-[13px] text-muted"><PlugZap className="size-4" /> {setupCount} of {groups.filter(([g]) => g !== "Optional").length} required groups set up. Secrets are encrypted and never shown again after saving.</p>

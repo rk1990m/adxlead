@@ -2,8 +2,9 @@
 import json
 
 import pytest
+import responses
 
-from salesagent import campaigns, closer, crypto, db, deals, hunter, mailer, notify, sequencer, writer
+from salesagent import campaigns, closer, crypto, db, deals, hunter, mailboxes, mailer, notify, payments, pricing, sequencer, site_import, writer
 from salesagent.schedule import iso
 
 from test_pipeline import TUE_9AM_CHICAGO, make_lead
@@ -20,9 +21,12 @@ def quiet(monkeypatch):
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://leads.example.com")
 
 
-def add_campaign(conn, name="Rank Studio", settings=SEO, mailbox=None, pricing="none", status="active"):
-    cur = conn.execute("INSERT INTO campaigns (name, status, is_default, pricing, settings, mailbox, created_at, updated_at) "
-                       "VALUES (?,?,0,?,?,?,?,?)", (name, status, pricing, json.dumps(settings), json.dumps(mailbox or {}), db.now(), db.now()))
+def add_campaign(conn, name="Rank Studio", settings=SEO, pricing="none", status="active", mode="settings", mailboxes_=None,
+                 price_list=None, payment=None, currency="USD"):
+    cur = conn.execute("INSERT INTO campaigns (name, status, is_default, pricing, settings, mailbox, mode, mailbox_ids, price_list, payment, currency, "
+                       "created_at, updated_at) VALUES (?,?,0,?,?,'{}',?,?,?,?,?,?,?)",
+                       (name, status, pricing, json.dumps(settings), mode, json.dumps(mailboxes_ or []), json.dumps(price_list or []),
+                        json.dumps(payment or {}), currency, db.now(), db.now()))
     conn.commit()
     return cur.lastrowid
 
@@ -93,32 +97,86 @@ def test_paused_campaign_gets_no_new_emails(conn, cfg):
     assert db.get_lead(conn, lid)["status"] == "ready" and db.get_lead(conn, other)["status"] == "in_sequence"
 
 
-def test_own_mailbox_used_and_capped_separately(conn, cfg, no_sleep):
+def add_mailbox(conn, user, limit=None):
+    cur = conn.execute("INSERT INTO mailboxes (is_main, label, from_name, from_email, smtp_host, smtp_user, smtp_password, daily_limit, status, "
+                       "created_at, updated_at) VALUES (0, ?, 'Asha', ?, 'smtp.rank.example', ?, ?, ?, 'active', ?, ?)",
+                       (user, user, user, crypto.encrypt("pw-" + user), limit, db.now(), db.now()))
+    conn.commit()
+    return cur.lastrowid
+
+
+def queue_cold(conn, cid, n, prefix):
+    ids = []
+    for i in range(n):
+        lid = make_lead(conn, status="in_sequence", company=f"{prefix}{i}", domain=f"{prefix}{i}.example", email=f"p@{prefix}{i}.example",
+                        campaign_id=cid, country="US", city="Chicago")
+        db.add_message(conn, lid, "first", "hi", "body", status="approved", step=1, scheduled_at=iso(TUE_9AM_CHICAGO))
+        ids.append(lid)
+    return ids
+
+
+def test_campaign_rotates_its_mailboxes_and_keeps_one_per_lead(conn, cfg):
+    cfg["sending"]["warmup"] = None
+    campaigns.ensure_default(conn, cfg)
+    mailboxes.ensure_main(conn)
+    a, b = add_mailbox(conn, "a@rank.example", 1), add_mailbox(conn, "b@rank.example", 1)
+    cid = add_campaign(conn, mailboxes_=[a, b])
+    leads = queue_cold(conn, cid, 3, "r")
+    calls = []
+    sender = lambda to, s, body, irt=None, mailbox=None: calls.append((to, mailbox["smtp_user"], mailbox["smtp_password"])) or f"<{len(calls)}>"
+    assert mailer.send_due(conn, cfg, TUE_9AM_CHICAGO, sleep=lambda *_: None, sender=sender) == 2   # each mailbox: 1 a day
+    assert sorted(c[1] for c in calls) == ["a@rank.example", "b@rank.example"] and calls[0][2].startswith("pw-")
+    first_lead = db.get_lead(conn, leads[0])
+    assert first_lead["mailbox_id"] in (a, b)
+    # the follow-up to that lead goes from the same mailbox even when the other has room
+    db.add_message(conn, leads[0], "reply", "Re: hi", "thanks", status="approved")
+    calls.clear()
+    mailer.send_due(conn, cfg, TUE_9AM_CHICAGO, sleep=lambda *_: None, sender=sender)
+    assert calls and calls[0][1] == mailboxes.get(conn, first_lead["mailbox_id"])["smtp_user"]
+
+
+def test_main_mailbox_keeps_settings_limit(conn, cfg):
     cfg["sending"]["warmup"] = None
     cfg["sending"]["daily_limit"] = 1
     campaigns.ensure_default(conn, cfg)
-    box = {"from_name": "Asha", "from_email": "asha@rank.example", "smtp_host": "smtp.rank.example", "smtp_user": "asha@rank.example",
-           "smtp_password": crypto.encrypt("pw-123")}
-    cid = add_campaign(conn, mailbox=box, settings={**SEO, "sending": {"daily_limit": 2}})
-    for i in range(3):
-        for camp in (cid, None):
-            lid = make_lead(conn, status="in_sequence", company=f"C{i}{camp}", domain=f"c{i}{camp}.example", email=f"p@c{i}{camp}.example",
-                            campaign_id=camp, country="US", city="Chicago")
-            db.add_message(conn, lid, "first", "hi", "body", status="approved", step=1, scheduled_at=iso(TUE_9AM_CHICAGO))
-    calls = []
-    mailer.send_due(conn, cfg, TUE_9AM_CHICAGO, sleep=lambda *_: None,
-                    sender=lambda to, s, b, irt=None, mailbox=None: calls.append(mailbox) or f"<{len(calls)}>")
-    own = [c for c in calls if c]
-    assert len(own) == 2 and own[0]["smtp_password"] == "pw-123" and own[0]["from_email"] == "asha@rank.example"
-    assert len([c for c in calls if c is None]) == 1             # main mailbox keeps its own limit of 1
+    mailboxes.ensure_main(conn)
+    cid = add_campaign(conn, settings={**SEO, "sending": {"daily_limit": 50}})   # uses the main mailbox
+    queue_cold(conn, cid, 3, "m")
+    assert mailer.send_due(conn, cfg, TUE_9AM_CHICAGO, sleep=lambda *_: None, sender=lambda *a, **k: "<id>") == 1
 
 
-def test_closer_reads_each_campaign_mailbox(conn, cfg):
+def test_closer_reads_every_mailbox(conn, cfg):
     campaigns.ensure_default(conn, cfg)
-    add_campaign(conn, mailbox={"smtp_host": "smtp.rank.example", "smtp_user": "asha@rank.example", "smtp_password": crypto.encrypt("x")})
+    mailboxes.ensure_main(conn)
+    add_mailbox(conn, "asha@rank.example")
     seen = []
     closer.run(conn, cfg, fetch=lambda mailbox=None: seen.append((mailbox or {}).get("smtp_user", "main")) or iter(()))
     assert seen == ["main", "asha@rank.example"]
+
+
+def test_draft_and_stopped_campaigns_send_nothing_and_restart_resumes(conn, cfg):
+    campaigns.ensure_default(conn, cfg)
+    cid = add_campaign(conn, status="draft")
+    lid = make_lead(conn, status="ready", campaign_id=cid)
+    assert sequencer.tick(conn, cfg, TUE_9AM_CHICAGO) == 0
+    campaigns.set_status(conn, campaigns.get(conn, cid), "active")
+    assert sequencer.tick(conn, cfg, TUE_9AM_CHICAGO) == 1
+    assert campaigns.set_status(conn, campaigns.get(conn, cid), "stopped") == 1      # queued email 1 cancelled
+    assert db.get_lead(conn, lid)["status"] == "ready"
+    campaigns.set_status(conn, campaigns.get(conn, cid), "active")
+    assert sequencer.tick(conn, cfg, TUE_9AM_CHICAGO) == 1
+
+
+def test_manual_mode_makes_drafts_and_escalates_replies(conn, cfg, monkeypatch):
+    campaigns.ensure_default(conn, cfg)
+    cid = add_campaign(conn, mode="manual")
+    lid = make_lead(conn, status="ready", campaign_id=cid)
+    sequencer.tick(conn, cfg, TUE_9AM_CHICAGO)
+    assert conn.execute("SELECT status FROM messages WHERE lead_id=? AND kind='first'", (lid,)).fetchone()[0] == "draft"
+    monkeypatch.setattr(closer, "analyse", lambda *a: {"category": "interested", "confidence": 0.99, "needs_human": False,
+                                                        "reason": "", "reply": "Great, here is my link."})
+    closer.handle_reply(conn, db.get_lead(conn, lid), {"subject": "Re", "body": "Yes", "message_id": "<x>", "in_reply_to": ""}, cfg, TUE_9AM_CHICAGO)
+    assert conn.execute("SELECT status FROM messages WHERE lead_id=? AND kind='reply'", (lid,)).fetchone()[0] == "escalated"
 
 
 def test_no_price_list_means_no_proposal(conn, cfg):
@@ -140,3 +198,58 @@ def test_shared_main_mailbox_uses_main_limit(conn, cfg):
         db.add_message(conn, lid, "first", "hi", "body", status="approved", step=1, scheduled_at=iso(TUE_9AM_CHICAGO))
     sent = mailer.send_due(conn, cfg, TUE_9AM_CHICAGO, sleep=lambda *_: None, sender=lambda *a, **k: "<id>")
     assert sent == 1
+
+
+PRICES = [{"id": "setup", "name": "SEO setup", "price": 500, "billing": "one_time", "description": "Audit and fixes"},
+          {"id": "monthly", "name": "Monthly SEO", "price": 300, "billing": "monthly", "description": ""}]
+
+
+def test_own_price_list_proposal_with_bank_transfer(conn, cfg):
+    cfg["deals"]["max_extra_discount"] = 10
+    campaigns.ensure_default(conn, cfg)
+    cid = add_campaign(conn, pricing="list", price_list=PRICES, currency="GBP",
+                       payment={"provider": "manual", "instructions": "Bank: Example Bank, account 0000"})
+    lid = make_lead(conn, status="interested", campaign_id=cid)
+    did = deals.create_proposal(conn, lid, [], cfg, items=[{"id": "setup"}, {"id": "monthly", "qty": 2}], extra_discount_percent=25)
+    q = deals.get_deal(conn, did)["quote"]
+    assert q["kind"] == "list" and q["subtotal"] == 1100 and q["discounts"][0]["percent"] == 10   # capped at 10%
+    assert q["first_payment"] == 990 and q["recurring"] == [{"billing": "monthly", "label": "per month", "amount": 600}]
+    assert deals.send_proposal(conn, did, cfg) is None
+    body = conn.execute("SELECT body FROM messages WHERE kind='proposal'").fetchone()[0]
+    assert "£990.00" in body and "Bank: Example Bank" in body and "Cloudesk" not in body
+    deal = deals.get_deal(conn, did)
+    assert deal["payment_provider"] == "manual" and deals.tick(conn, cfg) == (0, 0)
+
+
+@responses.activate
+def test_stripe_payment_link_and_paid_check(conn, cfg):
+    campaigns.ensure_default(conn, cfg)
+    cid = add_campaign(conn, pricing="list", price_list=PRICES, payment={"provider": "stripe", "stripe_secret": crypto.encrypt("sk_test_1")})
+    lid = make_lead(conn, status="interested", campaign_id=cid)
+    did = deals.create_proposal(conn, lid, [], cfg, items=[{"id": "setup"}])
+    responses.post("https://api.stripe.com/v1/prices", json={"id": "price_1"})
+    responses.post("https://api.stripe.com/v1/payment_links", json={"id": "plink_1", "url": "https://buy.stripe.com/x"})
+    assert deals.send_proposal(conn, did, cfg) == "https://buy.stripe.com/x"
+    assert "unit_amount=50000" in responses.calls[0].request.body
+    responses.get("https://api.stripe.com/v1/checkout/sessions", json={"data": [{"id": "cs_1"}]})
+    assert deals.tick(conn, cfg)[0] == 1
+    assert db.get_lead(conn, lid)["status"] == "won"
+
+
+def test_price_file_import_xlsx_and_csv(tmp_path):
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Service", "Price (USD)", "Billing", "Details"])
+    ws.append(["Logo design", "$1,200", "one-time", "3 concepts"])
+    ws.append(["Retainer", 900, "Monthly", ""])
+    path = tmp_path / "prices.xlsx"
+    wb.save(path)
+    items = site_import.parse_price_file("prices.xlsx", path.read_bytes())
+    assert [(i["name"], i["price"], i["billing"]) for i in items] == [("Logo design", 1200.0, "one_time"), ("Retainer", 900.0, "monthly")]
+    items = site_import.parse_price_file("p.csv", b"name,price,billing\nAudit,99,once\n")
+    assert items[0]["billing"] == "one_time"
+    with pytest.raises(site_import.ImportError_):
+        site_import.parse_price_file("p.pdf", b"x")
+    with pytest.raises(site_import.ImportError_):
+        site_import.parse_price_file("p.csv", b"name,price\nAudit,free\n")

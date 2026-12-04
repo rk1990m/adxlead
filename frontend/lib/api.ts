@@ -152,7 +152,7 @@ export type Quote = {
 
 export type DealRow = {
   id: number; lead_id: number; status: string; company: string; email: string | null; contact_name: string | null;
-  first_payment: number; package: string; billing: string; seats: number; previous_total: number; url: string;
+  first_payment: number; package: string; billing: string; seats: number; previous_total: number; url: string; kind?: string; currency?: string;
   views: number; followups_sent: number; payment_url: string | null; created_at: string; sent_at: string | null; paid_at: string | null;
 };
 
@@ -181,4 +181,5 @@ export type Meta = {
   campaigns: CampaignInfo[];
 };
 
-export type CampaignInfo = { id: number; name: string; status: "active" | "paused"; is_default: boolean; pricing: "cloudesk" | "none" };
+export type CampaignInfo = { id: number; name: string; status: "draft" | "active" | "paused" | "stopped"; is_default: boolean;
+  pricing: "cloudesk" | "list" | "none"; mode: "settings" | "auto" | "manual"; currency: string };

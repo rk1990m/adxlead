@@ -34,8 +34,8 @@ export default function ProposalsPage() {
               <tbody className="divide-y divide-line">{items.map((d) => (
                 <tr key={d.id} className="hover:bg-canvas/70">
                   <td className="px-4 py-2.5"><Link href={`/proposals/edit?id=${d.id}`} className="font-medium hover:text-pine">{d.company}</Link><div className="text-[12px] text-muted">{d.contact_name || d.email}</div></td>
-                  <td className="px-3 py-2.5 text-muted">{d.package} · {d.billing} · {d.seats} seat{d.seats === 1 ? "" : "s"}</td>
-                  <td className="num px-3 py-2.5 font-medium">{money(d.first_payment)}</td>
+                  <td className="px-3 py-2.5 text-muted">{d.kind === "list" ? `${d.seats} item${d.seats === 1 ? "" : "s"} · ${d.billing}` : `${d.package} · ${d.billing} · ${d.seats} seat${d.seats === 1 ? "" : "s"}`}</td>
+                  <td className="num px-3 py-2.5 font-medium">{d.currency && d.currency !== "USD" ? `${d.currency} ${d.first_payment.toLocaleString("en-US")}` : money(d.first_payment)}</td>
                   <td className="px-3 py-2.5"><StatusBadge status={d.status} label={{ draft: "Draft", sent: "Waiting for payment", paid: "Paid" }[d.status]} /></td>
                   <td className="num px-3 py-2.5 text-muted">{d.views}×</td>
                   <td className="num px-3 py-2.5 text-muted">{d.followups_sent}</td>

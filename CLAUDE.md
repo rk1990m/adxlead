@@ -28,12 +28,21 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 - Table `campaigns`; every lead has `campaign_id`. The default campaign is created from Settings on first start
   (`campaigns.ensure_default`) and its empty fields use the main Settings. Other campaigns inherit only the
   sender name and postal address - never the main offer's company, title, facts, booking link or ideal customer.
+- Status: draft (new) -> active -> paused / stopped (`campaigns.set_status`; stop cancels queued cold emails).
+  Only active campaigns search and send cold emails; replies and proposals always go. Mode: auto | manual |
+  settings (manual = every email and reply waits for approval).
 - Agents call `campaigns.for_lead(conn, cfg, lead)` before working on a lead; Hunter runs each active campaign
-  with its own targets (`hunter.run`), a source runs for a non-default campaign only if that campaign sets it up.
-- `pricing='cloudesk'` = Cloudesk Work price list + proposal builder; `none` = no proposals (`deals.NoPriceList`)
-  and no Cloudesk Work wording in emails (`writer.GENERIC_*`, audit page uses the campaign's pitch).
-- A campaign may have its own mailbox (password via `crypto.encrypt`); own mailboxes have their own daily cap and
-  inbox; campaigns on the main mailbox share the main limit. Paused campaign: no searches, no cold emails.
+  with its own targets, a source runs for a non-default campaign only if that campaign sets it up.
+- Prices: `pricing='cloudesk'` (Cloudesk Work engine, default campaign only), `list` (campaign's own price list,
+  `pricing.list_quote`, import from Excel/CSV or the website), `none` (no proposals, `deals.NoPriceList`).
+  Campaigns other than Cloudesk Work never get Cloudesk Work wording (`writer.GENERIC_*`).
+- Payments per campaign (`payments.py`): razorpay | stripe (auto paid-check) | link | manual (owner marks paid) |
+  none. Keys via `crypto.encrypt`; only api.razorpay.com / api.stripe.com are called.
+- Mailboxes (`mailboxes.py`): #1 main = Settings; more are shared by all campaigns. A campaign uses one or more;
+  cold emails rotate within each mailbox's daily limit and warm-up; a lead keeps the mailbox that first wrote
+  to it (`leads.mailbox_id`). Closer reads every active mailbox.
+- `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,
+  pages fetched with `net.fetch_page`); AI target suggestions; price file parsing. Nothing is saved there.
 
 ## Commands
 ```bash

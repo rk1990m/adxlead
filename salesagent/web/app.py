@@ -13,7 +13,7 @@ from functools import wraps
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from .. import campaigns, cli, db, deals, pricing
+from .. import campaigns, cli, db, deals, mailboxes, payments, pricing
 from .. import settings_store as ss
 from ..config import env, load_config
 
@@ -51,6 +51,7 @@ def conn():
                 ss.apply_env(c)
                 ss.ensure_password(c, env("DASHBOARD_PASSWORD"))
                 campaigns.ensure_default(c, ss.apply_config(c, load_config()))
+                mailboxes.ensure_main(c)
                 app.secret_key = ss.flask_secret(c, env("FLASK_SECRET"))
                 app.config["SESSION_COOKIE_SECURE"] = env("PUBLIC_BASE_URL").startswith("https") and not app.testing
                 _local.__dict__.clear()
@@ -492,8 +493,12 @@ def proposal_page(token):
     row = _count_view("deals", "id", "token", token)
     d = deals.get_deal(conn(), row["id"])
     lead = db.get_lead(conn(), d["lead_id"])
-    return render_template("proposal_public.html", deal=d, q=d["quote"], lead=lead,
-                           offer=campaigns.for_lead(conn(), cfg(), lead)["offer"])
+    lcfg = campaigns.for_lead(conn(), cfg(), lead)
+    camp = campaigns.get(conn(), lead["campaign_id"] or campaigns.default_id(conn()))
+    pay = payments.settings_for(lcfg, camp) if d.get("payment_provider") == "manual" else {}
+    return render_template("proposal_public.html", deal=d, q=d["quote"], lead=lead, offer=lcfg["offer"],
+                           money=lambda a: deals._money_c(a, d["quote"].get("currency", "USD")),
+                           pay_instructions=pay.get("instructions", ""))
 
 
 from .api import bp as api_bp  # noqa: E402  (registered last: it imports helpers from this module)

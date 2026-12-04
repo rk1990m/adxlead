@@ -19,7 +19,9 @@ OFFER_KEYS = ("company", "website", "one_liner", "pitch", "proof_points", "sende
               "booking_link", "postal_address", "call_to_action")
 INHERITED_OFFER_KEYS = ("sender_name", "postal_address")
 MAILBOX_KEYS = ("from_name", "from_email", "smtp_host", "smtp_port", "smtp_user", "smtp_password", "imap_host", "imap_port")
-PRICING = ("cloudesk", "none")
+PRICING = ("cloudesk", "list", "none")
+STATUSES = ("draft", "active", "paused", "stopped")
+MODES = ("settings", "auto", "manual")
 SOURCES = ("maps", "job_boards", "hiring", "funding", "agency_reviews")
 
 
@@ -62,8 +64,21 @@ def all_campaigns(conn):
 
 
 def info(camp):
+    keys = camp.keys()
     return {"id": camp["id"], "name": camp["name"], "status": camp["status"], "is_default": bool(camp["is_default"]),
-            "pricing": camp["pricing"]}
+            "pricing": camp["pricing"], "mode": camp["mode"] if "mode" in keys else "settings",
+            "currency": camp["currency"] if "currency" in keys else "USD"}
+
+
+def price_list(camp):
+    try:
+        return json.loads(camp["price_list"] or "[]") if camp is not None else []
+    except (TypeError, ValueError):
+        return []
+
+
+def payment(camp):
+    return _json(camp["payment"]) if camp is not None and "payment" in camp.keys() else {}
 
 
 def merged(base, camp):
@@ -100,6 +115,11 @@ def merged(base, camp):
     snd = s.get("sending") or {}
     if snd.get("daily_limit") not in (None, ""):
         out.setdefault("sending", {})["daily_limit"] = int(snd["daily_limit"])
+    if snd.get("from_name"):
+        out.setdefault("sending", {})["from_name"] = snd["from_name"]
+    mode = camp["mode"] if "mode" in camp.keys() else "settings"
+    if mode in ("auto", "manual"):
+        out["autopilot"] = mode == "auto"
 
     hunter = out.setdefault("hunter", {})
     h = s.get("hunter") or {}
@@ -145,26 +165,25 @@ def uses_cloudesk_pricing(cfg):
     return True if c is None else c.get("pricing") == "cloudesk"
 
 
-def mailbox(camp):
-    """Sending/reading details for this campaign, or None to use the main mailbox.
-    `own_server` is True when it has its own SMTP login; otherwise only the From name/address change."""
-    if camp is None:
-        return None
-    m = _json(camp["mailbox"])
-    if not any(m.get(k) for k in MAILBOX_KEYS):
-        return None
-    out = {k: m.get(k) or "" for k in MAILBOX_KEYS}
-    if out["smtp_password"]:
-        try:
-            out["smtp_password"] = crypto.decrypt(out["smtp_password"])
-        except crypto.SecretUnreadable:
-            log.warning("Campaign %s: saved mailbox password can't be decrypted - re-enter it", camp["id"])
-            out["smtp_password"] = ""
-    out["own_server"] = bool(out["smtp_host"] and out["smtp_user"])
-    out["key"] = f"campaign:{camp['id']}" if out["own_server"] else "main"
-    return out
+def pricing_kind(cfg):
+    c = cfg.get("_campaign")
+    return "cloudesk" if c is None else c.get("pricing", "none")
 
 
-def mailbox_key(conn, campaign_id):
-    mb = mailbox(get(conn, campaign_id or default_id(conn)))
-    return mb["key"] if mb else "main"
+def set_status(conn, camp, status):
+    """Start, pause or stop a campaign. Stopping cancels its queued cold emails (replies and proposals still go);
+    leads that never got email 1 go back to Qualified so a restart picks them up."""
+    if status not in STATUSES[1:]:
+        raise ValueError("Status must be active, paused or stopped.")
+    conn.execute("UPDATE campaigns SET status=?, updated_at=? WHERE id=?", (status, db.now(), camp["id"]))
+    cancelled = 0
+    if status == "stopped":
+        cancelled = conn.execute(
+            "UPDATE messages SET status='skipped', note='campaign stopped' WHERE status IN ('approved','draft') "
+            "AND kind IN ('first','followup','nurture') AND lead_id IN (SELECT id FROM leads WHERE campaign_id=?)",
+            (camp["id"],)).rowcount
+        conn.execute("UPDATE leads SET status='ready', seq_step=0 WHERE campaign_id=? AND status='in_sequence' AND id NOT IN "
+                     "(SELECT lead_id FROM messages WHERE status='sent' AND kind IN ('first','followup','nurture'))", (camp["id"],))
+    conn.commit()
+    db.log_event(conn, None, f"campaign_{status}", camp["name"] + (f" ({cancelled} queued emails cancelled)" if cancelled else ""))
+    return cancelled

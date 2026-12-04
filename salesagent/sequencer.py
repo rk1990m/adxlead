@@ -56,7 +56,7 @@ def tick(conn, cfg, now=None):
         log.info("Sequencer: autopilot paused")
         return 0
     now = now or datetime.now(timezone.utc)
-    paused = {r["id"] for r in conn.execute("SELECT id FROM campaigns WHERE status='paused'")}
+    paused = {r["id"] for r in conn.execute("SELECT id FROM campaigns WHERE status!='active'")}   # draft, paused, stopped
     queued = 0
 
     def settings(lead):

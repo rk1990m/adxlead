@@ -13,7 +13,7 @@ import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from . import campaigns, db, llm, net, notify, pricing
+from . import campaigns, db, llm, net, notify, payments, pricing
 from .config import env
 from .schedule import iso, parse
 from .writer import short_signature
@@ -29,6 +29,8 @@ def proposal_url(deal):
 
 
 def write_scope(lead, notes, q, cfg):
+    if q.get("kind") == "list":
+        return _write_list_scope(lead, notes, q, cfg)
     roles = ", ".join(f"{l['seats']} x {l['name']}" for l in q["lines"])
     if llm.available() and notes:
         try:
@@ -52,21 +54,57 @@ Return {{"scope": "bullet points as plain text lines starting with - "}}""",
     return "\n".join(lines)
 
 
+def _write_list_scope(lead, notes, q, cfg):
+    items = ", ".join(f"{l['qty']:g} x {l['name']}" for l in q["lines"])
+    banned = cfg["offer"].get("banned_phrases", [])
+    if llm.available() and notes:
+        try:
+            out = llm.ask_json(
+                f"""Write the scope section of a proposal from {cfg['offer'].get('company')} to {lead['company']}.
+Our call notes: {notes}
+Items in this proposal: {items}
+What we do: {cfg['offer'].get('one_liner', '')}
+Write 3-6 bullet points of what we will deliver (from the notes and items only, no invented features or promises).
+Never use: {', '.join(banned)}.
+Return {{"scope": "bullet points as plain text lines starting with - "}}""",
+                model=cfg.get("model", "claude-haiku-5-5"), max_tokens=500)
+            if out.get("scope") and not llm.contains_banned(out["scope"], banned):
+                return out["scope"].strip()
+        except Exception as exc:
+            log.warning("Deal agent: scope writing failed: %s", exc)
+    lines = [f"- {l}" for l in (notes or "").splitlines() if l.strip()]
+    lines += [f"- {l['qty']:g} x {l['name']}" + (f": {l['description']}" if l.get("description") else "") for l in q["lines"]]
+    return "\n".join(lines)
+
+
 class NoPriceList(ValueError):
     """The lead's campaign has no built-in price list, so the proposal builder can't price it."""
 
 
-def create_proposal(conn, lead_id, roles, cfg, package=None, billing=None, notes="", partner_code=False,
-                    extra_discount_percent=0):
-    lead = db.get_lead(conn, lead_id)
+def build_quote(conn, lead, cfg, roles=None, package=None, billing=None, partner_code=False, extra_discount_percent=0, items=None):
+    """Price a proposal with the lead's campaign price list (Cloudesk Work's, or the campaign's own)."""
     cfg = campaigns.for_lead(conn, cfg, lead)
-    if not campaigns.uses_cloudesk_pricing(cfg):
-        raise NoPriceList(f"The campaign {cfg['_campaign']['name']!r} has no price list. Send your own quote by email.")
+    kind = campaigns.pricing_kind(cfg)
     dcfg = cfg.get("deals", {})
-    q = pricing.quote(roles, package or dcfg.get("default_package", "growth"),
-                      billing or dcfg.get("default_billing", "monthly"), new_client=True,
-                      partner_code=partner_code, extra_discount_percent=extra_discount_percent,
-                      max_extra_discount=dcfg.get("max_extra_discount", 0))
+    if kind == "list":
+        camp = campaigns.get(conn, cfg["_campaign"]["id"])
+        plist = campaigns.price_list(camp)
+        if not plist:
+            raise NoPriceList(f"Add a price list to the campaign {camp['name']!r} first.")
+        return pricing.list_quote(plist, items or [], camp["currency"] or "USD", extra_discount_percent, dcfg.get("max_extra_discount", 0))
+    if kind != "cloudesk":
+        raise NoPriceList(f"The campaign {cfg['_campaign']['name']!r} has no price list. Add one in the campaign, or send your quote by email.")
+    return pricing.quote(roles or [], package or dcfg.get("default_package", "growth"), billing or dcfg.get("default_billing", "monthly"),
+                         new_client=True, partner_code=partner_code, extra_discount_percent=extra_discount_percent,
+                         max_extra_discount=dcfg.get("max_extra_discount", 0))
+
+
+def create_proposal(conn, lead_id, roles, cfg, package=None, billing=None, notes="", partner_code=False,
+                    extra_discount_percent=0, items=None):
+    lead = db.get_lead(conn, lead_id)
+    q = build_quote(conn, lead, cfg, roles, package, billing, partner_code, extra_discount_percent, items)
+    cfg = campaigns.for_lead(conn, cfg, lead)
+    dcfg = cfg.get("deals", {})
     q["valid_until"] = (datetime.now(timezone.utc) + timedelta(days=int(dcfg.get("proposal_valid_days", 14)))).date().isoformat()
     scope = write_scope(lead, notes, q, cfg)
     cur = conn.execute("INSERT INTO deals (lead_id, status, quote, scope, notes, token, created_at) VALUES (?,?,?,?,?,?,?)",
@@ -110,7 +148,38 @@ def create_payment_link(deal, lead, cfg, http_post=None):
     return data["id"], data["short_url"]
 
 
-def proposal_email(deal, lead, cfg, url):
+def _money_c(amount, currency="USD"):
+    sym = {"USD": "$", "EUR": "€", "GBP": "£", "INR": "₹", "AUD": "A$", "CAD": "C$", "SGD": "S$", "AED": "AED "}.get(currency, currency + " ")
+    return f"{sym}{amount:,.2f}"
+
+
+def _list_proposal_email(deal, lead, cfg, url, how_to_pay):
+    q = deal["quote"]
+    cur = q.get("currency", "USD")
+    first = (lead["contact_name"] or "").split()
+    items = "\n".join(f"- {l['qty']:g} x {l['name']} ({l['billing_label']}): {_money_c(l['total'], cur)}" for l in q["lines"])
+    disc = "\n".join(f"- {d['label']}: -{d['percent']:g}% ({_money_c(d['amount'], cur)})" for d in q["discounts"])
+    rec = "\n".join(f"Then {_money_c(r['amount'], cur)} {r['label']}." for r in q.get("recurring", []))
+    body = f"""{'Hi ' + first[0] + ',' if first else 'Hi,'}
+
+Thanks for your time. Here is your proposal:
+{proposal_url(deal)}
+
+Summary
+{items}
+{disc}
+- First payment: {_money_c(q['first_payment'], cur)}
+{rec}
+
+{how_to_pay}
+
+This offer is valid until {q['valid_until']}. Happy to answer any questions."""
+    return f"Your {cfg['offer'].get('company', '')} proposal", body + short_signature(cfg["offer"])
+
+
+def proposal_email(deal, lead, cfg, url, how_to_pay=None):
+    if deal["quote"].get("kind") == "list":
+        return _list_proposal_email(deal, lead, cfg, url, how_to_pay or (f"You can pay here: {url}" if url else "Payment details are on the proposal page."))
     q = deal["quote"]
     first = (lead["contact_name"] or "").split()
     hi = f"Hi {first[0]}," if first else "Hi,"
@@ -139,11 +208,19 @@ def send_proposal(conn, deal_id, cfg, http_post=None):
     deal = get_deal(conn, deal_id)
     lead = db.get_lead(conn, deal["lead_id"])
     cfg = campaigns.for_lead(conn, cfg, lead)
-    link_id, url = create_payment_link(deal, lead, cfg, http_post)
-    subject, body = proposal_email(deal, lead, cfg, url)
+    camp = campaigns.get(conn, lead["campaign_id"] or campaigns.default_id(conn))
+    if deal["quote"].get("kind") == "list" or (camp is not None and campaigns.payment(camp).get("provider")):
+        provider, link_id, url = payments.create_link(deal, lead, cfg, camp, http_post)
+    else:   # Cloudesk Work with the keys in Settings: unchanged
+        link_id, url = create_payment_link(deal, lead, cfg, http_post)
+        provider = "razorpay" if link_id else "link"
+    how = None
+    if provider == "manual":
+        how = "How to pay:\n" + (payments.settings_for(cfg, camp).get("instructions") or "We'll send payment details separately.")
+    subject, body = proposal_email(deal, lead, cfg, url, how)
     db.add_message(conn, lead["id"], "proposal", subject, body, status="approved")
-    conn.execute("UPDATE deals SET status='sent', payment_link_id=?, payment_url=?, sent_at=? WHERE id=?",
-                 (link_id, url, db.now(), deal_id))
+    conn.execute("UPDATE deals SET status='sent', payment_link_id=?, payment_url=?, payment_provider=?, sent_at=? WHERE id=?",
+                 (link_id, url, provider, db.now(), deal_id))
     conn.commit()
     db.cancel_pending(conn, lead["id"])
     db.set_status(conn, lead["id"], "proposal_sent", f"${deal['quote']['first_payment']}")
@@ -164,15 +241,19 @@ def mark_won(conn, deal, cfg, how="Razorpay payment"):
     conn.commit()
     db.set_status(conn, lead["id"], "won", how)
     first = (lead["contact_name"] or "").split()
-    body = (f"{'Hi ' + first[0] + ',' if first else 'Hi,'}\n\nThank you - your payment is confirmed and you're all set. "
-            "Your Technical Project Manager will be assigned within 24 hours and will reach out to plan the first "
-            "sprint. Work starts within 48 hours.\n\nWelcome to " + cfg["offer"]["company"] + ".")
+    if campaigns.uses_cloudesk_pricing(cfg):
+        body = (f"{'Hi ' + first[0] + ',' if first else 'Hi,'}\n\nThank you - your payment is confirmed and you're all set. "
+                "Your Technical Project Manager will be assigned within 24 hours and will reach out to plan the first "
+                "sprint. Work starts within 48 hours.\n\nWelcome to " + cfg["offer"]["company"] + ".")
+    else:
+        body = (f"{'Hi ' + first[0] + ',' if first else 'Hi,'}\n\nThank you - your payment is confirmed. "
+                "I'll be in touch shortly about next steps.\n\nWelcome to " + cfg["offer"]["company"] + ".")
     db.add_message(conn, lead["id"], "welcome", f"Welcome to {cfg['offer']['company']}", body + short_signature(cfg["offer"]),
                    status="approved")
     q = deal["quote"]
     notify.owner(f"WON: {lead['company']} paid ${q['first_payment']:,.2f}",
                  f"{lead['company']} ({lead['email']}) paid the first {q['period']} of the {q['package_name']} "
-                 f"{q['billing']} plan.\nActivate the client in Cloudesk Work admin and assign a PM within 24 hours.\n"
+                 f"{q['billing']} plan.\n" + ("Activate the client in Cloudesk Work admin and assign a PM within 24 hours.\n" if campaigns.uses_cloudesk_pricing(cfg) else "") +
                  f"{notify.dashboard_link('/lead/' + str(lead['id']))}", cfg)
 
 
@@ -183,14 +264,19 @@ def tick(conn, cfg, now=None, http_get=None):
     paid = followups = 0
     for row in conn.execute("SELECT * FROM deals WHERE status='sent'").fetchall():
         deal = get_deal(conn, row["id"])
-        if deal["payment_link_id"] and env("RAZORPAY_KEY_ID"):
+        if deal["payment_link_id"]:
+            lead_ = db.get_lead(conn, deal["lead_id"])
+            camp = campaigns.get(conn, lead_["campaign_id"] or campaigns.default_id(conn)) if lead_ else None
             try:
-                if payment_status(deal["payment_link_id"], http_get) == "paid":
-                    mark_won(conn, deal, cfg)
+                legacy = deal.get("payment_provider") in (None, "razorpay") and (camp is None or not campaigns.payment(camp).get("provider"))
+                done = (payment_status(deal["payment_link_id"], http_get) == "paid") if legacy and env("RAZORPAY_KEY_ID") \
+                    else payments.is_paid(deal, campaigns.for_lead(conn, cfg, lead_), camp, http_get)
+                if done:
+                    mark_won(conn, deal, cfg, f"{(deal.get('payment_provider') or 'razorpay').title()} payment")
                     paid += 1
                     continue
             except Exception as exc:
-                log.warning("Razorpay check failed for deal %s: %s", deal["id"], exc)
+                log.warning("Payment check failed for deal %s: %s", deal["id"], exc)
         n = deal["followups_sent"]
         if n < len(days) and now >= parse(deal["sent_at"]) + timedelta(days=days[n]) and not db.autopilot_paused(conn):
             lead = db.get_lead(conn, deal["lead_id"])

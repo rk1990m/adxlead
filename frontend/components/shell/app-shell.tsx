@@ -18,10 +18,10 @@ import { useConfirm, useToast } from "@/components/ui/feedback";
 const NAV: { href: string; label: string; icon: typeof Gauge; badge?: "approvals" | "inbox" }[] = [
   { href: "/overview", label: "Overview", icon: Gauge },
   { href: "/today", label: "Today", icon: CalendarCheck, badge: "approvals" },
+  { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/hunter", label: "Lead Hunter", icon: Radar },
   { href: "/auditor", label: "Website Auditor", icon: ShieldCheck },
   { href: "/leads", label: "Leads", icon: Users },
-  { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/emails", label: "Emails", icon: Mail },
   { href: "/inbox", label: "Inbox", icon: Inbox, badge: "inbox" },
   { href: "/pipeline", label: "Sales Pipeline", icon: KanbanSquare },

@@ -48,7 +48,7 @@ function LeadView() {
   const inbound = data.messages.filter((m) => m.kind === "inbound");
   const camps = meta?.campaigns || [];
   const camp = camps.find((c) => c.id === lead.campaign_id) || camps.find((c) => c.is_default);
-  const canPropose = !camp || camp.pricing === "cloudesk";
+  const canPropose = !camp || camp.pricing !== "none";
   const movable = ["new", "audited", "ready", "disqualified", "lost", "nurture", "skipped"].includes(lead.status);
   const outgoing = data.messages.filter((m) => m.kind !== "inbound");
   const stageIdx = STAGE_FLOW.indexOf(lead.status);

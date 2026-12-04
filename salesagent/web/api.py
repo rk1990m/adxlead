@@ -16,7 +16,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import auditor, campaigns, closer, crypto, db, deals, hunter, net, notify, pricing, qualifier, report
+from .. import auditor, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, net, notify, payments, pricing, qualifier, report, site_import
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -288,6 +288,7 @@ def _deal_rows(where="1=1", params=(), limit=50):
         d = dict(r)
         q = json.loads(d.pop("quote"))
         d.update(first_payment=q["first_payment"], package=q["package_name"], billing=q["billing"], seats=q["seats"],
+                 kind=q.get("kind", "cloudesk"), currency=q.get("currency", "USD"),
                  previous_total=q["previous_total"], url=f"{env('PUBLIC_BASE_URL').rstrip('/')}/proposal/{d['token']}")
         out.append(d)
     return out
@@ -854,17 +855,17 @@ def campaign():
         "in_sequence": one(f"SELECT COUNT(*) FROM leads WHERE status='in_sequence'{lw}"),
     }
     stats["delivered"] = max(stats["sent"] - stats["bounced"], 0)
-    from .. import mailer
     conf = campaigns.merged(cfg(), camp) if camp else cfg()
-    key = ((campaigns.mailbox(camp) or {}).get("key", "main") if camp else None) if campaigns.all_campaigns(c) else None
-    cap_conf = conf if key not in (None, "main") else cfg()
+    boxes = mailboxes.for_campaign(c, camp) if camp else mailboxes.all_mailboxes(c)
     sc = conf.get("sending", {})
     qw = "m.status IN ('approved','draft','escalated') AND m.kind IN ('first','followup','nurture')" + (" AND l.campaign_id=?" if cp else "")
     return jsonify(
         stats=stats, steps=steps, autopilot=cfg().get("autopilot", True), paused=db.autopilot_paused(c),
         campaign=campaigns.info(camp) if camp else None,
-        sending={"daily_limit": cap_conf.get("sending", {}).get("daily_limit"), "cap_today": mailer.daily_cap(c, cap_conf, key=key),
-                 "sent_today": mailer.sent_today(c, key=key), "mailbox": key or "main",
+        sending={"daily_limit": cfg().get("sending", {}).get("daily_limit"), "cap_today": sum(mailboxes.daily_cap(c, b, cfg()) for b in boxes),
+                 "sent_today": sum(mailboxes.sent_today(c, b) for b in boxes),
+                 "mailboxes": [{"id": b["id"], "label": b["label"] or mailboxes.address(b), "sent_today": mailboxes.sent_today(c, b),
+                                "cap_today": mailboxes.daily_cap(c, b, cfg()), "status": b["status"]} for b in boxes],
                  "window": f"{sc.get('window_start', '09:00')}-{sc.get('window_end', '11:30')}", "weekdays_only": sc.get("weekdays_only", True),
                  "followup_days": conf.get("sequence", {}).get("followup_days", [3, 4, 7])},
         queue=_message_rows(qw, p, limit=200),
@@ -939,22 +940,32 @@ def pipeline_move():
 
 # ------------------------------------------------------------------ deals / proposals
 def _quote_args(data):
+    items = [{"id": str(i.get("id")), "qty": float(i.get("qty") or 1)} for i in data.get("items", []) if i.get("id")]
     roles = [{"role": r.get("role"), "seats": int(r.get("seats", 1))} for r in data.get("roles", [])
              if r.get("role") in pricing.PREVIOUS_HOURLY and int(r.get("seats", 1)) > 0]
+    if items:
+        return dict(items=items, roles=[], package=None, billing=None, partner_code=False, extra=float(data.get("extra_discount") or 0))
     if not roles:
         raise ValueError("Pick at least one role.")
     return dict(roles=roles, package=data.get("package") or cfg()["deals"].get("default_package", "growth"),
                 billing=data.get("billing") or cfg()["deals"].get("default_billing", "monthly"),
-                partner_code=bool(data.get("partner_code")), extra=float(data.get("extra_discount") or 0))
+                partner_code=bool(data.get("partner_code")), extra=float(data.get("extra_discount") or 0), items=None)
 
 
 @bp.post("/deals/quote")
 @api_login_required
 def deal_quote():
+    data = body()
+    lead = db.get_lead(conn(), int(data["lead_id"])) if data.get("lead_id") else None
     try:
-        a = _quote_args(body())
-        q = pricing.quote(a["roles"], a["package"], a["billing"], new_client=True, partner_code=a["partner_code"],
-                          extra_discount_percent=a["extra"], max_extra_discount=cfg()["deals"].get("max_extra_discount", 0))
+        a = _quote_args(data)
+        if lead is not None:
+            q = deals.build_quote(conn(), lead, cfg(), a["roles"], a["package"], a["billing"], a["partner_code"], a["extra"], a["items"])
+        else:
+            q = pricing.quote(a["roles"], a["package"], a["billing"], new_client=True, partner_code=a["partner_code"],
+                              extra_discount_percent=a["extra"], max_extra_discount=cfg()["deals"].get("max_extra_discount", 0))
+    except deals.NoPriceList as exc:
+        return jsonify(error="no_price_list", message=str(exc)), 409
     except (ValueError, KeyError) as exc:
         return jsonify(error="bad_request", message=str(exc)), 400
     return jsonify(quote=q)
@@ -978,9 +989,11 @@ def deal_create():
         return jsonify(error="bad_request", message=str(exc)), 400
     try:
         did = deals.create_proposal(conn(), lead["id"], a["roles"], cfg(), a["package"], a["billing"],
-                                    str(data.get("notes", ""))[:5000], a["partner_code"], a["extra"])
+                                    str(data.get("notes", ""))[:5000], a["partner_code"], a["extra"], a["items"])
     except deals.NoPriceList as exc:
         return jsonify(error="no_price_list", message=str(exc)), 409
+    except ValueError as exc:
+        return jsonify(error="bad_request", message=str(exc)), 400
     if data.get("scope"):
         conn().execute("UPDATE deals SET scope=? WHERE id=?", (str(data["scope"])[:8000], did))
         conn().commit()
@@ -1009,11 +1022,11 @@ def deal_update(did):
     data = body()
     if "scope" in data:
         conn().execute("UPDATE deals SET scope=? WHERE id=?", (str(data["scope"])[:8000], did))
-    if data.get("roles"):
+    if data.get("roles") or data.get("items"):
         try:
             a = _quote_args(data)
-            q = pricing.quote(a["roles"], a["package"], a["billing"], new_client=True, partner_code=a["partner_code"],
-                              extra_discount_percent=a["extra"], max_extra_discount=cfg()["deals"].get("max_extra_discount", 0))
+            q = deals.build_quote(conn(), db.get_lead(conn(), d["lead_id"]), cfg(), a["roles"], a["package"], a["billing"],
+                                  a["partner_code"], a["extra"], a["items"])
         except ValueError as exc:
             return jsonify(error="bad_request", message=str(exc)), 400
         q["valid_until"] = d["quote"].get("valid_until")
@@ -1035,7 +1048,7 @@ def deal_send(did):
     try:
         url = deals.send_proposal(conn(), did, cfg())
     except Exception as exc:
-        return jsonify(error="payment_link_failed", message=f"Could not create the payment link: {exc}"), 502
+        return jsonify(error="payment_link_failed", message=f"Could not create the payment link: {exc}. Check the payment settings of this campaign."), 502
     return jsonify(deal=_deal_detail(did), payment_url=url)
 
 
@@ -1098,83 +1111,55 @@ def _url_ok(v):
     return not v or v.startswith(("https://", "http://"))
 
 
+def _num(v, lo, hi):
+    if v in (None, ""):
+        return None
+    n = int(float(v))
+    if not lo <= n <= hi:
+        raise ValueError(f"{n} is outside {lo}-{hi}")
+    return n
+
+
 def _clean_settings(data):
     """Whitelist + type-check the campaign settings the app sends."""
     o = data.get("offer") or {}
     offer = {k: str(o.get(k) or "").strip()[:1500] for k in campaigns.OFFER_KEYS if k != "proof_points"}
-    offer["proof_points"] = _list(o.get("proof_points"), 12, 300)
-    offer["banned_phrases"] = _list(o.get("banned_phrases"), 50, 120)
+    offer["proof_points"] = [str(x).strip()[:300] for x in (o.get("proof_points") or []) if str(x).strip()][:12]
+    offer["banned_phrases"] = [str(x).strip()[:120] for x in (o.get("banned_phrases") or []) if str(x).strip()][:50]
     for k in ("website", "booking_link"):
         if not _url_ok(offer[k]):
-            raise ValueError(f"{k.replace('_', ' ').title()} must start with https://")
+            raise ValueError(f"{k.replace('_', ' ').capitalize()} must start with https://")
     h = data.get("hunter") or {}
-    hunter = {"maps": {"niches": _list((h.get("maps") or {}).get("niches")), "cities": _list((h.get("maps") or {}).get("cities"))},
+    hunter = {"maps": {"niches": _list((h.get("maps") or {}).get("niches")), "cities": [str(x).strip()[:120] for x in ((h.get("maps") or {}).get("cities") or []) if str(x).strip()][:30]},
               "job_boards": {"search_terms": _list((h.get("job_boards") or {}).get("search_terms")),
                              "countries": [c.upper()[:2] for c in _list((h.get("job_boards") or {}).get("countries"), 10)]},
               "hiring": {"keywords": _list((h.get("hiring") or {}).get("keywords"))},
               "funding": {"enabled": bool((h.get("funding") or {}).get("enabled"))},
               "agency_reviews": {"enabled": bool((h.get("agency_reviews") or {}).get("enabled"))}}
-    q = data.get("qualifier") or {}
-    seq = data.get("sequence") or {}
-    snd = data.get("sending") or {}
-
-    def num(v, lo, hi):
-        if v in (None, ""):
-            return None
-        n = int(float(v))
-        if not lo <= n <= hi:
-            raise ValueError(f"{n} is outside {lo}-{hi}")
-        return n
-    days = [num(d, 1, 60) for d in (seq.get("followup_days") or []) if d not in (None, "")][:3]
+    q, seq, snd = data.get("qualifier") or {}, data.get("sequence") or {}, data.get("sending") or {}
+    days = [_num(d, 1, 60) for d in (seq.get("followup_days") or []) if d not in (None, "")][:3]
     return {"offer": offer, "hunter": hunter,
-            "qualifier": {"ideal_customer": str(q.get("ideal_customer") or "").strip()[:1500], "min_score": num(q.get("min_score"), 0, 100)},
+            "qualifier": {"ideal_customer": str(q.get("ideal_customer") or "").strip()[:1500], "min_score": _num(q.get("min_score"), 0, 100)},
             "sequence": {"followup_days": days if len(days) == 3 else []},
-            "sending": {"daily_limit": num(snd.get("daily_limit"), 1, 500)}}
+            "sending": {"daily_limit": _num(snd.get("daily_limit"), 1, 500), "from_name": str(snd.get("from_name") or "").strip()[:100]}}
 
 
-def _clean_mailbox(data, old):
-    m = {k: str(data.get(k) or "").strip()[:200] for k in campaigns.MAILBOX_KEYS if k != "smtp_password"}
-    for k in ("smtp_port", "imap_port"):
-        if m[k] and not m[k].isdigit():
-            raise ValueError("Ports must be numbers.")
-    if m["from_email"] and "@" not in m["from_email"]:
-        raise ValueError("From address must be an email address.")
-    if data.get("smtp_password"):
-        m["smtp_password"] = crypto.encrypt(str(data["smtp_password"]))
-    elif not data.get("clear_password") and m["smtp_host"]:
-        m["smtp_password"] = old.get("smtp_password", "")
-    else:
-        m["smtp_password"] = ""
-    return m
-
-
-def _campaign_out(camp, with_stats=False):
-    c = conn()
-    s = campaigns._json(camp["settings"])
-    mb = campaigns._json(camp["mailbox"])
-    out = {**campaigns.info(camp), "settings": s, "created_at": camp["created_at"],
-           "mailbox": {**{k: mb.get(k, "") for k in campaigns.MAILBOX_KEYS if k != "smtp_password"},
-                       "password_set": bool(mb.get("smtp_password")),
-                       "password_unreadable": bool(mb.get("smtp_password")) and _unreadable(mb["smtp_password"])}}
-    if with_stats:
-        one = lambda sql: c.execute(sql, (camp["id"],)).fetchone()[0]
-        lead_q = "SELECT id FROM leads WHERE campaign_id=?"
-        key = (campaigns.mailbox(camp) or {}).get("key", "main")
-        from .. import mailer
-        lcfg = campaigns.merged(cfg(), camp)
-        cap_cfg = lcfg if key != "main" else cfg()
-        out["stats"] = {
-            "leads": one("SELECT COUNT(*) FROM leads WHERE campaign_id=?"),
-            "in_sequence": one("SELECT COUNT(*) FROM leads WHERE campaign_id=? AND status='in_sequence'"),
-            "sent": one(f"SELECT COUNT(*) FROM messages WHERE status='sent' AND kind IN ('first','followup','nurture') AND lead_id IN ({lead_q})"),
-            "replies": one(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='inbound' AND lead_id IN ({lead_q})"),
-            "interested": one(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='inbound' AND category='interested' AND lead_id IN ({lead_q})"),
-            "won": one(f"SELECT COUNT(*) FROM deals WHERE status='paid' AND lead_id IN ({lead_q})"),
-            "revenue": one(f"SELECT COALESCE(SUM(json_extract(quote,'$.first_payment')),0) FROM deals WHERE status='paid' AND lead_id IN ({lead_q})"),
-            "mailbox": key, "sent_today": mailer.sent_today(c, key=key), "cap_today": mailer.daily_cap(c, cap_cfg, key=key),
-        }
-        hs = lcfg.get("hunter", {})
-        out["sources_on"] = [src for src in campaigns.SOURCES if hs.get(src, {}).get("enabled", True)]
+def _clean_payment(data, old):
+    provider = data.get("provider") or ""
+    if provider and provider not in payments.PROVIDERS:
+        raise ValueError("Unknown payment option.")
+    out = {"provider": provider, "link_url": str(data.get("link_url") or "").strip()[:500],
+           "instructions": str(data.get("instructions") or "").strip()[:2000],
+           "razorpay_key_id": str(data.get("razorpay_key_id") or "").strip()[:100]}
+    if provider == "link" and not out["link_url"].startswith("https://"):
+        raise ValueError("The payment link must start with https://")
+    if provider == "manual" and not out["instructions"]:
+        raise ValueError("Write how the client should pay (bank details or other instructions).")
+    for k in ("razorpay_key_secret", "stripe_secret"):
+        new = str(data.get(k) or "").strip()
+        out[k] = crypto.encrypt(new) if new else ("" if data.get(f"clear_{k}") else old.get(k, ""))
+    if provider == "stripe" and not out["stripe_secret"]:
+        raise ValueError("Add the Stripe secret key (starts with sk_).")
     return out
 
 
@@ -1186,11 +1171,60 @@ def _unreadable(v):
         return True
 
 
+def _mailbox_out(row):
+    c = conn()
+    main = bool(row["is_main"])
+    return {"id": row["id"], "is_main": main, "label": row["label"] or ("Main mailbox" if main else mailboxes.address(row)),
+            "address": mailboxes.address(row) or "", "from_name": (env("FROM_NAME") if main else row["from_name"]) or "",
+            "from_email": row["from_email"] or "", "smtp_host": (env("SMTP_HOST") if main else row["smtp_host"]) or "",
+            "smtp_port": row["smtp_port"] or "", "smtp_user": (env("SMTP_USER") if main else row["smtp_user"]) or "",
+            "imap_host": row["imap_host"] or "", "imap_port": row["imap_port"] or "", "daily_limit": row["daily_limit"],
+            "status": row["status"], "configured": bool(env("SMTP_HOST") and env("SMTP_USER")) if main else bool(row["smtp_host"] and row["smtp_password"]),
+            "password_set": bool(row["smtp_password"]), "password_unreadable": bool(row["smtp_password"]) and _unreadable(row["smtp_password"]),
+            "sent_today": mailboxes.sent_today(c, row), "cap_today": mailboxes.daily_cap(c, row, cfg()),
+            "campaigns": mailboxes.used_by(c, row["id"])}
+
+
+def _campaign_out(camp, with_stats=False):
+    c = conn()
+    pay = campaigns.payment(camp)
+    out = {**campaigns.info(camp), "settings": campaigns._json(camp["settings"]), "created_at": camp["created_at"],
+           "mailbox_ids": json.loads(camp["mailbox_ids"] or "[]"), "price_list": campaigns.price_list(camp),
+           "payment": {"provider": pay.get("provider", ""), "link_url": pay.get("link_url", ""), "instructions": pay.get("instructions", ""),
+                       "razorpay_key_id": pay.get("razorpay_key_id", ""), "razorpay_secret_set": bool(pay.get("razorpay_key_secret")),
+                       "stripe_secret_set": bool(pay.get("stripe_secret")),
+                       "effective": payments.settings_for(cfg(), camp)["provider"]}}
+    if with_stats:
+        one = lambda sql: c.execute(sql, (camp["id"],)).fetchone()[0]
+        lq = "SELECT id FROM leads WHERE campaign_id=?"
+        boxes = mailboxes.for_campaign(c, camp)
+        lcfg = campaigns.merged(cfg(), camp)
+        out["stats"] = {
+            "leads": one("SELECT COUNT(*) FROM leads WHERE campaign_id=?"),
+            "in_sequence": one("SELECT COUNT(*) FROM leads WHERE campaign_id=? AND status='in_sequence'"),
+            "sent": one(f"SELECT COUNT(*) FROM messages WHERE status='sent' AND kind IN ('first','followup','nurture') AND lead_id IN ({lq})"),
+            "replies": one(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='inbound' AND lead_id IN ({lq})"),
+            "interested": one(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='inbound' AND category='interested' AND lead_id IN ({lq})"),
+            "won": one(f"SELECT COUNT(*) FROM deals WHERE status='paid' AND lead_id IN ({lq})"),
+            "revenue": one(f"SELECT COALESCE(SUM(json_extract(quote,'$.first_payment')),0) FROM deals WHERE status='paid' AND lead_id IN ({lq})"),
+            "sent_today": sum(mailboxes.sent_today(c, b) for b in boxes), "cap_today": sum(mailboxes.daily_cap(c, b, cfg()) for b in boxes),
+        }
+        out["mailboxes"] = [{"id": b["id"], "label": b["label"] or mailboxes.address(b), "is_main": bool(b["is_main"])} for b in boxes]
+        hs = lcfg.get("hunter", {})
+        out["sources_on"] = [src for src in campaigns.SOURCES if hs.get(src, {}).get("enabled", True)]
+        out["autopilot"] = lcfg.get("autopilot", True)
+    return out
+
+
 @bp.get("/campaigns")
 @api_login_required
 def campaigns_list():
-    return jsonify(items=[_campaign_out(c, True) for c in campaigns.all_campaigns(conn())],
-                   main={k: (cfg().get("offer", {}).get(k) or "") for k in campaigns.OFFER_KEYS if k != "proof_points"})
+    c = conn()
+    return jsonify(items=[_campaign_out(x, True) for x in campaigns.all_campaigns(c)],
+                   main={k: (cfg().get("offer", {}).get(k) or "") for k in campaigns.OFFER_KEYS if k != "proof_points"},
+                   mailboxes=[_mailbox_out(m) for m in mailboxes.all_mailboxes(c)],
+                   autopilot=cfg().get("autopilot", True), max_extra_discount=cfg().get("deals", {}).get("max_extra_discount", 0),
+                   ai=llm.available(), currencies=list(pricing.CURRENCIES), billing=pricing.BILLING)
 
 
 @bp.get("/campaigns/<int:cid>")
@@ -1205,26 +1239,45 @@ def _save_campaign(camp, data):
     name = str(data.get("name", camp["name"] if camp else "")).strip()[:80]
     if not name:
         raise ValueError("Give the campaign a name.")
-    dup = c.execute("SELECT 1 FROM campaigns WHERE lower(name)=lower(?) AND id!=?", (name, camp["id"] if camp else 0)).fetchone()
-    if dup:
+    if c.execute("SELECT 1 FROM campaigns WHERE lower(name)=lower(?) AND id!=?", (name, camp["id"] if camp else 0)).fetchone():
         raise ValueError("Another campaign already has this name.")
-    status = data.get("status", camp["status"] if camp else "active")
     pricing_ = data.get("pricing", camp["pricing"] if camp else "none")
-    if status not in ("active", "paused") or pricing_ not in campaigns.PRICING:
-        raise ValueError("Unknown status or pricing.")
+    mode = data.get("mode", camp["mode"] if camp else "manual")
+    if pricing_ not in campaigns.PRICING or mode not in campaigns.MODES:
+        raise ValueError("Unknown pricing or mode.")
+    if pricing_ == "cloudesk" and not (camp and (camp["is_default"] or camp["pricing"] == "cloudesk")):
+        raise ValueError("The Cloudesk Work price list is only for the Cloudesk Work campaign.")
+    currency = str(data.get("currency", camp["currency"] if camp else "USD")).upper()
+    if currency not in pricing.CURRENCIES:
+        raise ValueError("Unknown currency.")
     settings = json.dumps(_clean_settings(data["settings"])) if "settings" in data else (camp["settings"] if camp else "{}")
-    old_mb = campaigns._json(camp["mailbox"]) if camp else {}
-    mailbox = json.dumps(_clean_mailbox(data["mailbox"], old_mb)) if "mailbox" in data else (camp["mailbox"] if camp else "{}")
+    plist = json.dumps(pricing.clean_price_list(data["price_list"])) if "price_list" in data else (camp["price_list"] if camp else "[]")
+    if pricing_ == "list" and not json.loads(plist):
+        raise ValueError("Add at least one item to the price list, or choose no price list.")
+    pay = json.dumps(_clean_payment(data["payment"], campaigns.payment(camp) if camp else {})) if "payment" in data else (camp["payment"] if camp else "{}")
+    if "mailbox_ids" in data:
+        ids = [int(i) for i in data["mailbox_ids"] or []]
+        if any(not mailboxes.get(c, i) for i in ids):
+            raise ValueError("One of those mailboxes doesn't exist.")
+        box_ids = json.dumps(sorted(set(ids)))
+    else:
+        box_ids = camp["mailbox_ids"] if camp else "[]"
     if camp:
-        c.execute("UPDATE campaigns SET name=?, status=?, pricing=?, settings=?, mailbox=?, updated_at=? WHERE id=?",
-                  (name, status, pricing_, settings, mailbox, db.now(), camp["id"]))
+        c.execute("UPDATE campaigns SET name=?, pricing=?, mode=?, currency=?, settings=?, price_list=?, payment=?, mailbox_ids=?, updated_at=? WHERE id=?",
+                  (name, pricing_, mode, currency, settings, plist, pay, box_ids, db.now(), camp["id"]))
         cid = camp["id"]
     else:
-        cid = c.execute("INSERT INTO campaigns (name, status, is_default, pricing, settings, mailbox, created_at, updated_at) "
-                        "VALUES (?,?,0,?,?,?,?,?)", (name, status, pricing_, settings, mailbox, db.now(), db.now())).lastrowid
+        cid = c.execute("INSERT INTO campaigns (name, status, is_default, pricing, mode, currency, settings, price_list, payment, mailbox_ids, mailbox, "
+                        "created_at, updated_at) VALUES (?, 'draft', 0, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?)",
+                        (name, pricing_, mode, currency, settings, plist, pay, box_ids, db.now(), db.now())).lastrowid
     c.commit()
-    db.log_event(c, None, "campaign_saved", f"{name} ({status})")
-    return campaigns.get(c, cid)
+    db.log_event(c, None, "campaign_saved", name)
+    camp = campaigns.get(c, cid)
+    status = data.get("status")
+    if status and status != camp["status"] and status != "draft":
+        campaigns.set_status(c, camp, status)
+        camp = campaigns.get(c, cid)
+    return camp
 
 
 @bp.post("/campaigns")
@@ -1248,6 +1301,19 @@ def campaign_update(cid):
     return jsonify(campaign=_campaign_out(camp, True))
 
 
+@bp.post("/campaigns/<int:cid>/status")
+@api_login_required
+def campaign_status(cid):
+    c = conn()
+    camp = campaigns.get(c, cid) or abort(404)
+    status = body().get("status")
+    try:
+        cancelled = campaigns.set_status(c, camp, status)
+    except ValueError as exc:
+        return jsonify(error="bad_request", message=str(exc)), 400
+    return jsonify(campaign=_campaign_out(campaigns.get(c, cid), True), cancelled=cancelled)
+
+
 @bp.delete("/campaigns/<int:cid>")
 @api_login_required
 def campaign_delete(cid):
@@ -1259,7 +1325,7 @@ def campaign_delete(cid):
     active = c.execute("SELECT COUNT(*) FROM leads WHERE campaign_id=? AND status IN ('in_sequence','replied','interested',"
                        "'meeting_booked','proposal_sent')", (cid,)).fetchone()[0]
     if active:
-        return jsonify(error="active_leads", message=f"{active} leads in this campaign are in conversation. Pause it instead."), 409
+        return jsonify(error="active_leads", message=f"{active} leads in this campaign are in conversation. Stop it instead."), 409
     moved = c.execute("UPDATE leads SET campaign_id=? WHERE campaign_id=?", (campaigns.default_id(c), cid)).rowcount
     c.execute("DELETE FROM campaigns WHERE id=?", (cid,))
     c.commit()
@@ -1267,16 +1333,148 @@ def campaign_delete(cid):
     return jsonify(ok=True, moved=moved)
 
 
-@bp.post("/campaigns/<int:cid>/test-mailbox")
+@bp.post("/campaigns/import-website")
 @api_login_required
-def campaign_test_mailbox(cid):
+def campaign_import_website():
+    url = str(body().get("url") or "").strip()
+    if not url:
+        return jsonify(error="bad_request", message="Enter the website address."), 400
+    try:
+        return jsonify(site_import.extract(url, cfg()))
+    except site_import.ImportError_ as exc:
+        return jsonify(error="import_failed", message=str(exc)), 400
+
+
+@bp.post("/campaigns/suggest-targets")
+@api_login_required
+def campaign_suggest_targets():
+    d = body()
+    try:
+        return jsonify(site_import.suggest_targets(str(d.get("one_liner") or "")[:1500], str(d.get("ideal_customer") or "")[:1500],
+                                                   str(d.get("markets") or "")[:300], cfg()))
+    except site_import.ImportError_ as exc:
+        return jsonify(error="suggest_failed", message=str(exc)), 400
+
+
+@bp.post("/campaigns/parse-price-list")
+@api_login_required
+def campaign_parse_price_list():
+    f = request.files.get("file")
+    if not f:
+        return jsonify(error="no_file", message="Choose a file."), 400
+    data = f.read(2 * 1024 * 1024 + 1)
+    if len(data) > 2 * 1024 * 1024:
+        return jsonify(error="too_large", message="The file must be under 2 MB."), 400
+    try:
+        return jsonify(items=site_import.parse_price_file(f.filename, data))
+    except site_import.ImportError_ as exc:
+        return jsonify(error="bad_file", message=str(exc)), 400
+
+
+@bp.post("/campaigns/<int:cid>/test-payment")
+@api_login_required
+def campaign_test_payment(cid):
     camp = campaigns.get(conn(), cid) or abort(404)
-    mb = campaigns.mailbox(camp)
-    if not mb or not mb["own_server"]:
-        return jsonify(ok=False, message="This campaign uses the main mailbox. Test it in Settings, Integrations."), 400
+    try:
+        return jsonify(ok=True, message=payments.test(campaigns.merged(cfg(), camp), camp))
+    except Exception as exc:
+        return jsonify(ok=False, message=str(exc)[:300]), 400
+
+
+# ------------------------------------------------------------------ mailboxes (shared by campaigns)
+def _clean_mailbox(data, old=None):
+    m = {k: str(data.get(k) or "").strip()[:200] for k in ("label", "from_name", "from_email", "smtp_host", "smtp_port", "smtp_user", "imap_host", "imap_port")}
+    for k in ("smtp_port", "imap_port"):
+        if m[k] and not m[k].isdigit():
+            raise ValueError("Ports must be numbers.")
+    if m["from_email"] and "@" not in m["from_email"]:
+        raise ValueError("From address must be an email address.")
+    if not m["smtp_host"] or not m["smtp_user"]:
+        raise ValueError("SMTP server and login are required.")
+    pw = str(data.get("smtp_password") or "")
+    m["smtp_password"] = crypto.encrypt(pw) if pw else (old["smtp_password"] if old else "")
+    if not m["smtp_password"]:
+        raise ValueError("Enter the app password for this mailbox.")
+    m["daily_limit"] = _num(data.get("daily_limit"), 1, 500)
+    return m
+
+
+@bp.get("/mailboxes")
+@api_login_required
+def mailboxes_list():
+    return jsonify(items=[_mailbox_out(m) for m in mailboxes.all_mailboxes(conn())])
+
+
+@bp.post("/mailboxes")
+@api_login_required
+def mailbox_create():
+    c = conn()
+    try:
+        m = _clean_mailbox(body())
+    except (ValueError, TypeError) as exc:
+        return jsonify(error="bad_request", message=str(exc)), 400
+    if c.execute("SELECT 1 FROM mailboxes WHERE lower(smtp_user)=lower(?)", (m["smtp_user"],)).fetchone():
+        return jsonify(error="duplicate", message="This mailbox is already added."), 409
+    mid = c.execute(f"INSERT INTO mailboxes (is_main, {', '.join(m)}, status, created_at, updated_at) VALUES (0, {', '.join('?' * len(m))}, 'active', ?, ?)",
+                    (*m.values(), db.now(), db.now())).lastrowid
+    c.commit()
+    db.log_event(c, None, "mailbox_added", m["smtp_user"])
+    return jsonify(mailbox=_mailbox_out(mailboxes.get(c, mid))), 201
+
+
+@bp.patch("/mailboxes/<int:mid>")
+@api_login_required
+def mailbox_update(mid):
+    c = conn()
+    row = mailboxes.get(c, mid) or abort(404)
+    d = body()
+    if row["is_main"]:
+        if "label" in d:
+            c.execute("UPDATE mailboxes SET label=?, updated_at=? WHERE id=?", (str(d["label"]).strip()[:80] or "Main mailbox", db.now(), mid))
+            c.commit()
+        return jsonify(mailbox=_mailbox_out(mailboxes.get(c, mid)))
+    if "status" in d and len(d) == 1:
+        if d["status"] not in ("active", "paused"):
+            return jsonify(error="bad_request"), 400
+        c.execute("UPDATE mailboxes SET status=?, updated_at=? WHERE id=?", (d["status"], db.now(), mid))
+    else:
+        try:
+            m = _clean_mailbox(d, row)
+        except (ValueError, TypeError) as exc:
+            return jsonify(error="bad_request", message=str(exc)), 400
+        c.execute(f"UPDATE mailboxes SET {', '.join(k + '=?' for k in m)}, updated_at=? WHERE id=?", (*m.values(), db.now(), mid))
+    c.commit()
+    return jsonify(mailbox=_mailbox_out(mailboxes.get(c, mid)))
+
+
+@bp.delete("/mailboxes/<int:mid>")
+@api_login_required
+def mailbox_delete(mid):
+    c = conn()
+    row = mailboxes.get(c, mid) or abort(404)
+    if row["is_main"]:
+        return jsonify(error="main", message="The main mailbox comes from Settings and can't be deleted."), 409
+    for camp in campaigns.all_campaigns(c):
+        ids = [i for i in json.loads(camp["mailbox_ids"] or "[]") if i != mid]
+        c.execute("UPDATE campaigns SET mailbox_ids=? WHERE id=?", (json.dumps(ids), camp["id"]))
+    c.execute("UPDATE leads SET mailbox_id=NULL WHERE mailbox_id=?", (mid,))
+    c.execute("DELETE FROM mailboxes WHERE id=?", (mid,))
+    c.commit()
+    db.log_event(c, None, "mailbox_deleted", row["smtp_user"])
+    return jsonify(ok=True)
+
+
+@bp.post("/mailboxes/<int:mid>/test")
+@api_login_required
+def mailbox_test(mid):
+    row = mailboxes.get(conn(), mid) or abort(404)
+    if row["is_main"]:
+        ok, msg = _app().run_integration_test("email")
+        return jsonify(ok=ok, message=msg), (200 if ok else 400)
+    mb = mailboxes.creds(row)
     import smtplib
     try:
-        with smtplib.SMTP(mb["smtp_host"], int(mb.get("smtp_port") or 587), timeout=20) as s:
+        with smtplib.SMTP(mb["smtp_host"], int(mb["smtp_port"] or 587), timeout=20) as s:
             s.starttls()
             s.login(mb["smtp_user"], mb["smtp_password"])
     except Exception as exc:

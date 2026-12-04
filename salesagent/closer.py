@@ -15,7 +15,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import campaigns, db, llm, mailer, notify, pricing
+from . import campaigns, db, llm, mailboxes, mailer, notify, pricing
 from .schedule import iso
 from .writer import short_signature
 
@@ -159,7 +159,7 @@ def handle_reply(conn, lead, msg, cfg, now):
         db.set_status(conn, lead["id"], "replied")
 
     topics = [t for t in ccfg.get("escalate_topics", []) if t.lower() in msg["body"].lower()]
-    escalate = (not ccfg.get("auto_reply", True) or a["needs_human"] or topics or not a["reply"]
+    escalate = (not ccfg.get("auto_reply", True) or not cfg.get("autopilot", True) or a["needs_human"] or topics or not a["reply"]
                 or a["confidence"] < float(ccfg.get("min_confidence", 0.75))
                 or llm.contains_banned(a["reply"], cfg["offer"].get("banned_phrases", []))
                 or db.autopilot_paused(conn))
@@ -237,7 +237,7 @@ def process(conn, msg, cfg, now=None):
 def run(conn, cfg, fetch=mailer.fetch_inbox):
     """Read the main inbox, then every campaign mailbox that has its own login."""
     n = 0
-    boxes = [None] + [mb for mb in (campaigns.mailbox(c) for c in campaigns.all_campaigns(conn)) if mb and mb["own_server"]]
+    boxes = [None] + [mailboxes.creds(r) for r in mailboxes.all_mailboxes(conn) if not r["is_main"] and r["status"] == "active"]
     seen = set()
     for mb in boxes:
         ident = (mb or {}).get("smtp_user", "main").lower()
