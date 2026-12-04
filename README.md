@@ -69,7 +69,8 @@ sudo -u salesagent crontab /opt/cloudesk-sales-agent/deploy/crontab.txt
   with SPF, DKIM and DMARC, so cold email can never hurt `cloudesk.work`. Google Workspace needs an App Password.
 - `OWNER_EMAIL` (+ optional `SLACK_WEBHOOK_URL`): where alerts and the daily report go.
 - `PUBLIC_BASE_URL`: e.g. `https://leads.cloudesk.work`. Audit reports and proposals are shared from here.
-- `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET`: international payments must be enabled for USD. Without keys,
+- `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET`: the **same keys Cloudesk Work already uses** (copy them from Cloudesk Work
+  admin settings; never regenerate them, that would break the website checkout). Without keys,
   proposals link to `deals.checkout_url` (cloudesk.work/pricing) instead.
 - `DASHBOARD_PASSWORD`: login stays blocked until you change it from `change-me`.
 
