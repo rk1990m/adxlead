@@ -1,0 +1,49 @@
+@import "tailwindcss";
+@import "@fontsource-variable/instrument-sans";
+
+/* AdxLead design tokens */
+@theme {
+  --font-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-canvas: #f3f4f1;
+  --color-surface: #ffffff;
+  --color-sunken: #eceee9;
+  --color-line: #e3e6e0;
+  --color-line-strong: #cfd3cb;
+  --color-ink: #14171c;
+  --color-muted: #5e6570;
+  --color-faint: #8b919a;
+  --color-pine: #126148;
+  --color-pine-deep: #0c4a37;
+  --color-pine-tint: #e5f1ec;
+  --color-amber: #b45309;
+  --color-amber-tint: #fdf1e3;
+  --color-danger: #b42318;
+  --color-danger-tint: #fdecea;
+  --color-sky: #1d5fa8;
+  --color-sky-tint: #e7effa;
+  --radius-control: 6px;
+  --radius-panel: 10px;
+}
+
+html { color-scheme: light; }
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+.num { font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--color-pine); outline-offset: 2px; border-radius: 4px; }
+::selection { background: var(--color-pine-tint); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+@keyframes shimmer { 0% { background-position: -400px 0 } 100% { background-position: 400px 0 } }
+.skeleton {
+  background: linear-gradient(90deg, var(--color-sunken) 0, #f6f7f4 50%, var(--color-sunken) 100%);
+  background-size: 800px 100%;
+  animation: shimmer 1.4s infinite linear;
+  border-radius: 4px;
+}

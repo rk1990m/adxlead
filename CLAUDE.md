@@ -60,5 +60,15 @@ Slash commands in `.claude/commands/` wrap these. Subagents are in `.claude/agen
 there, update `PREVIOUS_HOURLY` in `salesagent/pricing.py` and run `pytest tests/test_pricing.py`.
 
 ## Layout
-`salesagent/` code · `salesagent/web/` dashboard + public `/audit/<token>` and `/proposal/<token>` pages ·
+`salesagent/` code · `salesagent/web/` Flask: JSON API `/api/v1/*` (`api.py`), public `/audit/<token>` and
+`/proposal/<token>` pages, old Jinja dashboard at `/classic/` · `frontend/` the app (Next.js static export,
+React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Flask at `/` ·
 `tests/` · `deploy/` install script, systemd, cron, nginx · `config.example.yaml` · `.env.example`.
+
+## Frontend rules
+- Every screen reads real data from `/api/v1`; no hardcoded numbers or demo data. Loading, error and empty states.
+- Writes send the `X-CSRF-Token` header (`lib/api.ts` does it). Proposals are only sent after a confirm dialog
+  (`POST /deals/<id>/send {confirm:true}`), never in tests.
+- `cd frontend && npm run typecheck && npm run build`. Browser check: `python frontend/e2e/server.py &` then
+  `python frontend/e2e/smoke.py` (throwaway DB, no keys, nothing is sent).
+- The DB connection is per thread (`web/app.py::conn`) - gunicorn runs 4 threads and the app calls the API in parallel.

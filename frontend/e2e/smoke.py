@@ -1,0 +1,104 @@
+"""Browser smoke test: every page loads with real API data, no console errors, works on mobile.
+
+Run:  python frontend/e2e/server.py 43199 &   then   python frontend/e2e/smoke.py [out_dir]
+"""
+import sys
+import time
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+BASE = "http://127.0.0.1:43199"
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/adx-shots")
+OUT.mkdir(parents=True, exist_ok=True)
+PAGES = [("/", "Overview"), ("/today", "Today"), ("/hunter", "Lead Hunter"), ("/auditor", "Website Auditor"),
+         ("/leads", "Leads"), ("/leads/view?id=4", "Test SaaS Startup"), ("/campaigns", "Email Campaigns"),
+         ("/inbox", "Inbox"), ("/pipeline", "Sales Pipeline"), ("/proposals", "Proposals"),
+         ("/proposals/edit?id=1", "Proposal for"), ("/reports", "Reports"), ("/settings?tab=integrations", "Settings"),
+         ("/settings?tab=general", "Settings"), ("/settings?tab=security", "Settings")]
+problems = []
+
+
+def watch(page, tag):
+    page.on("console", lambda m: m.type == "error" and problems.append(f"{tag} console: {m.text[:200]}"))
+    page.on("pageerror", lambda e: problems.append(f"{tag} pageerror: {e}"))
+    page.on("response", lambda r: "/api/" in r.url and r.status >= 500 and problems.append(f"{tag} {r.status} {r.url}"))
+
+
+with sync_playwright() as p:
+    browser = p.chromium.launch()
+    for vp, size in (("desktop", {"width": 1440, "height": 900}), ("mobile", {"width": 390, "height": 844})):
+        ctx = browser.new_context(viewport=size)
+        page = ctx.new_page()
+        watch(page, vp)
+        page.goto(BASE + "/login")
+        page.get_by_label("User").fill("admin")
+        page.get_by_role("textbox", name="Password").fill("e2e-test-password")
+        page.get_by_role("button", name="Log in").click()
+        page.wait_for_url(lambda u: "/login" not in u)
+        for path, heading in PAGES:
+            page.goto(BASE + path)
+            try:
+                expect(page.get_by_role("heading", level=1).first).to_contain_text(heading, timeout=8000)
+            except AssertionError as exc:
+                problems.append(f"{vp} {path}: heading missing ({exc})")
+            page.wait_for_load_state("networkidle")
+            page.wait_for_timeout(300)
+            overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            if overflow > 1:
+                problems.append(f"{vp} {path}: page overflows horizontally by {overflow}px")
+            name = (path.strip("/").replace("/", "_").replace("?", "_").replace("=", "-") or "overview")
+            page.screenshot(path=str(OUT / f"{vp}-{name}.png"), full_page=vp == "desktop")
+        ctx.close()
+
+    # functional checks on desktop
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = ctx.new_page()
+    watch(page, "flow")
+    page.goto(BASE + "/login")
+    page.get_by_label("User").fill("admin")
+    page.get_by_role("textbox", name="Password").fill("e2e-test-password")
+    page.get_by_role("button", name="Log in").click()
+    page.wait_for_url(lambda u: "/login" not in u)
+
+    page.goto(BASE + "/leads")
+    page.get_by_placeholder("Search company").fill("Bakery")
+    expect(page.get_by_text("Test Bakery").first).to_be_visible()
+    expect(page.get_by_text("Test Law Group").filter(visible=True)).to_have_count(0)
+
+    page.goto(BASE + "/proposals/edit?id=3")      # draft deal
+    expect(page.get_by_text("First payment").first).to_be_visible()
+    before = page.locator("section[aria-label='Proposal preview']").inner_text()
+    page.get_by_role("button", name="weekly").click()
+    page.wait_for_timeout(900)
+    after = page.locator("section[aria-label='Proposal preview']").inner_text()
+    if before == after:
+        problems.append("flow: switching to weekly did not change the live quote")
+    if "New Year" in after:
+        problems.append("flow: weekly quote still shows the New Year discount")
+    page.get_by_role("button", name="monthly").click()
+    page.wait_for_timeout(900)
+    if "20% OFF New Year Discount" not in page.locator("section[aria-label='Proposal preview']").inner_text():
+        problems.append("flow: monthly quote is missing the 20% OFF New Year Discount line")
+    page.get_by_role("button", name="Save draft").click()
+    expect(page.get_by_text("Draft saved.")).to_be_visible()
+    page.get_by_role("button", name="Send proposal").click()
+    expect(page.get_by_role("dialog")).to_contain_text("Send proposal to")
+    page.get_by_role("dialog").get_by_role("button", name="Cancel").click()   # never actually send in tests
+
+    page.goto(BASE + "/settings?tab=general")
+    link = f"https://calendly.com/test/{int(time.time())}"
+    page.get_by_label("Calendly link").fill(link)
+    page.get_by_role("button", name="Save changes").click()
+    expect(page.get_by_text("Settings saved.")).to_be_visible()
+    page.reload()
+    expect(page.get_by_label("Calendly link")).to_have_value(link)
+
+    page.goto(BASE + "/inbox")
+    expect(page.get_by_text("Test Shopify Store").first).to_be_visible()
+    ctx.close()
+    browser.close()
+
+print("\n".join(problems) if problems else "ALL CLEAN")
+print(f"screenshots: {OUT}")
+sys.exit(1 if problems else 0)

@@ -40,7 +40,7 @@ cp deploy/salesagent-dashboard.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now salesagent-dashboard
 
-for i in $(seq 1 15); do curl -s -o /dev/null http://127.0.0.1:43140/login && break; sleep 1; done
+for i in $(seq 1 15); do curl -s -o /dev/null http://127.0.0.1:43140/api/v1/auth/me && break; sleep 1; done
 echo
 echo "Installed. Next:"
 echo "  1. Set up nginx + HTTPS with deploy/nginx.conf (see README)"

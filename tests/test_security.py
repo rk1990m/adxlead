@@ -110,24 +110,24 @@ def client(tmp_path, monkeypatch):
 
 def test_lockout_after_five_failures(client):
     for _ in range(5):
-        assert client.post("/login", data={"user": "admin", "password": "wrong"}).status_code == 200
-    r = client.post("/login", data={"user": "admin", "password": "correct-horse-battery"})
+        assert client.post("/classic/login", data={"user": "admin", "password": "wrong"}).status_code == 200
+    r = client.post("/classic/login", data={"user": "admin", "password": "correct-horse-battery"})
     assert r.status_code == 429  # locked even with the right password
     webapp._fails.clear()
-    assert client.post("/login", data={"user": "admin", "password": "correct-horse-battery"}).status_code == 302
+    assert client.post("/classic/login", data={"user": "admin", "password": "correct-horse-battery"}).status_code == 302
     assert webapp.conn().execute("SELECT COUNT(*) FROM events WHERE type='login_failed'").fetchone()[0] == 5
 
 
 def test_password_change_logs_out_other_sessions(client):
     other = webapp.app.test_client()
     for c in (client, other):
-        c.post("/login", data={"user": "admin", "password": "correct-horse-battery"})
-    assert other.get("/").status_code == 200
-    token = re.search(r'name="csrf" value="([^"]+)"', client.get("/settings").get_data(as_text=True)).group(1)
-    client.post("/settings/password", data={"csrf": token, "current": "correct-horse-battery",
+        c.post("/classic/login", data={"user": "admin", "password": "correct-horse-battery"})
+    assert other.get("/classic/").status_code == 200
+    token = re.search(r'name="csrf" value="([^"]+)"', client.get("/classic/settings").get_data(as_text=True)).group(1)
+    client.post("/classic/settings/password", data={"csrf": token, "current": "correct-horse-battery",
                                             "new": "new-long-password-1", "confirm": "new-long-password-1"})
-    assert client.get("/").status_code == 200      # this browser stays in
-    assert other.get("/").status_code == 302       # the other one is logged out
+    assert client.get("/classic/").status_code == 200      # this browser stays in
+    assert other.get("/classic/").status_code == 302       # the other one is logged out
 
 
 def test_secure_cookie_in_production(tmp_path, monkeypatch):

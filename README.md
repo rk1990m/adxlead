@@ -116,6 +116,18 @@ python -m salesagent stats | report | pause | resume | export leads.csv
   address + unsubscribe line are added to every cold email automatically.
 - When a client pays, you get a "WON" alert. Activate them in Cloudesk Work admin and assign a PM within 24 hours.
 
+## The app
+The dashboard at `https://adxlead.com` is a Next.js app in `frontend/` (Overview, Today, Lead Hunter, Website
+Auditor, Leads, Email Campaigns, Inbox, Sales Pipeline, Proposals, Reports, Settings). `deploy/update.sh` builds it
+on the server with a throwaway `node:22` Docker container, so Node does not need to be installed. The old dashboard
+is still at `/classic/`.
+
+```bash
+cd frontend && npm ci && npm run dev        # local dev (proxy the API yourself) or:
+npm run build                               # static export to frontend/out, served by Flask
+python frontend/e2e/server.py & python frontend/e2e/smoke.py   # browser smoke test on fake data
+```
+
 ## Tests
 ```bash
 venv/bin/python -m pytest -q     # 49 tests, no network needed

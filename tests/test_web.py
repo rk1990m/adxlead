@@ -20,10 +20,10 @@ def client(tmp_path, monkeypatch):
 
 
 def login(client, pw="s3cret-pass"):
-    return client.post("/login", data={"user": "admin", "password": pw})
+    return client.post("/classic/login", data={"user": "admin", "password": pw})
 
 
-def csrf(client, path="/"):
+def csrf(client, path="/classic/"):
     return re.search(r'name="csrf" value="([^"]+)"', client.get(path).get_data(as_text=True)).group(1)
 
 
@@ -39,16 +39,16 @@ def seed(conn, **kw):
 
 
 def test_requires_login_and_rejects_default_password(client, monkeypatch):
-    assert client.get("/").status_code == 302
-    assert client.get("/pipeline").status_code == 302
+    assert client.get("/classic/").status_code == 302
+    assert client.get("/classic/pipeline").status_code == 302
     monkeypatch.setenv("DASHBOARD_PASSWORD", "change-me")
     login(client, "change-me")
-    assert client.get("/").status_code == 302
+    assert client.get("/classic/").status_code == 302
 
 
 def test_open_redirect_blocked(client):
-    r = client.post("/login?next=//evil.com", data={"user": "admin", "password": "s3cret-pass"})
-    assert r.headers["Location"] == "/"
+    r = client.post("/classic/login?next=//evil.com", data={"user": "admin", "password": "s3cret-pass"})
+    assert r.headers["Location"] == "/classic/"
 
 
 def test_public_audit_page_counts_views_and_is_noindex(client):
@@ -66,11 +66,11 @@ def test_proposal_flow_from_dashboard(client):
     login(client)
     conn = webapp.conn()
     lid = seed(conn)
-    page = client.get(f"/lead/{lid}").get_data(as_text=True)
+    page = client.get(f"/classic/lead/{lid}").get_data(as_text=True)
     assert "New proposal" in page
-    token = csrf(client, f"/lead/{lid}")
-    assert client.post(f"/lead/{lid}/proposal", data={"role": "full-stack-developer"}).status_code == 400  # no csrf
-    r = client.post(f"/lead/{lid}/proposal", data={"csrf": token, "role": ["full-stack-developer", "", ""],
+    token = csrf(client, f"/classic/lead/{lid}")
+    assert client.post(f"/classic/lead/{lid}/proposal", data={"role": "full-stack-developer"}).status_code == 400  # no csrf
+    r = client.post(f"/classic/lead/{lid}/proposal", data={"csrf": token, "role": ["full-stack-developer", "", ""],
                                                    "seats": ["2", "1", "1"], "package": "growth", "billing": "monthly",
                                                    "notes": "New booking flow", "extra_discount": "99"})
     assert r.status_code == 302
@@ -79,9 +79,9 @@ def test_proposal_flow_from_dashboard(client):
     pub = client.get(f"/proposal/{deal['token']}").get_data(as_text=True)
     assert "20% OFF New Year Discount" in pub and "Applicable on Monthly Plans" in pub and "~30% OFF" in pub
     assert "Special discount" in pub and "-5%" in pub  # extra discount capped at max_extra_discount
-    assert client.post(f"/deal/{deal['id']}/send", data={"csrf": token}).status_code == 302
+    assert client.post(f"/classic/deal/{deal['id']}/send", data={"csrf": token}).status_code == 302
     assert db.get_lead(conn, lid)["status"] == "proposal_sent"
-    assert client.post(f"/deal/{deal['id']}/paid", data={"csrf": token}).status_code == 302
+    assert client.post(f"/classic/deal/{deal['id']}/paid", data={"csrf": token}).status_code == 302
     assert db.get_lead(conn, lid)["status"] == "won"
 
 
@@ -90,14 +90,14 @@ def test_escalated_reply_approve(client):
     conn = webapp.conn()
     lid = seed(conn, status="replied")
     mid = db.add_message(conn, lid, "reply", "Re: x", "draft answer", status="escalated", note="mentions NDA")
-    assert "mentions NDA" in client.get("/").get_data(as_text=True)
+    assert "mentions NDA" in client.get("/classic/").get_data(as_text=True)
     token = csrf(client)
-    client.post(f"/message/{mid}", data={"csrf": token, "action": "approve", "subject": "Re: x", "body": "edited"})
+    client.post(f"/classic/message/{mid}", data={"csrf": token, "action": "approve", "subject": "Re: x", "body": "edited"})
     m = conn.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone()
     assert (m["status"], m["body"]) == ("approved", "edited")
     conn.execute("UPDATE messages SET status='sent' WHERE id=?", (mid,))
     conn.commit()
-    assert client.post(f"/message/{mid}", data={"csrf": token, "action": "save"}).status_code == 400
+    assert client.post(f"/classic/message/{mid}", data={"csrf": token, "action": "save"}).status_code == 400
 
 
 def test_pause_toggle_and_pages(client):
@@ -105,8 +105,8 @@ def test_pause_toggle_and_pages(client):
     conn = webapp.conn()
     seed(conn, status="interested")
     token = csrf(client)
-    client.post("/autopilot", data={"csrf": token})
+    client.post("/classic/autopilot", data={"csrf": token})
     assert db.autopilot_paused(conn)
-    assert "Autopilot is paused" in client.get("/").get_data(as_text=True)
-    assert "Acme" in client.get("/pipeline").get_data(as_text=True)
-    assert "Acme" in client.get("/leads?status=interested").get_data(as_text=True)
+    assert "Autopilot is paused" in client.get("/classic/").get_data(as_text=True)
+    assert "Acme" in client.get("/classic/pipeline").get_data(as_text=True)
+    assert "Acme" in client.get("/classic/leads?status=interested").get_data(as_text=True)

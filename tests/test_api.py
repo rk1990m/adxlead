@@ -312,3 +312,23 @@ def test_notifications(a):
     assert n["unread"] == 1 and n["items"][0]["company"] == "Acme Dental"
     a.post("/notifications/read")
     assert a.get("/notifications").get_json()["unread"] == 0
+
+
+def test_each_thread_gets_its_own_db_connection(a):
+    """gunicorn runs several threads; a shared sqlite3 connection broke parallel requests."""
+    import threading
+    seen, errors = set(), []
+
+    def worker():
+        try:
+            c = webapp.conn()
+            seen.add(id(c))
+            for _ in range(200):
+                c.execute("SELECT COUNT(*) FROM leads").fetchone()
+        except Exception as exc:  # pragma: no cover - this is the failure we guard against
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert not errors and len(seen) == 8

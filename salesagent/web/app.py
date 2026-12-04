@@ -32,20 +32,35 @@ PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static"}
 BOARD = ["in_sequence", "replied", "interested", "meeting_booked", "proposal_sent", "won", "nurture"]
 
 _conn = None
+_local = threading.local()
+_init_lock = threading.Lock()
 _job = {"running": None, "last": None}
 _lock = threading.Lock()
 
 
 def conn():
+    """One SQLite connection per thread. gunicorn runs 4 threads and the app fires requests in
+    parallel; sharing one sqlite3 connection between threads corrupts calls ("API misuse")."""
     global _conn
-    if _conn is None:
-        _conn = db.connect(app.config.get("DB_PATH"))
-        ss.migrate_plaintext(_conn)
-        ss.apply_env(_conn)
-        ss.ensure_password(_conn, env("DASHBOARD_PASSWORD"))
-        app.secret_key = ss.flask_secret(_conn, env("FLASK_SECRET"))
-        app.config["SESSION_COOKIE_SECURE"] = env("PUBLIC_BASE_URL").startswith("https") and not app.testing
-    return _conn
+    first = _conn
+    if first is None:
+        with _init_lock:
+            if _conn is None:
+                c = db.connect(app.config.get("DB_PATH"))
+                ss.migrate_plaintext(c)
+                ss.apply_env(c)
+                ss.ensure_password(c, env("DASHBOARD_PASSWORD"))
+                app.secret_key = ss.flask_secret(c, env("FLASK_SECRET"))
+                app.config["SESSION_COOKIE_SECURE"] = env("PUBLIC_BASE_URL").startswith("https") and not app.testing
+                _local.__dict__.clear()
+                _local.c, _local.owner = c, c
+                _conn = c
+            first = _conn
+    if getattr(_local, "owner", None) is not first:      # new thread, or tests reset _conn
+        path = app.config.get("DB_PATH")
+        _local.c = first if path == ":memory:" else db.connect(path)
+        _local.owner = first
+    return _local.c
 
 
 def _password_version():
@@ -130,7 +145,7 @@ def inject():
 
 
 # ------------------------------------------------------------------ auth
-@app.route("/login", methods=["GET", "POST"])
+@app.route("/classic/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
         name = request.form.get("user", "")[:100]
@@ -150,20 +165,20 @@ def login():
             session.permanent = True
             session["user"] = name
             session["pv"] = _password_version()
-            nxt = request.args.get("next", "/")
-            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
+            nxt, home_url = request.args.get("next", ""), url_for("home")
+            return redirect(nxt if nxt.startswith("/") and not nxt.startswith(("//", "/\\")) else home_url)
         flash("Wrong user or password.")
     return render_template("login.html", first_login=ss.FIRST_PASSWORD_FILE.exists())
 
 
-@app.route("/logout")
+@app.route("/classic/logout")
 def logout():
     session.clear()
     return redirect(url_for("login"))
 
 
 # ------------------------------------------------------------------ dashboard
-@app.route("/")
+@app.route("/classic/")
 @login_required
 def home():
     c = conn()
@@ -178,7 +193,7 @@ def home():
                            stats=cli.stats(c), sent_today=mailer.sent_today(c), cap=mailer.daily_cap(c, cfg()))
 
 
-@app.route("/pipeline")
+@app.route("/classic/pipeline")
 @login_required
 def pipeline():
     c = conn()
@@ -187,7 +202,7 @@ def pipeline():
     return render_template("pipeline.html", cols=cols)
 
 
-@app.route("/leads")
+@app.route("/classic/leads")
 @login_required
 def leads():
     status, source = request.args.get("status"), request.args.get("source")
@@ -202,7 +217,7 @@ def leads():
     return render_template("leads.html", leads=rows, status=status, source=source, statuses=db.STATUSES)
 
 
-@app.route("/lead/<int:lead_id>")
+@app.route("/classic/lead/<int:lead_id>")
 @login_required
 def lead(lead_id):
     c = conn()
@@ -214,7 +229,7 @@ def lead(lead_id):
                            deals=dls, packages=pricing.PACKAGES, max_extra=cfg().get("deals", {}).get("max_extra_discount", 0))
 
 
-@app.post("/lead/<int:lead_id>/update")
+@app.post("/classic/lead/<int:lead_id>/update")
 @login_required
 def lead_update(lead_id):
     c = conn()
@@ -235,7 +250,7 @@ def lead_update(lead_id):
     return redirect(url_for("lead", lead_id=lead_id))
 
 
-@app.post("/message/<int:msg_id>")
+@app.post("/classic/message/<int:msg_id>")
 @login_required
 def message_action(msg_id):
     c = conn()
@@ -253,7 +268,7 @@ def message_action(msg_id):
     return redirect(request.form.get("back") or url_for("home"))
 
 
-@app.post("/lead/<int:lead_id>/proposal")
+@app.post("/classic/lead/<int:lead_id>/proposal")
 @login_required
 def proposal_create(lead_id):
     roles = []
@@ -273,7 +288,7 @@ def proposal_create(lead_id):
     return redirect(url_for("lead", lead_id=lead_id) + f"#deal-{did}")
 
 
-@app.post("/deal/<int:deal_id>/send")
+@app.post("/classic/deal/<int:deal_id>/send")
 @login_required
 def deal_send(deal_id):
     d = deals.get_deal(conn(), deal_id) or abort(404)
@@ -287,7 +302,7 @@ def deal_send(deal_id):
     return redirect(url_for("lead", lead_id=d["lead_id"]))
 
 
-@app.post("/deal/<int:deal_id>/paid")
+@app.post("/classic/deal/<int:deal_id>/paid")
 @login_required
 def deal_paid(deal_id):
     d = deals.get_deal(conn(), deal_id) or abort(404)
@@ -296,7 +311,7 @@ def deal_paid(deal_id):
     return redirect(url_for("lead", lead_id=d["lead_id"]))
 
 
-@app.post("/autopilot")
+@app.post("/classic/autopilot")
 @login_required
 def autopilot_toggle():
     db.set_setting(conn(), "autopilot_paused", "0" if db.autopilot_paused(conn()) else "1")
@@ -321,7 +336,7 @@ def _background(name, fn):
     flash(f"Started {name}. Refresh in a few minutes.")
 
 
-@app.post("/run/<what>")
+@app.post("/classic/run/<what>")
 @login_required
 def run_job(what):
     path = app.config.get("DB_PATH")
@@ -333,7 +348,7 @@ def run_job(what):
 
 
 # ------------------------------------------------------------------ settings
-@app.route("/settings")
+@app.route("/classic/settings")
 @login_required
 def settings():
     c, conf = conn(), cfg()
@@ -349,7 +364,7 @@ def settings():
                            first_login=ss.FIRST_PASSWORD_FILE.exists())
 
 
-@app.post("/settings/keys")
+@app.post("/classic/settings/keys")
 @login_required
 def settings_keys():
     c = conn()
@@ -373,7 +388,7 @@ def settings_keys():
     return redirect(url_for("settings") + "#keys")
 
 
-@app.post("/settings/business")
+@app.post("/classic/settings/business")
 @login_required
 def settings_business():
     c = conn()
@@ -389,7 +404,7 @@ def settings_business():
     return redirect(url_for("settings") + "#business")
 
 
-@app.post("/settings/password")
+@app.post("/classic/settings/password")
 @login_required
 def settings_password():
     if not ss.check_password(conn(), request.form.get("current", "")):
@@ -437,7 +452,7 @@ def run_integration_test(what):
         return False, f"{what} test failed: {str(exc)[:200]}"
 
 
-@app.post("/settings/test/<what>")
+@app.post("/classic/settings/test/<what>")
 @login_required
 def settings_test(what):
     if what not in ("claude", "email", "inbox", "razorpay"):
@@ -480,3 +495,39 @@ def proposal_page(token):
 from .api import bp as api_bp  # noqa: E402  (registered last: it imports helpers from this module)
 
 app.register_blueprint(api_bp)
+
+
+# ------------------------------------------------------------------ new app (Next.js static export)
+from pathlib import Path  # noqa: E402
+
+from flask import jsonify, send_from_directory  # noqa: E402
+
+FRONTEND_DIR = Path(os.environ.get("ADXLEAD_FRONTEND_DIR") or Path(__file__).resolve().parents[2] / "frontend" / "out")
+
+
+@app.get("/", defaults={"path": ""})
+@app.get("/<path:path>")
+def frontend(path):
+    """Serve the built app. API, public report and classic routes are more specific and win."""
+    if path.startswith(("api/", "classic/")):
+        return jsonify(error="not_found"), 404
+    root = FRONTEND_DIR
+    if not (root / "index.html").is_file():
+        return redirect(url_for("home"))  # app not built yet: fall back to the classic dashboard
+    path = path.strip("/")
+    for cand in ([path, f"{path}.html", f"{path}/index.html"] if path else ["index.html"]):
+        if ".." in cand.split("/"):
+            break
+        f = root / cand
+        if f.is_file() and f.resolve().is_relative_to(root.resolve()):
+            resp = send_from_directory(root, cand)
+            if cand.startswith("_next/static/"):
+                resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            elif cand.endswith(".html"):
+                resp.headers["Cache-Control"] = "no-cache"
+            return resp
+    if (root / "404.html").is_file():
+        resp = send_from_directory(root, "404.html")
+        resp.status_code = 404
+        return resp
+    abort(404)
