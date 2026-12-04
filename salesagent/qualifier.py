@@ -26,7 +26,7 @@ def website_text(url, max_chars=6000):
     base = net.normalize_url(url).rstrip("/")
     for path in ("",) + TEAM_PATHS[:3]:
         try:
-            r = net.get(base + path, timeout=10)
+            r = net.fetch_page(base + path, timeout=10)
             if r.ok:
                 soup = BeautifulSoup(r.text, "html.parser")
                 for t in soup(["script", "style", "noscript"]):

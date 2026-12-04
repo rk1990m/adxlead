@@ -9,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 for k in ("ANTHROPIC_API_KEY", "GOOGLE_PLACES_API_KEY", "PAGESPEED_API_KEY"):
     os.environ[k] = ""
+from cryptography.fernet import Fernet  # noqa: E402
+os.environ["ADXLEAD_MASTER_KEY"] = Fernet.generate_key().decode()
 
 from salesagent import db  # noqa: E402
 from salesagent.config import load_config  # noqa: E402
@@ -39,3 +41,18 @@ def fake_mx(monkeypatch):
     from salesagent import auditor
     auditor._mx_cache.clear()
     monkeypatch.setattr(auditor, "has_mx", lambda domain: True)
+
+
+@pytest.fixture(autouse=True)
+def fake_dns(monkeypatch):
+    """Tests never do real DNS: every hostname resolves to a public test address."""
+    from salesagent import net
+    monkeypatch.setattr(net, "resolve", lambda host: {"93.184.216.34"})
+
+
+@pytest.fixture(autouse=True)
+def reset_login_throttle():
+    from salesagent.web import app as webapp
+    webapp._fails.clear()
+    yield
+    webapp._fails.clear()

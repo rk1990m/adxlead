@@ -103,6 +103,7 @@ def main(argv=None):
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     conn = db.connect()
+    settings_store.migrate_plaintext(conn)
     settings_store.apply_env(conn)
     cfg = settings_store.apply_config(conn, load_config(args.config))
     out = None

@@ -5,7 +5,7 @@ setup still working end to end. Sizes are rough (S ≈ days, M ≈ 1–2 weeks, 
 
 | # | Milestone | Size | Done when |
 |---|---|---|---|
-| **M0** | **Security hardening of the current app** (works for personal mode too) | S | SSRF guard on all fetches (S1); secrets encrypted at rest (S2); login throttling + secure cookies (S5, S6); tests for each. |
+| **M0** ✅ | **Security hardening of the current app** (works for personal mode too) — done Dec 2026 | S | SSRF guard on all fetches (S1); secrets encrypted at rest (S2); login throttling + secure cookies (S5, S6); tests for each. |
 | **M1** | **Context refactor** — engines take a `Context` (credentials, offer, price book, limits) instead of `os.environ` / `config.yaml` | M | No tenant data read from env; CLI + dashboard build the owner Context; behaviour unchanged (all 54+ tests pass). |
 | **M2** | **Data layer: SQLAlchemy + Alembic + PostgreSQL**, SQLite still supported | M | Same app runs on SQLite and Postgres; migrations versioned; `migrate-sqlite` dry-run report matches row counts. |
 | **M3** | **Tenancy**: users, workspaces, memberships, `workspace_id` everywhere, RLS policies | L | Isolation test suite: user A cannot read/write any of B's leads, messages, audits, proposals, deals, integrations, settings via UI, API, public pages or jobs (direct-id and RLS bypass attempts included). |

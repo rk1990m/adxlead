@@ -1,9 +1,23 @@
-"""Shared HTTP helpers."""
-from urllib.parse import urlparse
+"""Shared HTTP helpers.
+
+Two kinds of requests:
+- `get` / `post`: calls to known APIs we chose (Claude, Razorpay, job boards, Nominatim...).
+- `fetch_page`: ANY URL that comes from lead data, CSV imports, users or redirects (prospect
+  websites, contact pages, feeds). These go through the SSRF guard: only http/https on ports 80/443,
+  and never to private, loopback, link-local, cloud-metadata or other internal addresses. The address
+  is checked after DNS resolution AND again on the actual socket (blocks DNS-rebinding), on every
+  redirect hop, with a response-size cap.
+"""
+import ipaddress
+import socket
+from urllib.parse import urljoin, urlparse
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
-UA = "Mozilla/5.0 (compatible; CloudeskLeadFinder/1.0; +https://cloudesk.work)"
+UA = "Mozilla/5.0 (compatible; AdxLeadAuditor/1.0; +https://adxlead.com)"
 
 session = requests.Session()
 session.headers.update({"User-Agent": UA, "Accept-Language": "en"})
@@ -17,6 +31,142 @@ def post(url, timeout=30, **kw):
     return session.post(url, timeout=timeout, **kw)
 
 
+# ---------------------------------------------------------------- SSRF guard
+class BlockedURL(requests.RequestException):
+    """Raised when a URL points somewhere we must never fetch."""
+
+
+EXTRA_BLOCKED = [ipaddress.ip_network(n) for n in (
+    "100.64.0.0/10",      # carrier-grade NAT / some cloud internals
+    "192.0.0.0/24",       # IETF protocol assignments
+    "198.18.0.0/15",      # benchmarking
+    "fd00:ec2::/32",      # AWS IPv6 metadata
+)]
+ALLOWED_PORTS = {80, 443}
+MAX_REDIRECTS = 5
+MAX_BYTES = 3 * 1024 * 1024
+
+
+def ip_allowed(ip):
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    if (addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast
+            or addr.is_reserved or addr.is_unspecified):
+        return False
+    return not any(addr in net for net in EXTRA_BLOCKED)
+
+
+def resolve(host):
+    """All IPs a host resolves to (separate function so tests can replace it)."""
+    return {info[4][0] for info in socket.getaddrinfo(host, None)}
+
+
+def check_url(url):
+    """Raise BlockedURL if the URL may not be fetched. DNS failures are left to the request."""
+    p = urlparse(url)
+    if p.scheme not in ("http", "https") or not p.hostname:
+        raise BlockedURL(f"only http/https URLs are allowed: {url[:100]}")
+    if p.username or p.password:
+        raise BlockedURL("URLs with credentials are not allowed")
+    try:
+        port = p.port or (443 if p.scheme == "https" else 80)
+    except ValueError:
+        raise BlockedURL("invalid port")
+    if port not in ALLOWED_PORTS:
+        raise BlockedURL(f"port {port} is not allowed")
+    host = p.hostname.strip("[]").lower()
+    if host in ("localhost", "metadata", "metadata.google.internal") or host.endswith((".local", ".internal", ".localhost")):
+        raise BlockedURL(f"internal host {host}")
+    try:
+        ipaddress.ip_address(host)
+        ips = {host}
+    except ValueError:
+        try:
+            ips = resolve(host)
+        except OSError:
+            return  # unresolvable: the request will fail on its own
+    bad = [ip for ip in ips if not ip_allowed(ip)]
+    if bad:
+        raise BlockedURL(f"{host} points to a blocked address")
+
+
+class _GuardedConnMixin:
+    def _new_conn(self):
+        sock = super()._new_conn()
+        try:
+            peer = sock.getpeername()[0]
+        except OSError:
+            peer = None
+        if peer is not None and not ip_allowed(peer):
+            sock.close()
+            raise BlockedURL(f"connection to blocked address {peer}")
+        return sock
+
+
+class _SafeHTTPConnection(_GuardedConnMixin, HTTPConnection):
+    pass
+
+
+class _SafeHTTPSConnection(_GuardedConnMixin, HTTPSConnection):
+    pass
+
+
+class _SafeHTTPPool(HTTPConnectionPool):
+    ConnectionCls = _SafeHTTPConnection
+
+
+class _SafeHTTPSPool(HTTPSConnectionPool):
+    ConnectionCls = _SafeHTTPSConnection
+
+
+class _SafeAdapter(HTTPAdapter):
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = {"http": _SafeHTTPPool, "https": _SafeHTTPSPool}
+
+
+safe_session = requests.Session()
+safe_session.headers.update({"User-Agent": UA, "Accept-Language": "en"})
+safe_session.trust_env = False  # never route prospect URLs through env proxies
+safe_session.mount("http://", _SafeAdapter())
+safe_session.mount("https://", _SafeAdapter())
+
+
+def fetch_page(url, timeout=15, max_bytes=MAX_BYTES):
+    """GET an untrusted URL safely. Follows up to 5 redirects, checking every hop."""
+    url = normalize_url(url)
+    for _ in range(MAX_REDIRECTS + 1):
+        check_url(url)
+        try:
+            r = safe_session.get(url, timeout=timeout, allow_redirects=False, stream=True)
+        except requests.ConnectionError as exc:
+            if "BlockedURL" in repr(exc) or "blocked address" in str(exc):
+                raise BlockedURL("connection to a blocked address") from exc
+            raise
+        if r.is_redirect and r.headers.get("location"):
+            url = urljoin(url, r.headers["location"])
+            r.close()
+            continue
+        chunks, size = [], 0
+        for chunk in r.iter_content(65536):
+            room = max_bytes - size
+            if len(chunk) >= room:
+                chunks.append(chunk[:room])  # keep the first max_bytes, drop the rest
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+        r._content = b"".join(chunks)
+        r._content_consumed = True
+        r.url = url
+        return r
+    raise BlockedURL("too many redirects")
+
+
+# ---------------------------------------------------------------- URL helpers
 def normalize_url(url):
     if not url:
         return None
@@ -29,7 +179,7 @@ def normalize_url(url):
 def domain_of(url):
     if not url:
         return None
-    host = urlparse(normalize_url(url)).netloc.lower().split(":")[0]
+    host = (urlparse(normalize_url(url)).hostname or "").lower()
     return host[4:] if host.startswith("www.") else host or None
 
 

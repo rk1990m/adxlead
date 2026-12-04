@@ -47,7 +47,7 @@ def hunt(cfg):
     count = 0
     for feed in fcfg.get("feeds", []):
         try:
-            items = list(parse_feed(net.get(feed).text))
+            items = list(parse_feed(net.fetch_page(feed).text))
         except Exception as exc:
             log.warning("feed %s failed: %s", feed, exc)
             continue

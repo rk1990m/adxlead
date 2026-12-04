@@ -1,13 +1,17 @@
 """Dashboard + public audit/proposal pages.
 Run: gunicorn -w 1 --threads 4 -b 127.0.0.1:43140 salesagent.web.app:app"""
+import hashlib
 import hmac
 import os
 import secrets
 import threading
-from datetime import date
+import time
+from collections import defaultdict, deque
+from datetime import date, timedelta
 from functools import wraps
 
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .. import cli, db, deals, pricing
 from .. import settings_store as ss
@@ -15,7 +19,14 @@ from ..config import env, load_config
 
 app = Flask(__name__)
 app.secret_key = secrets.token_hex(32)  # replaced by the saved secret on first request
-app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                  PERMANENT_SESSION_LIFETIME=timedelta(hours=12))
+# gunicorn only listens on 127.0.0.1 behind nginx, so the one proxy hop is trusted
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+
+# Login throttling: 5 failed attempts per IP (or per user name) in 15 minutes -> 15 minute lockout
+MAX_FAILS, WINDOW = 5, 15 * 60
+_fails = defaultdict(deque)
 
 PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static"}
 BOARD = ["in_sequence", "replied", "interested", "meeting_booked", "proposal_sent", "won", "nurture"]
@@ -29,10 +40,34 @@ def conn():
     global _conn
     if _conn is None:
         _conn = db.connect(app.config.get("DB_PATH"))
+        ss.migrate_plaintext(_conn)
         ss.apply_env(_conn)
         ss.ensure_password(_conn, env("DASHBOARD_PASSWORD"))
         app.secret_key = ss.flask_secret(_conn, env("FLASK_SECRET"))
+        app.config["SESSION_COOKIE_SECURE"] = env("PUBLIC_BASE_URL").startswith("https") and not app.testing
     return _conn
+
+
+def _password_version():
+    h = db.get_setting(conn(), ss.PASSWORD_KEY) or ""
+    return hashlib.sha256(h.encode()).hexdigest()[:16]
+
+
+def _locked(*keys):
+    now = time.monotonic()
+    for k in keys:
+        q = _fails[k]
+        while q and now - q[0] > WINDOW:
+            q.popleft()
+        if len(q) >= MAX_FAILS:
+            return True
+    return False
+
+
+def _record_fail(*keys):
+    now = time.monotonic()
+    for k in keys:
+        _fails[k].append(now)
 
 
 def cfg():
@@ -48,6 +83,9 @@ def login_required(fn):
     @wraps(fn)
     def wrapper(*a, **kw):
         if not session.get("user"):
+            return redirect(url_for("login", next=request.path))
+        if session.get("pv") != _password_version():  # password changed -> other sessions end
+            session.clear()
             return redirect(url_for("login", next=request.path))
         return fn(*a, **kw)
     return wrapper
@@ -66,6 +104,8 @@ def headers(resp):
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if request.is_secure:
+        resp.headers["Strict-Transport-Security"] = "max-age=31536000"
     return resp
 
 
@@ -81,11 +121,23 @@ def inject():
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
-        user_ok = hmac.compare_digest(request.form.get("user", ""), env("DASHBOARD_USER", "admin"))
+        name = request.form.get("user", "")[:100]
+        keys = (f"ip:{request.remote_addr}", f"user:{name.lower()}")
+        if _locked(*keys):
+            flash("Too many failed attempts. Try again in 15 minutes.")
+            return render_template("login.html", first_login=ss.FIRST_PASSWORD_FILE.exists()), 429
+        user_ok = hmac.compare_digest(name, env("DASHBOARD_USER", "admin"))
         pw_ok = ss.check_password(conn(), request.form.get("password", ""))
+        if not (user_ok and pw_ok):
+            _record_fail(*keys)
+            db.log_event(conn(), None, "login_failed", f"{request.remote_addr} {name}")
         if user_ok and pw_ok:
+            for k in keys:
+                _fails.pop(k, None)
             session.clear()
-            session["user"] = request.form["user"]
+            session.permanent = True
+            session["user"] = name
+            session["pv"] = _password_version()
             nxt = request.args.get("next", "/")
             return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
         flash("Wrong user or password.")
@@ -277,7 +329,8 @@ def settings():
     for name, label, help_, secret, group in ss.ENV_FIELDS:
         saved = ss.get_env_value(c, name) or env(name)
         keys.append({"name": name, "label": label, "help": help_, "secret": secret, "group": group,
-                     "value": "" if secret else saved, "masked": ss.masked(saved) if secret else ""})
+                     "value": "" if secret else saved, "masked": ss.masked(saved) if secret else "",
+                     "unreadable": ss.unreadable(c, name)})
     business = [{"path": p, "label": l, "help": h, "kind": k, "value": ss.display(k, ss.config_value(conf, p))}
                 for p, l, h, k in ss.CONFIG_FIELDS]
     return render_template("settings.html", keys=keys, business=business,
@@ -334,7 +387,8 @@ def settings_password():
     else:
         try:
             ss.change_password(conn(), request.form.get("new", ""))
-            flash("Password changed.")
+            session["pv"] = _password_version()  # keep this browser signed in, end all others
+            flash("Password changed. Other signed-in browsers were logged out.")
         except ValueError as exc:
             flash(str(exc))
     return redirect(url_for("settings") + "#password")

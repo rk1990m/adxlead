@@ -21,7 +21,8 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 | Closer | `closer.py` | Inbox: replies (auto-answer or escalate), bounces, Calendly bookings |
 | Deal agent | `deals.py` | Proposal (real pricing + discounts), Razorpay payment link, follow-ups, won + welcome |
 | Pricing | `pricing.py` | Mirrors Cloudesk Work prices from rk1990m/cloudesk |
-| Settings | `settings_store.py` | Keys + business settings saved from the dashboard (DB overrides .env / config.yaml) |
+| Settings | `settings_store.py`, `crypto.py` | Keys (encrypted) + business settings saved from the dashboard (DB overrides .env / config.yaml) |
+| Network | `net.py` | `fetch_page` = SSRF-guarded fetch for untrusted URLs |
 
 ## Commands
 ```bash
@@ -31,6 +32,9 @@ python -m salesagent audit acme.com  # audit one domain
 python -m salesagent propose 42 --role full-stack-developer:2 --package growth --billing monthly --notes "..." [--send]
 python -m salesagent stats | report | pause | resume | export leads.csv
 python -m pytest -q                  # tests (all network calls are mocked)
+```
+SaaS plan: `docs/SAAS_ARCHITECTURE.md`, `docs/SAAS_ROADMAP.md` (M0 security done).
+```
 ```
 Slash commands in `.claude/commands/` wrap these. Subagents are in `.claude/agents/`.
 
@@ -46,6 +50,10 @@ Slash commands in `.claude/commands/` wrap these. Subagents are in `.claude/agen
 - Contracts, legal, refunds, NDAs, custom prices, complaints -> escalate to the owner, never auto-answer.
 - Proposals are only sent after the owner clicks Send (or runs `propose --send`).
 - Extra discounts are capped by `deals.max_extra_discount` in config.
+- Any URL that comes from lead data, CSVs, users or redirects MUST be fetched with `net.fetch_page`
+  (SSRF guard). `net.get`/`net.post` are only for fixed, known API hosts.
+- Secrets saved from the dashboard are encrypted (`crypto.py`, key `ADXLEAD_MASTER_KEY` in .env). Never store
+  a secret in the database without `crypto.encrypt`.
 - Do not edit `.env` or print secrets. Do not run `send`/`work` against the real mailbox when testing; use tests.
 
 ## Pricing source of truth

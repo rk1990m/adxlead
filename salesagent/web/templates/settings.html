@@ -3,7 +3,7 @@
 {% block body %}
 <h1>Settings</h1>
 {% if first_login %}<div class="banner">You are using the first-login password. Change it below.</div>{% endif %}
-<p class="mut">Everything here is saved in the agent's database and used from the next run. Keys are stored only on your server, never on GitHub.</p>
+<p class="mut">Everything here is saved in the agent's database and used from the next run. Keys are stored encrypted, only on your server, never on GitHub.</p>
 
 <h2 id="keys">Keys and accounts</h2>
 <form method="post" action="{{ url_for('settings_keys') }}">
@@ -15,6 +15,7 @@
     <div style="margin-top:12px">
       <label for="{{ k.name }}"><b style="font-weight:600">{{ k.label }}</b></label>
       <div class="mut">{{ k.help }}</div>
+      {% if k.unreadable %}<div class="mut" style="color:#b42318">The saved value can't be read (the master key changed). Please enter it again.</div>{% endif %}
       {% if k.secret %}
         <input type="password" id="{{ k.name }}" name="{{ k.name }}" autocomplete="new-password"
                placeholder="{{ k.masked or 'not set' }}{{ ' - leave empty to keep' if k.masked }}">

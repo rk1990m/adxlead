@@ -61,6 +61,11 @@ Migration risk is therefore low right now and grows every week the personal agen
 
 ## 2. Security findings (fix before any outside user)
 
+**Status (M0, Dec 2026):** S1 fixed (`net.fetch_page`: DNS + socket-level IP checks, ports 80/443, checked
+redirects, 3 MB cap). S2 fixed (`crypto.py`, Fernet/MultiFernet, auto-migration of plain values). S5/S6 fixed
+(lockout after 5 failures/15 min, 12 h sessions, Secure cookie on https, HSTS, password change ends other
+sessions). S3, S4, S7–S9 are scheduled in later milestones.
+
 | # | Severity | Finding | Fix |
 |---|---|---|---|
 | S1 | **Critical (SaaS)** | **SSRF**: auditor/qualifier fetch any URL from leads, CSV imports and `audit <domain>`. A customer could point it at `169.254.169.254` (AWS metadata) or `127.0.0.1:43121` (Cloudesk Work API) on the shared EC2 host. | Resolve DNS, block private/loopback/link-local/metadata ranges on every hop, disallow non-80/443 ports, cap redirects and body size. Run fetchers on a host without IAM role / internal services. |

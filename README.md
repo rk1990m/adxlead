@@ -22,6 +22,11 @@ Hunter   Auditor  Qualifier   (day 0)    (day 3, 7, 14)  Closer   (Calendly)  De
 
 **Your job:** take the sales calls, answer the few replies the agent escalates, and click **Send** on proposals.
 
+### Security
+- Prospect websites are fetched through an SSRF guard: internal/private addresses (including AWS metadata) can never be reached.
+- Keys saved on the Settings page are encrypted with `ADXLEAD_MASTER_KEY` (created in `.env` by the install/update script). **Back up `.env`**; without it saved keys must be re-entered.
+- Login locks for 15 minutes after 5 wrong passwords; sessions expire after 12 hours; changing the password logs out other browsers.
+
 ### Safety switches
 - **Pause autopilot** button in the dashboard (or `python -m salesagent pause`). Nothing is sent while paused.
 - `autopilot: false` in `config.yaml` makes every email wait for your approval.

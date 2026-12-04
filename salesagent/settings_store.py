@@ -11,8 +11,12 @@ import secrets
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import db
+import logging
+
+from . import crypto, db
 from .config import ROOT
+
+log = logging.getLogger(__name__)
 
 # (env name, label, help, is_secret, group)
 ENV_FIELDS = [
@@ -60,14 +64,39 @@ FIRST_PASSWORD_FILE = ROOT / "data" / "FIRST_LOGIN_PASSWORD.txt"
 
 # ---------------------------------------------------------------- env secrets
 def get_env_value(conn, name):
-    return db.get_setting(conn, f"env:{name}") or ""
+    """Decrypted saved value, '' if not set or unreadable (master key changed/lost)."""
+    try:
+        return crypto.decrypt(db.get_setting(conn, f"env:{name}") or "")
+    except crypto.SecretUnreadable:
+        log.warning("saved %s cannot be decrypted - re-enter it on the Settings page", name)
+        return ""
+
+
+def unreadable(conn, name):
+    raw = db.get_setting(conn, f"env:{name}") or ""
+    try:
+        crypto.decrypt(raw)
+        return False
+    except crypto.SecretUnreadable:
+        return True
 
 
 def set_env_value(conn, name, value):
     if name not in ENV_NAMES:
         raise ValueError(name)
-    db.set_setting(conn, f"env:{name}", (value or "").strip())
+    db.set_setting(conn, f"env:{name}", crypto.encrypt((value or "").strip()))
     apply_env(conn)
+
+
+def migrate_plaintext(conn):
+    """Encrypt values saved before encryption existed. Safe to run on every start."""
+    n = 0
+    rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE 'env:%' OR key=?", (FLASK_SECRET_KEY,)).fetchall()
+    for row in rows:
+        if row["value"] and not crypto.is_encrypted(row["value"]):
+            db.set_setting(conn, row["key"], crypto.encrypt(row["value"]))
+            n += 1
+    return n
 
 
 def apply_env(conn):
@@ -147,10 +176,13 @@ def display(kind, value):
 def flask_secret(conn, env_value=""):
     if env_value and env_value != "put-a-long-random-string-here":
         return env_value
-    s = db.get_setting(conn, FLASK_SECRET_KEY)
+    try:
+        s = crypto.decrypt(db.get_setting(conn, FLASK_SECRET_KEY) or "")
+    except crypto.SecretUnreadable:
+        s = ""
     if not s:
         s = secrets.token_hex(32)
-        db.set_setting(conn, FLASK_SECRET_KEY, s)
+        db.set_setting(conn, FLASK_SECRET_KEY, crypto.encrypt(s))
     return s
 
 

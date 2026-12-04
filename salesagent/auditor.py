@@ -190,7 +190,7 @@ def guess_website(company, country=None, timeout=8):
     for tld in tlds:
         url = f"https://{slug}{tld}"
         try:
-            r = net.get(url, timeout=timeout)
+            r = net.fetch_page(url, timeout=timeout)
         except Exception:
             continue
         if r.ok and first in r.text[:30000].lower():
@@ -226,7 +226,7 @@ def audit_lead(conn, lead, cfg):
     else:
         try:
             t0 = time.monotonic()
-            r = net.get(website, timeout=timeout)
+            r = net.fetch_page(website, timeout=timeout)
             elapsed = time.monotonic() - t0
             if r.status_code >= 400:
                 issues.append({"code": "unreachable", "text": f"The website returns an error (HTTP {r.status_code})."})
@@ -237,7 +237,7 @@ def audit_lead(conn, lead, cfg):
                 emails += extract_emails(r.text, soup)
                 for link in contact_links(soup, r.url):
                     try:
-                        emails += extract_emails(net.get(link, timeout=timeout).text)
+                        emails += extract_emails(net.fetch_page(link, timeout=timeout).text)
                     except Exception:
                         pass
                 if acfg.get("use_pagespeed"):
@@ -247,6 +247,11 @@ def audit_lead(conn, lead, cfg):
                         if ps < 50:
                             issues.append({"code": "low_pagespeed",
                                            "text": f"Google PageSpeed gives the mobile site {ps}/100."})
+        except net.BlockedURL as exc:
+            # internal/private address: never audit, never email
+            db.update_lead(conn, lead["id"], fit_reason=f"blocked website address ({exc})")
+            db.set_status(conn, lead["id"], "disqualified", "website address not allowed")
+            return None
         except Exception as exc:
             issues.append({"code": "unreachable", "text": "The website did not load when we checked it."})
             facts["error"] = str(exc)[:200]
