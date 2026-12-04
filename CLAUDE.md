@@ -34,7 +34,8 @@ python -m pytest -q                  # tests (all network calls are mocked)
 Slash commands in `.claude/commands/` wrap these. Subagents are in `.claude/agents/`.
 
 ## Hard rules (owner) — never break these
-- Brand: "Cloudesk Work". Never mention "AI Powered Backend" anywhere.
+- Brand: "Cloudesk Work". Never use any phrase listed in `offer.banned_phrases` (config.yaml), and never
+  write the owner's private phrases into committed files - this repo may be public.
 - Never compare prices with US/European prices or say "X% cheaper". Say "around 30% off" (badge "~30% OFF"),
   never a flat "30% off every seat". "Best price, best service" is fine.
 - New-client offer is written exactly "20% OFF New Year Discount", "applicable on Monthly Plans", first 12 months.

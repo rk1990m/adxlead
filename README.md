@@ -25,7 +25,7 @@ Hunter   Auditor  Qualifier   (day 0)    (day 3, 7, 14)  Closer   (Calendly)  De
 ### Safety switches
 - **Pause autopilot** button in the dashboard (or `python -m salesagent pause`). Nothing is sent while paused.
 - `autopilot: false` in `config.yaml` makes every email wait for your approval.
-- Daily sending cap + warm-up, unsubscribe list, MX check, banned phrases (e.g. "AI Powered Backend", US price comparisons).
+- Daily sending cap + warm-up, unsubscribe list, MX check, banned phrases you set in config.yaml (e.g. US price comparisons).
 - Proposals are never sent without your click. Extra discounts are capped (`deals.max_extra_discount`).
 
 ### Pricing
