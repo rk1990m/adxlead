@@ -4,10 +4,13 @@ set -euo pipefail
 APP=/opt/cloudesk-sales-agent
 
 apt-get update -y
-apt-get install -y python3 python3-venv sqlite3 nginx docker.io
+apt-get install -y python3 python3-venv sqlite3
+command -v nginx >/dev/null 2>&1 || apt-get install -y nginx
+# Never install Ubuntu's docker.io over an existing Docker (it can stop running containers)
+command -v docker >/dev/null 2>&1 || apt-get install -y docker.io
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' \
   || { echo "Python 3.10+ is needed (Ubuntu 22.04 or newer)"; exit 1; }
-systemctl enable --now docker
+systemctl is-active --quiet docker || systemctl enable --now docker
 
 id salesagent &>/dev/null || useradd --system --create-home --shell /usr/sbin/nologin salesagent
 mkdir -p "$APP"

@@ -51,12 +51,12 @@ sudo nano /opt/cloudesk-sales-agent/.env          # keys, mailbox, Razorpay, OWN
 sudo nano /opt/cloudesk-sales-agent/config.yaml   # niches, cities, Calendly link, postal address
 sudo systemctl restart salesagent-dashboard
 ```
-HTTPS for the dashboard and the public audit/proposal pages (point `leads.cloudesk.work` at the VPS first):
+HTTPS for the dashboard and the public audit/proposal pages (point `adxlead.com` at the VPS first):
 ```bash
-sudo cp deploy/nginx.conf /etc/nginx/sites-available/leads
-sudo ln -s /etc/nginx/sites-available/leads /etc/nginx/sites-enabled/
-sudo apt install -y certbot python3-certbot-nginx && sudo certbot --nginx -d leads.cloudesk.work
-sudo systemctl reload nginx
+sudo cp deploy/nginx.conf /etc/nginx/sites-available/adxlead
+sudo ln -sf /etc/nginx/sites-available/adxlead /etc/nginx/sites-enabled/adxlead
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d adxlead.com -d www.adxlead.com
 ```
 **Start the agent** (only after .env and config are filled in):
 ```bash
@@ -68,7 +68,7 @@ sudo -u salesagent crontab /opt/cloudesk-sales-agent/deploy/crontab.txt
 - `SMTP_*`, `IMAP_*`, `FROM_EMAIL`: the mailbox that sends and receives. **Use a separate domain** (e.g. `trycloudeskwork.com`)
   with SPF, DKIM and DMARC, so cold email can never hurt `cloudesk.work`. Google Workspace needs an App Password.
 - `OWNER_EMAIL` (+ optional `SLACK_WEBHOOK_URL`): where alerts and the daily report go.
-- `PUBLIC_BASE_URL`: e.g. `https://leads.cloudesk.work`. Audit reports and proposals are shared from here.
+- `PUBLIC_BASE_URL`: e.g. `https://adxlead.com`. Audit reports and proposals are shared from here.
 - `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET`: the **same keys Cloudesk Work already uses** (copy them from Cloudesk Work
   admin settings; never regenerate them, that would break the website checkout). Without keys,
   proposals link to `deals.checkout_url` (cloudesk.work/pricing) instead.
@@ -104,7 +104,8 @@ python -m salesagent stats | report | pause | resume | export leads.csv
 
 ## Good to know
 - LinkedIn blocks one IP after ~10 pages, so job searches stay small and run once a day. "429" in `data/cron.log` = wait a few hours.
-- The Google Maps scraper uses a headless browser. On 2 vCPUs keep `concurrency: 2`.
+- The Google Maps scraper uses a headless browser. On a server shared with other apps (like the Cloudesk Work server) set `concurrency: 1`.
+- The dashboard listens on 127.0.0.1:43140 (nginx in front), so it does not clash with other apps on the server.
 - UK (PECR): cold email to company addresses is fine; skip sole traders' personal emails. US (CAN-SPAM): the
   address + unsubscribe line are added to every cold email automatically.
 - When a client pays, you get a "WON" alert. Activate them in Cloudesk Work admin and assign a PM within 24 hours.
