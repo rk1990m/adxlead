@@ -30,10 +30,14 @@ cp deploy/salesagent-dashboard.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now salesagent-dashboard
 
+for i in $(seq 1 15); do curl -s -o /dev/null http://127.0.0.1:43140/login && break; sleep 1; done
 echo
 echo "Installed. Next:"
-echo "  1. sudo nano $APP/.env          (Claude key, mailbox, Razorpay, OWNER_EMAIL, PUBLIC_BASE_URL, dashboard password)"
-echo "  2. sudo nano $APP/config.yaml   (niches, cities, Calendly link, postal address)"
-echo "  3. sudo systemctl restart salesagent-dashboard"
-echo "  4. Set up nginx + HTTPS with deploy/nginx.conf (see README)"
-echo "  5. Start the agent:  sudo -u salesagent crontab $APP/deploy/crontab.txt"
+echo "  1. Set up nginx + HTTPS with deploy/nginx.conf (see README)"
+echo "  2. Open the dashboard -> Settings: fill in keys, email, Razorpay, Calendly link"
+echo "  3. Start the agent:  sudo -u salesagent crontab $APP/deploy/crontab.txt"
+if [ -f "$APP/data/FIRST_LOGIN_PASSWORD.txt" ]; then
+  echo
+  echo "Dashboard login -> user: admin"
+  cat "$APP/data/FIRST_LOGIN_PASSWORD.txt"
+fi

@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block body %}
+<h1>Settings</h1>
+{% if first_login %}<div class="banner">You are using the first-login password. Change it below.</div>{% endif %}
+<p class="mut">Everything here is saved in the agent's database and used from the next run. Keys are stored only on your server, never on GitHub.</p>
+
+<h2 id="keys">Keys and accounts</h2>
+<form method="post" action="{{ url_for('settings_keys') }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for group in ['AI','Email','Alerts','Payments','Website','Optional'] %}
+  <div class="card">
+    <b>{{ group }}</b>
+    {% for k in keys if k.group == group %}
+    <div style="margin-top:12px">
+      <label for="{{ k.name }}"><b style="font-weight:600">{{ k.label }}</b></label>
+      <div class="mut">{{ k.help }}</div>
+      {% if k.secret %}
+        <input type="password" id="{{ k.name }}" name="{{ k.name }}" autocomplete="new-password"
+               placeholder="{{ k.masked or 'not set' }}{{ ' - leave empty to keep' if k.masked }}">
+        {% if k.masked %}<label class="mut"><input type="checkbox" name="clear_{{ k.name }}"> remove</label>{% endif %}
+      {% else %}
+        <input type="text" id="{{ k.name }}" name="{{ k.name }}" value="{{ k.value }}" autocomplete="off">
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+  <button class="primary">Save keys</button>
+</form>
+
+<div class="card" style="margin-top:12px">
+  <b>Test</b> <span class="mut">(save first)</span>
+  <div class="row">
+    {% for t, label in [('claude','Test Claude'),('email','Send test email'),('inbox','Test inbox login'),('razorpay','Test Razorpay')] %}
+    <form method="post" action="{{ url_for('settings_test', what=t) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ label }}</button></form>
+    {% endfor %}
+  </div>
+</div>
+
+<h2 id="business">Business settings</h2>
+<form method="post" action="{{ url_for('settings_business') }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="card">
+  {% for f in business %}
+    <div style="margin-top:{{ '0' if loop.first else '12px' }}">
+      <label for="{{ f.path }}"><b style="font-weight:600">{{ f.label }}</b></label>
+      {% if f.help %}<div class="mut">{{ f.help }}</div>{% endif %}
+      {% if f.kind == 'bool' %}
+        <label><input type="checkbox" id="{{ f.path }}" name="{{ f.path }}" {{ 'checked' if f.value }}> On</label>
+      {% elif f.kind == 'lines' %}
+        <textarea id="{{ f.path }}" name="{{ f.path }}" style="min-height:90px">{{ f.value }}</textarea>
+      {% else %}
+        <input type="text" id="{{ f.path }}" name="{{ f.path }}" value="{{ f.value }}">
+      {% endif %}
+    </div>
+  {% endfor %}
+  </div>
+  <button class="primary">Save business settings</button>
+</form>
+
+<h2 id="password">Dashboard password</h2>
+<form method="post" action="{{ url_for('settings_password') }}" class="card" style="max-width:420px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p><input type="password" name="current" placeholder="Current password" autocomplete="current-password" required></p>
+  <p><input type="password" name="new" placeholder="New password (10+ characters)" autocomplete="new-password" required></p>
+  <p><input type="password" name="confirm" placeholder="New password again" autocomplete="new-password" required></p>
+  <button class="primary">Change password</button>
+</form>
+{% endblock %}

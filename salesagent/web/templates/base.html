@@ -54,6 +54,7 @@
   <a href="{{ url_for('home') }}">Today</a>
   <a href="{{ url_for('pipeline') }}">Pipeline</a>
   <a href="{{ url_for('leads') }}">All leads</a>
+  <a href="{{ url_for('settings') }}">Settings</a>
   <form class="right" method="post" action="{{ url_for('autopilot_toggle') }}" style="margin:0">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% if paused %}<button class="primary">▶ Resume autopilot</button>{% else %}<button>⏸ Pause autopilot</button>{% endif %}

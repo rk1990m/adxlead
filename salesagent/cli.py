@@ -7,7 +7,7 @@ import logging
 import sys
 from contextlib import contextmanager
 
-from . import auditor, closer, db, deals, hunter, mailer, qualifier, report, sequencer
+from . import auditor, closer, db, deals, hunter, mailer, qualifier, report, sequencer, settings_store
 from .config import ROOT, load_config
 
 SOURCES = ["maps", "job_boards", "hiring", "funding", "agency_reviews"]
@@ -102,8 +102,9 @@ def main(argv=None):
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
-    cfg = load_config(args.config)
     conn = db.connect()
+    settings_store.apply_env(conn)
+    cfg = settings_store.apply_config(conn, load_config(args.config))
     out = None
     if args.cmd == "hunt":
         out = {"new_leads": hunter.run(conn, cfg, only=args.source)}

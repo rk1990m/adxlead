@@ -7,6 +7,8 @@
     <p><input type="text" name="user" placeholder="User" autocomplete="username" required></p>
     <p><input type="password" name="password" placeholder="Password" autocomplete="current-password" required></p>
     <button class="primary" type="submit">Log in</button>
+    {% if first_login %}<p class="mut">First time? User is <b>admin</b>. The first password is on the server in
+      <code>/opt/cloudesk-sales-agent/data/FIRST_LOGIN_PASSWORD.txt</code> (the update script prints it).</p>{% endif %}
   </form>
 </div>
 {% endblock %}

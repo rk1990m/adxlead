@@ -21,6 +21,7 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 | Closer | `closer.py` | Inbox: replies (auto-answer or escalate), bounces, Calendly bookings |
 | Deal agent | `deals.py` | Proposal (real pricing + discounts), Razorpay payment link, follow-ups, won + welcome |
 | Pricing | `pricing.py` | Mirrors Cloudesk Work prices from rk1990m/cloudesk |
+| Settings | `settings_store.py` | Keys + business settings saved from the dashboard (DB overrides .env / config.yaml) |
 
 ## Commands
 ```bash

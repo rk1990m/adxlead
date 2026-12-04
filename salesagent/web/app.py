@@ -1,6 +1,7 @@
 """Dashboard + public audit/proposal pages.
 Run: gunicorn -w 1 --threads 4 -b 127.0.0.1:43140 salesagent.web.app:app"""
 import hmac
+import os
 import secrets
 import threading
 from datetime import date
@@ -9,10 +10,11 @@ from functools import wraps
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 
 from .. import cli, db, deals, pricing
+from .. import settings_store as ss
 from ..config import env, load_config
 
 app = Flask(__name__)
-app.secret_key = env("FLASK_SECRET") or secrets.token_hex(32)
+app.secret_key = secrets.token_hex(32)  # replaced by the saved secret on first request
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
 
 PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static"}
@@ -27,11 +29,19 @@ def conn():
     global _conn
     if _conn is None:
         _conn = db.connect(app.config.get("DB_PATH"))
+        ss.apply_env(_conn)
+        ss.ensure_password(_conn, env("DASHBOARD_PASSWORD"))
+        app.secret_key = ss.flask_secret(_conn, env("FLASK_SECRET"))
     return _conn
 
 
 def cfg():
-    return load_config()
+    return ss.apply_config(conn(), load_config())
+
+
+@app.before_request
+def init_store():
+    conn()
 
 
 def login_required(fn):
@@ -72,15 +82,14 @@ def inject():
 def login():
     if request.method == "POST":
         user_ok = hmac.compare_digest(request.form.get("user", ""), env("DASHBOARD_USER", "admin"))
-        pw = env("DASHBOARD_PASSWORD")
-        pw_ok = bool(pw) and pw != "change-me" and hmac.compare_digest(request.form.get("password", ""), pw)
+        pw_ok = ss.check_password(conn(), request.form.get("password", ""))
         if user_ok and pw_ok:
             session.clear()
             session["user"] = request.form["user"]
             nxt = request.args.get("next", "/")
             return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
-        flash("Wrong login. Set DASHBOARD_PASSWORD in .env (not 'change-me').")
-    return render_template("login.html")
+        flash("Wrong user or password.")
+    return render_template("login.html", first_login=ss.FIRST_PASSWORD_FILE.exists())
 
 
 @app.route("/logout")
@@ -257,6 +266,111 @@ def run_job(what):
     elif what == "work":
         _background("Inbox + send", lambda: cli.work(db.connect(path), cfg()))
     return redirect(url_for("home"))
+
+
+# ------------------------------------------------------------------ settings
+@app.route("/settings")
+@login_required
+def settings():
+    c, conf = conn(), cfg()
+    keys = []
+    for name, label, help_, secret, group in ss.ENV_FIELDS:
+        saved = ss.get_env_value(c, name) or env(name)
+        keys.append({"name": name, "label": label, "help": help_, "secret": secret, "group": group,
+                     "value": "" if secret else saved, "masked": ss.masked(saved) if secret else ""})
+    business = [{"path": p, "label": l, "help": h, "kind": k, "value": ss.display(k, ss.config_value(conf, p))}
+                for p, l, h, k in ss.CONFIG_FIELDS]
+    return render_template("settings.html", keys=keys, business=business,
+                           first_login=ss.FIRST_PASSWORD_FILE.exists())
+
+
+@app.post("/settings/keys")
+@login_required
+def settings_keys():
+    c = conn()
+    changed = 0
+    for name, _l, _h, secret, _g in ss.ENV_FIELDS:
+        if request.form.get(f"clear_{name}"):
+            ss.set_env_value(c, name, "")
+            os.environ.pop(name, None)
+            changed += 1
+            continue
+        val = request.form.get(name)
+        if val is None:
+            continue
+        val = val.strip()
+        if secret and not val:
+            continue  # empty secret field = keep the saved one
+        if val != (ss.get_env_value(c, name) or env(name)):
+            ss.set_env_value(c, name, val)
+            changed += 1
+    flash(f"Saved ({changed} changed).")
+    return redirect(url_for("settings") + "#keys")
+
+
+@app.post("/settings/business")
+@login_required
+def settings_business():
+    c = conn()
+    errors = []
+    for path, label, _h, kind in ss.CONFIG_FIELDS:
+        if kind != "bool" and path not in request.form:
+            continue
+        try:
+            ss.save_config_value(c, path, ss.parse_field(kind, request.form.get(path)))
+        except ValueError:
+            errors.append(label)
+    flash("Saved." if not errors else f"Saved, except: {', '.join(errors)} (must be a number).")
+    return redirect(url_for("settings") + "#business")
+
+
+@app.post("/settings/password")
+@login_required
+def settings_password():
+    if not ss.check_password(conn(), request.form.get("current", "")):
+        flash("Current password is wrong.")
+    elif request.form.get("new") != request.form.get("confirm"):
+        flash("The new passwords do not match.")
+    else:
+        try:
+            ss.change_password(conn(), request.form.get("new", ""))
+            flash("Password changed.")
+        except ValueError as exc:
+            flash(str(exc))
+    return redirect(url_for("settings") + "#password")
+
+
+@app.post("/settings/test/<what>")
+@login_required
+def settings_test(what):
+    from .. import llm, mailer, net
+    try:
+        if what == "claude":
+            llm.ask("Reply with the single word OK.", model=cfg().get("model", "claude-haiku-5-5"), max_tokens=5)
+            msg = "Claude works."
+        elif what == "email":
+            to = env("OWNER_EMAIL") or env("SMTP_USER")
+            mailer.send(to, "Sales Agent test email", "If you can read this, sending works.")
+            msg = f"Test email sent to {to}. Check the inbox (and spam)."
+        elif what == "inbox":
+            import imaplib
+            with imaplib.IMAP4_SSL(env("IMAP_HOST"), int(env("IMAP_PORT", "993"))) as im:
+                im.login(env("SMTP_USER"), env("SMTP_PASSWORD"))
+                im.select("INBOX", readonly=True)
+            msg = "Inbox login works - replies can be read."
+        elif what == "razorpay":
+            r = net.get("https://api.razorpay.com/v1/payment_links", params={"count": 1},
+                        auth=(env("RAZORPAY_KEY_ID"), env("RAZORPAY_KEY_SECRET")), timeout=20)
+            if r.status_code != 200:
+                raise RuntimeError(f"Razorpay said {r.status_code}: {r.text[:150]}")
+            mode = "LIVE" if env("RAZORPAY_KEY_ID").startswith("rzp_live") else "TEST"
+            msg = f"Razorpay keys work ({mode} mode)."
+        else:
+            abort(404)
+        flash("✓ " + msg)
+    except Exception as exc:
+        flash(f"✗ {what} test failed: {str(exc)[:200]}")
+    return redirect(url_for("settings") + "#keys")
 
 
 # ------------------------------------------------------------------ public pages (no login)

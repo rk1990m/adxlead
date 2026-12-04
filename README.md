@@ -46,11 +46,12 @@ Paid only by usage: your Claude API key (a few dollars a month on Haiku). Razorp
 ## Install on the VPS (Ubuntu 22.04+)
 ```bash
 git clone https://github.com/rk1990m/adxlead.git && cd adxlead
-sudo bash deploy/install.sh
-sudo nano /opt/cloudesk-sales-agent/.env          # keys, mailbox, Razorpay, OWNER_EMAIL, PUBLIC_BASE_URL
-sudo nano /opt/cloudesk-sales-agent/config.yaml   # niches, cities, Calendly link, postal address
-sudo systemctl restart salesagent-dashboard
+sudo bash deploy/install.sh      # prints the first dashboard password at the end
 ```
+Then open the dashboard -> **Settings** and fill in everything there (Claude key, mailbox, Razorpay, alerts,
+Calendly link, postal address, niches, cities...). Each key has a **Test** button. No file editing needed.
+
+**Update later:** `cd ~/adxlead && git pull && sudo bash deploy/update.sh`
 HTTPS for the dashboard and the public audit/proposal pages (point `adxlead.com` at the VPS first):
 ```bash
 sudo cp deploy/nginx.conf /etc/nginx/sites-available/adxlead
@@ -63,7 +64,7 @@ sudo certbot --nginx -d adxlead.com -d www.adxlead.com
 sudo -u salesagent crontab /opt/cloudesk-sales-agent/deploy/crontab.txt
 ```
 
-### What goes in `.env`
+### What the Settings page asks for (can also be set in `.env`)
 - `ANTHROPIC_API_KEY`: Claude, used by every agent. Without it simple templates are used.
 - `SMTP_*`, `IMAP_*`, `FROM_EMAIL`: the mailbox that sends and receives. **Use a separate domain** (e.g. `trycloudeskwork.com`)
   with SPF, DKIM and DMARC, so cold email can never hurt `cloudesk.work`. Google Workspace needs an App Password.
