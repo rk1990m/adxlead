@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Pipeline{% endblock %}
+{% block body %}
+<h1>Pipeline</h1>
+<div class="board">
+  {% for status, rows in cols.items() %}
+  <div class="col">
+    <h3>{{ status.replace('_',' ') }} ({{ rows|length }})</h3>
+    {% for l in rows %}
+    <div class="mini">
+      <a href="{{ url_for('lead', lead_id=l.id) }}">{{ l.company }}</a><br>
+      <span class="mut">{{ l.contact_name or l.email or '' }}</span><br>
+      <span class="mut">{{ l.source }}{% if l.seq_step %} · email {{ l.seq_step }}{% endif %}{% if l.audit_views %} · 👁 {{ l.audit_views }}{% endif %}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</div>
+<p class="mut">👁 = times the prospect opened their audit report.</p>
+{% endblock %}

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% include "_public_head.html" %}
+<title>Proposal for {{ lead.company }} · {{ offer.company }}</title>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><b>{{ offer.company }}</b><span>Proposal · valid until {{ q.valid_until }}</span></div>
+  <h1>Proposal for {{ lead.company }}</h1>
+  <p class="lede">{% if lead.contact_name %}Prepared for {{ lead.contact_name }}. {% endif %}A dedicated development team on the {{ q.package_name }} plan, billed {{ q.billing }}.</p>
+
+  <h2>What we'll deliver first</h2>
+  <div class="card"><pre>{{ deal.scope }}</pre></div>
+
+  <h2>Your team</h2>
+  <div class="card">
+    <table>
+      <tr><th>Role</th><th class="r">Seats</th><th class="r">Hours / {{ q.period }}</th><th class="r">Rate</th><th class="r">Price / {{ q.period }}</th></tr>
+      {% for l in q.lines %}
+      <tr><td>{{ l.name }}</td><td class="r">{{ l.seats }}</td><td class="r">{{ l.hours }}</td>
+          <td class="r"><s>${{ '%g'|format(l.previous_hourly) }}</s> ${{ l.hourly }}/h</td>
+          <td class="r"><s>${{ '{:,.2f}'.format(l.previous_total) }}</s><br>${{ '{:,.2f}'.format(l.total) }}</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <h2>Price and discounts</h2>
+  <div class="card">
+    <table>
+      <tr><td>Previous price</td><td class="r"><s>${{ '{:,.2f}'.format(q.previous_total) }}</s></td></tr>
+      <tr><td>Today's price <span class="pill">~30% OFF</span><br><span class="mut">Best price, best service</span></td>
+          <td class="r">${{ '{:,.2f}'.format(q.list_total) }}<br><span class="save">you save ${{ '{:,.2f}'.format(q.price_cut_savings) }}</span></td></tr>
+      {% for d in q.discounts %}
+      <tr><td>{{ d.label }} <span class="pill">-{{ '%g'|format(d.percent) }}%</span><br><span class="mut">{% if d.label == '20% OFF New Year Discount' %}Applicable on Monthly Plans · {% endif %}{{ d.applies }}</span></td>
+          <td class="r save">- ${{ '{:,.2f}'.format(d.amount) }}</td></tr>
+      {% endfor %}
+      <tr class="total"><td>Your first payment</td><td class="r">${{ '{:,.2f}'.format(q.first_payment) }}</td></tr>
+    </table>
+    <p class="mut">Total saving on your first payment: <b class="save">${{ '{:,.2f}'.format(q.total_saving_first_payment) }} ({{ q.discount_percent_vs_previous }}% below the previous price)</b>.
+      {% if q.billing == 'monthly' %}After the first payment: ${{ '{:,.2f}'.format(q.per_period_intro) }}/month for the rest of your first 12 months, then ${{ '{:,.2f}'.format(q.per_period_after) }}/month.
+      {% else %}Then ${{ '{:,.2f}'.format(q.per_period_after) }}/week.{% endif %}
+      Unused hours do not carry over to the next cycle.</p>
+  </div>
+
+  <h2>How it works</h2>
+  <div class="card">
+    <ul class="tick">
+      <li>Technical Project Manager assigned within 24 hours; work starts within 48 hours</li>
+      <li>Weekly staging QC - you review everything before it goes live</li>
+      <li>Full GitHub handover - you own all code</li>
+      <li>Scale or pause anytime, no long lock-in contract</li>
+      <li>7-day risk-free trial</li>
+    </ul>
+  </div>
+
+  <div class="cta">
+    <h2>Ready to start?</h2>
+    <p>Pay the first {{ q.period }} securely and we'll assign your project manager within 24 hours.</p>
+    {% if deal.payment_url %}<a class="btn light" href="{{ deal.payment_url }}" target="_blank" rel="noopener">Pay ${{ '{:,.2f}'.format(q.first_payment) }} and start</a>{% endif %}
+    <a class="btn" style="margin-left:8px" href="{{ offer.booking_link }}" target="_blank" rel="noopener">Questions? Book a call</a>
+  </div>
+  <footer>{{ offer.company }} · {{ offer.website }} · {{ offer.postal_address }}</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Sales Agent{% endblock %} · Cloudesk Work</title>
+<style>
+  :root { --ink:#1b1f24; --mut:#667085; --line:#e4e7ec; --bg:#f7f8fa; --acc:#2f5bea; --ok:#12805c; --bad:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:12px 24px; display:flex; gap:24px; align-items:center; }
+  header b { font-size:16px; }
+  header a { color:var(--mut); text-decoration:none; }
+  header a:hover { color:var(--ink); }
+  header .right { margin-left:auto; }
+  main { max-width:1100px; margin:24px auto; padding:0 24px; }
+  h1 { font-size:22px; margin:0 0 16px; } h2 { font-size:17px; margin:28px 0 10px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:12px; }
+  .stats { display:flex; flex-wrap:wrap; gap:10px; }
+  .stat { background:#fff; border:1px solid var(--line); border-radius:8px; padding:10px 14px; min-width:110px; }
+  .stat b { display:block; font-size:20px; } .stat span { color:var(--mut); font-size:13px; }
+  table { width:100%; border-collapse:collapse; background:#fff; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); vertical-align:top; font-size:14px; }
+  th { background:#fafbfc; color:var(--mut); font-weight:600; }
+  a { color:var(--acc); }
+  .tag { display:inline-block; padding:1px 8px; border-radius:99px; background:#eef2ff; color:#3538cd; font-size:12px; }
+  .tag.interested,.tag.won,.tag.approved { background:#e7f6ef; color:var(--ok); }
+  .tag.lost,.tag.unsubscribe,.tag.unsubscribed,.tag.not_interested,.tag.skipped,.tag.bounced,.tag.disqualified,.tag.escalated { background:#fdecea; color:var(--bad); }
+  .tag.meeting_booked,.tag.proposal_sent,.tag.sent { background:#fff4e5; color:#b54708; }
+  .board { display:grid; grid-template-columns:repeat(7, minmax(150px,1fr)); gap:10px; overflow-x:auto; }
+  .col { background:#eef0f3; border-radius:8px; padding:8px; min-height:200px; }
+  .col h3 { font-size:13px; margin:2px 4px 8px; color:var(--mut); text-transform:uppercase; letter-spacing:.03em; }
+  .mini { background:#fff; border:1px solid var(--line); border-radius:6px; padding:8px; margin-bottom:6px; font-size:13px; }
+  .mini a { text-decoration:none; font-weight:600; }
+  .banner { background:#fdecea; border:1px solid #f5b5ae; color:var(--bad); padding:10px 14px; border-radius:6px; margin-bottom:14px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width: 800px) { .grid2 { grid-template-columns:1fr; } }
+  .mut { color:var(--mut); font-size:13px; }
+  input[type=text], input[type=email], input[type=password], textarea, select { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  textarea { min-height:190px; }
+  button { font:inherit; padding:7px 14px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
+  button.danger { color:var(--bad); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+  .flash { background:#fff8e6; border:1px solid #f5d08a; padding:10px 14px; border-radius:6px; margin-bottom:14px; }
+  pre { white-space:pre-wrap; font:inherit; margin:0; }
+  ul.issues { margin:6px 0 0; padding-left:18px; }
+</style>
+</head>
+<body>
+{% if session.user %}
+<header>
+  <b>Sales Agent</b>
+  <a href="{{ url_for('home') }}">Today</a>
+  <a href="{{ url_for('pipeline') }}">Pipeline</a>
+  <a href="{{ url_for('leads') }}">All leads</a>
+  <form class="right" method="post" action="{{ url_for('autopilot_toggle') }}" style="margin:0">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if paused %}<button class="primary">▶ Resume autopilot</button>{% else %}<button>⏸ Pause autopilot</button>{% endif %}
+  </form>
+  <a href="{{ url_for('logout') }}">Log out</a>
+</header>
+{% endif %}
+<main>
+  {% if session.user and paused %}<div class="banner">Autopilot is paused - no emails are being sent.</div>{% endif %}
+  {% for m in get_flashed_messages() %}<div class="flash">{{ m }}</div>{% endfor %}
+  {% block body %}{% endblock %}
+</main>
+</body>
+</html>

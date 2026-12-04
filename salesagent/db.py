@@ -1,0 +1,232 @@
+"""SQLite storage for the whole sales pipeline."""
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .config import ROOT, env
+
+# Lead status flow:
+# new -> audited -> ready -> in_sequence -> replied/interested -> meeting_booked
+#     -> proposal_sent -> won
+# side exits: disqualified, nurture, lost, bounced, unsubscribed, skipped
+STATUSES = ["new", "audited", "ready", "in_sequence", "replied", "interested", "meeting_booked",
+            "proposal_sent", "won", "nurture", "lost", "disqualified", "bounced", "unsubscribed", "skipped"]
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS leads (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    company TEXT NOT NULL,
+    website TEXT,
+    domain TEXT,
+    email TEXT,
+    contact_name TEXT,
+    contact_role TEXT,
+    phone TEXT,
+    city TEXT,
+    country TEXT,
+    niche TEXT,
+    signal TEXT,
+    signal_url TEXT,
+    status TEXT NOT NULL DEFAULT 'new',
+    score INTEGER,
+    fit_reason TEXT,
+    seq_step INTEGER NOT NULL DEFAULT 0,
+    next_action_at TEXT,
+    audit_token TEXT UNIQUE,
+    audit_views INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(domain),
+    UNIQUE(company, source)
+);
+CREATE TABLE IF NOT EXISTS audits (
+    id INTEGER PRIMARY KEY,
+    lead_id INTEGER NOT NULL REFERENCES leads(id),
+    score INTEGER NOT NULL,
+    issues TEXT NOT NULL,
+    facts TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY,
+    lead_id INTEGER NOT NULL REFERENCES leads(id),
+    kind TEXT NOT NULL,              -- first | followup | nurture | reply | proposal | welcome | inbound
+    step INTEGER NOT NULL DEFAULT 0,
+    subject TEXT,
+    body TEXT,
+    status TEXT NOT NULL,            -- draft | escalated | approved | sent | skipped | received
+    category TEXT,
+    note TEXT,                       -- why it was escalated, etc.
+    message_id TEXT,
+    in_reply_to TEXT,
+    scheduled_at TEXT,
+    created_at TEXT NOT NULL,
+    sent_at TEXT
+);
+CREATE TABLE IF NOT EXISTS deals (
+    id INTEGER PRIMARY KEY,
+    lead_id INTEGER NOT NULL REFERENCES leads(id),
+    status TEXT NOT NULL,            -- draft | sent | paid | lost
+    quote TEXT NOT NULL,             -- JSON from pricing.quote()
+    scope TEXT,
+    notes TEXT,
+    token TEXT UNIQUE NOT NULL,
+    payment_link_id TEXT,
+    payment_url TEXT,
+    followups_sent INTEGER NOT NULL DEFAULT 0,
+    views INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    sent_at TEXT,
+    paid_at TEXT
+);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    lead_id INTEGER,
+    type TEXT NOT NULL,
+    detail TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS suppression (
+    email TEXT PRIMARY KEY,
+    reason TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_messages_due ON messages(status, scheduled_at);
+CREATE INDEX IF NOT EXISTS ix_leads_status ON leads(status);
+"""
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def connect(path=None):
+    path = path or env("SALESAGENT_DB") or "data/sales.db"
+    if path != ":memory:":
+        p = Path(path)
+        if not p.is_absolute():
+            p = ROOT / p
+        p.parent.mkdir(parents=True, exist_ok=True)
+        path = str(p)
+    conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    if path != ":memory:":
+        conn.execute("PRAGMA journal_mode = WAL")
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def get_lead(conn, lead_id):
+    return conn.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
+
+
+def add_lead(conn, **fields):
+    """Insert a lead; returns id, or None if it already exists (dedupe on domain / company+source)."""
+    fields = {k: v for k, v in fields.items() if v not in (None, "")}
+    if not fields.get("company"):
+        return None
+    if fields.get("domain"):
+        if conn.execute("SELECT 1 FROM leads WHERE domain=?", (fields["domain"],)).fetchone():
+            return None
+    if fields.get("email") and conn.execute("SELECT 1 FROM leads WHERE email=?", (fields["email"],)).fetchone():
+        return None
+    ts = now()
+    fields.update(created_at=ts, updated_at=ts)
+    cols = ", ".join(fields)
+    qs = ", ".join("?" for _ in fields)
+    try:
+        cur = conn.execute(f"INSERT INTO leads ({cols}) VALUES ({qs})", tuple(fields.values()))
+    except sqlite3.IntegrityError:
+        return None
+    conn.commit()
+    log_event(conn, cur.lastrowid, "found", fields.get("signal"))
+    return cur.lastrowid
+
+
+def update_lead(conn, lead_id, **fields):
+    fields["updated_at"] = now()
+    sets = ", ".join(f"{k}=?" for k in fields)
+    conn.execute(f"UPDATE leads SET {sets} WHERE id=?", (*fields.values(), lead_id))
+    conn.commit()
+
+
+def set_status(conn, lead_id, status, detail=None):
+    update_lead(conn, lead_id, status=status)
+    log_event(conn, lead_id, f"status:{status}", detail)
+
+
+def log_event(conn, lead_id, type_, detail=None):
+    conn.execute("INSERT INTO events (lead_id, type, detail, created_at) VALUES (?,?,?,?)",
+                 (lead_id, type_, (detail or "")[:500], now()))
+    conn.commit()
+
+
+def save_audit(conn, lead_id, score, issues, facts):
+    conn.execute(
+        "INSERT INTO audits (lead_id, score, issues, facts, created_at) VALUES (?,?,?,?,?)",
+        (lead_id, score, json.dumps(issues), json.dumps(facts), now()),
+    )
+    conn.commit()
+
+
+def latest_audit(conn, lead_id):
+    row = conn.execute("SELECT * FROM audits WHERE lead_id=? ORDER BY id DESC LIMIT 1", (lead_id,)).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    d["issues"] = json.loads(d["issues"])
+    d["facts"] = json.loads(d["facts"])
+    return d
+
+
+def add_message(conn, lead_id, kind, subject, body, status="draft", step=0, **extra):
+    cols = ["lead_id", "kind", "step", "subject", "body", "status", "created_at", *extra]
+    vals = [lead_id, kind, step, subject, body, status, now(), *extra.values()]
+    cur = conn.execute(
+        f"INSERT INTO messages ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})", vals)
+    conn.commit()
+    return cur.lastrowid
+
+
+def cancel_pending(conn, lead_id, kinds=("first", "followup", "nurture")):
+    """Stop scheduled sequence emails (e.g. when the lead replies)."""
+    qs = ",".join("?" for _ in kinds)
+    conn.execute(f"UPDATE messages SET status='skipped' WHERE lead_id=? AND kind IN ({qs}) "
+                 f"AND status IN ('draft','approved','escalated')", (lead_id, *kinds))
+    conn.commit()
+
+
+def is_suppressed(conn, email):
+    if not email:
+        return False
+    return conn.execute("SELECT 1 FROM suppression WHERE email=?", (email.lower(),)).fetchone() is not None
+
+
+def suppress(conn, email, reason):
+    if not email:
+        return
+    conn.execute("INSERT OR IGNORE INTO suppression (email, reason, created_at) VALUES (?,?,?)",
+                 (email.lower(), reason, now()))
+    conn.commit()
+
+
+def get_setting(conn, key, default=None):
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def set_setting(conn, key, value):
+    conn.execute("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (key, str(value)))
+    conn.commit()
+
+
+def autopilot_paused(conn):
+    return get_setting(conn, "autopilot_paused", "0") == "1"

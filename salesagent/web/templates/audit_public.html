@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% include "_public_head.html" %}
+<title>Website audit for {{ lead.company }} · {{ offer.company }}</title>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><b>{{ offer.company }}</b><span>Free website audit</span></div>
+  {% set issues = audit.issues if audit else [] %}
+  {% set health = [100 - (issues|length * 9), 15]|max %}
+  <h1>Website audit for {{ lead.company }}</h1>
+  <p class="lede">{% if lead.contact_name %}Prepared for {{ lead.contact_name }}. {% endif %}We checked {{ lead.domain or 'your website' }} for speed, mobile experience, security and search basics. Here is what we found.</p>
+
+  <div class="card score">
+    <div class="ring" style="--p:{{ health }};--c:{{ '#1f6f5c' if health >= 75 else ('#b54708' if health >= 50 else '#b42318') }}"><b>{{ health }}</b></div>
+    <div>
+      <b>Website health score: {{ health }}/100</b>
+      <p class="mut" style="margin:4px 0 0">{{ issues|length }} issue{{ '' if issues|length == 1 else 's' }} found{% if audit and audit.facts.load_seconds %} · homepage loaded in {{ audit.facts.load_seconds }}s{% endif %}{% if audit and audit.facts.platform %} · built on {{ audit.facts.platform }}{% endif %}</p>
+    </div>
+  </div>
+
+  <h2>What we found</h2>
+  <div class="card">
+    {% set high = ['unreachable','no_https','not_mobile','flash','slow','no_website'] %}
+    {% set fixes = {
+      'no_https': 'Install a free SSL certificate and redirect every page to https.',
+      'not_mobile': 'Make the layout responsive so it works on phones (most visitors are on mobile).',
+      'slow': 'Compress images, enable caching and remove unused scripts to load in under 3 seconds.',
+      'no_title': 'Add a clear page title with your main service and city.',
+      'no_meta_description': 'Write a 150-character description so Google shows your message, not random text.',
+      'no_h1': 'Add one main heading that says what you do.',
+      'outdated_copyright': 'Update the footer and refresh outdated content so the site looks maintained.',
+      'old_jquery': 'Update old JavaScript libraries to close known security holes.',
+      'flash': 'Replace Flash content with modern HTML5.',
+      'no_contact_form': 'Add a simple enquiry form so visitors can reach you in one click.',
+      'images_no_alt': 'Add alt text to images for Google Images and accessibility.',
+      'mixed_content': 'Load every file over https to remove browser warnings.',
+      'site_builder': 'A custom build removes the speed, SEO and feature limits of site builders.',
+      'low_pagespeed': 'Optimise the mobile version for Google\'s Core Web Vitals.',
+      'unreachable': 'Fix the server error so visitors and Google can reach the site.',
+      'no_website': 'A fast, simple website lets customers find and trust you.'} %}
+    {% for i in issues %}
+    <div class="issue"><span class="dot {{ 'high' if i.code in high }}"></span>
+      <div><p>{{ i.text }}</p><p class="fix">How to fix: {{ fixes.get(i.code, 'Our team can look at this for you.') }}</p></div></div>
+    {% else %}<p>Your website is in good shape - no major issues found.</p>{% endfor %}
+  </div>
+
+  <div class="cta">
+    <h2>Want these fixed?</h2>
+    <p>{{ offer.company }} gives you a dedicated developer on a simple weekly or monthly plan. A project manager is assigned within 24 hours, work starts within 48 hours, and every change is reviewed on staging first. 7-day risk-free trial.</p>
+    <a class="btn light" href="{{ offer.booking_link }}" target="_blank" rel="noopener">Book a free 15-minute call</a>
+  </div>
+  <footer>This audit was prepared by {{ offer.company }} ({{ offer.website }}) from publicly available information on {{ audit.created_at[:10] if audit else '' }}. It is automated and may not catch everything.</footer>
+</div>
+</body>
+</html>

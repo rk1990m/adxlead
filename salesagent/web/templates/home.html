@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Today{% endblock %}
+{% block body %}
+<h1>Today</h1>
+<div class="stats">
+  {% for k in ['new','ready','in_sequence','replied','interested','meeting_booked','proposal_sent','won'] %}
+  <div class="stat"><b>{{ stats.get(k, 0) }}</b><span>{{ k.replace('_',' ') }}</span></div>{% endfor %}
+  <div class="stat"><b>{{ sent_today }}/{{ cap }}</b><span>sent today / cap</span></div>
+  <div class="stat"><b>{{ stats.scheduled_emails }}</b><span>scheduled emails</span></div>
+</div>
+
+<div class="row" style="margin:16px 0">
+  <form method="post" action="{{ url_for('run_job', what='find') }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <button>Find + audit + qualify leads now</button></form>
+  <form method="post" action="{{ url_for('run_job', what='work') }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <button>Check inbox + send now</button></form>
+  {% if job.running %}<span class="mut">Running: {{ job.running }}…</span>{% elif job.last %}<span class="mut">Last: {{ job.last }}</span>{% endif %}
+</div>
+<p class="mut">The agent runs by itself (find leads every morning, inbox + sending every 15 minutes). These buttons are only for running it right now.</p>
+
+{% if deal_drafts %}
+<h2>Proposals waiting for you to send ({{ deal_drafts|length }})</h2>
+{% for d in deal_drafts %}<div class="card"><a href="{{ url_for('lead', lead_id=d.lead_id) }}#deal-{{ d.id }}"><b>{{ d.company }}</b></a> - draft proposal</div>{% endfor %}
+{% endif %}
+
+<h2>Needs your decision ({{ escalated|length }})</h2>
+<p class="mut">Replies the agent wasn't sure about (pricing questions, contracts, complaints…). Edit if needed and approve.</p>
+{% for m in escalated %}{% set show_lead = true %}{% include "_msg.html" %}{% else %}
+<div class="card mut">Nothing waiting. The agent is handling everything.</div>{% endfor %}
+
+<h2>Latest activity</h2>
+<table>
+  <tr><th>When (UTC)</th><th>Company</th><th>What happened</th></tr>
+  {% for e in events %}
+  <tr><td class="mut">{{ e.created_at[:16].replace('T',' ') }}</td>
+      <td>{% if e.lead_id %}<a href="{{ url_for('lead', lead_id=e.lead_id) }}">{{ e.company }}</a>{% endif %}</td>
+      <td>{{ e.type.replace('status:','→ ').replace('_',' ') }} <span class="mut">{{ (e.detail or '')[:110] }}</span></td></tr>
+  {% else %}<tr><td colspan="3" class="mut">No activity yet.</td></tr>{% endfor %}
+</table>
+{% endblock %}

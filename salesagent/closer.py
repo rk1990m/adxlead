@@ -1,0 +1,242 @@
+"""Agent 6 - Closer: reads the inbox and handles every reply on autopilot.
+
+- Bounces -> lead 'bounced', address suppressed
+- Calendly booking emails -> lead 'meeting_booked', owner alerted
+- Replies -> Claude classifies + drafts an answer:
+    interested     -> reply with booking link (auto), owner alerted
+    question       -> answer from known facts (auto), or escalate if unsure
+    not_now        -> nurture for 90 days
+    not_interested -> lost
+    unsubscribe    -> suppressed forever
+    out_of_office  -> sequence continues
+  Anything sensitive (contract, refund, custom price...) or low confidence -> escalated to you.
+"""
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+
+from . import db, llm, mailer, notify, pricing
+from .schedule import iso
+from .writer import short_signature
+
+log = logging.getLogger(__name__)
+
+CATEGORIES = ["interested", "question", "not_now", "not_interested", "unsubscribe", "out_of_office", "other"]
+
+RULES = [
+    ("unsubscribe", r"\b(unsubscribe|remove me|stop emailing|take me off|opt.?out|do not contact|don'?t contact)\b"),
+    ("out_of_office", r"\b(out of (the )?office|on leave|on vacation|annual leave|auto.?reply|away until)\b"),
+    ("not_now", r"\b(not right now|not now|maybe later|reach out (in|next)|check back|next quarter|next year|later this year)\b"),
+    ("not_interested", r"\b(not interested|no thanks|no thank you|we('re| are) (all )?set|not a fit|not looking|pass on this)\b"),
+    ("interested", r"\b(interested|let'?s (talk|chat)|sounds good|book a|schedule|set up a call|tell me more|send (me )?(more|details|pricing))\b"),
+    ("question", r"\?"),
+]
+
+BOUNCE_FROM = ("mailer-daemon", "postmaster", "mail delivery")
+BOUNCE_SUBJECT = re.compile(r"(undeliver|delivery status notification|returned mail|delivery failure|"
+                            r"failure notice|could not be delivered|address not found)", re.I)
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def classify_rules(text):
+    t = (text or "").lower()
+    for cat, pattern in RULES:
+        if re.search(pattern, t):
+            return cat
+    return "other"
+
+
+def is_bounce(msg):
+    return any(b in msg["from"] for b in BOUNCE_FROM) or bool(BOUNCE_SUBJECT.search(msg["subject"] or ""))
+
+
+def bounced_addresses(msg):
+    text = msg.get("raw_body") or msg.get("body") or ""
+    m = re.findall(r"(?:Final-Recipient|Original-Recipient):\s*rfc822;\s*(\S+)", text, re.I)
+    return [x.strip("<>").lower() for x in m] or [e.lower() for e in EMAIL_RE.findall(text)]
+
+
+def is_calendly(msg):
+    return "calendly.com" in msg["from"] and re.search(r"new event|invitee", msg["subject"] or "", re.I)
+
+
+def calendly_invitee(msg):
+    text = msg.get("raw_body") or msg.get("body") or ""
+    m = re.search(r"Invitee Email:?\s*\n?\s*([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})", text, re.I)
+    if m:
+        return m.group(1).lower()
+    others = [e.lower() for e in EMAIL_RE.findall(text) if "calendly" not in e.lower()]
+    return others[0] if others else None
+
+
+def thread_text(conn, lead_id):
+    rows = conn.execute("SELECT kind, body FROM messages WHERE lead_id=? AND status IN ('sent','received') "
+                        "ORDER BY id", (lead_id,)).fetchall()
+    return "\n\n---\n\n".join(("THEM: " if r["kind"] == "inbound" else "US: ") + (r["body"] or "")[:1500] for r in rows)
+
+
+def analyse(conn, lead, text, cfg):
+    """Returns dict(category, confidence, needs_human, reason, reply)."""
+    offer = cfg.get("offer", {})
+    if llm.available():
+        prompt = f"""You are {offer.get('sender_name')} from {offer.get('company')}, handling a prospect's reply.
+About us: {offer.get('one_liner')}
+Facts you may use (nothing else): {'; '.join(offer.get('proof_points', []))}. {pricing.price_summary_text()}
+Booking link: {offer.get('booking_link')}
+
+Conversation so far:
+{thread_text(conn, lead['id'])}
+
+Their new reply:
+{text[:2500]}
+
+1. category: one of {CATEGORIES}
+2. confidence 0-1 that your category and reply are right
+3. needs_human: true if they ask about contracts, legal terms, refunds, NDAs, a custom price or discount,
+   invoices, security questionnaires, complaints, anything you cannot answer from the facts, or if they
+   seem upset.
+4. reply: short, warm, human answer (under 90 words, no signature). If interested, suggest a 15-minute call
+   and include the booking link. Answer questions only from the facts. Never invent facts or promises.
+   Never use: {', '.join(offer.get('banned_phrases', []))}.
+Return {{"category": "...", "confidence": 0.0, "needs_human": false, "reason": "short", "reply": "..."}}"""
+        try:
+            out = llm.ask_json(prompt, model=cfg.get("model", "claude-haiku-5-5"), max_tokens=500)
+            if out.get("category") in CATEGORIES:
+                return {"category": out["category"], "confidence": float(out.get("confidence", 0)),
+                        "needs_human": bool(out.get("needs_human")), "reason": out.get("reason", ""),
+                        "reply": (out.get("reply") or "").strip()}
+        except Exception as exc:
+            log.warning("Closer: Claude failed, using rules: %s", exc)
+    cat = classify_rules(text)
+    reply = ""
+    if cat == "interested":
+        reply = ("Thanks for getting back to me. Happy to walk you through it on a quick 15-minute call - "
+                 f"you can pick a time that suits you here: {offer.get('booking_link')}")
+    return {"category": cat, "confidence": 0.6 if cat != "other" else 0.2,
+            "needs_human": cat in ("question", "other"), "reason": "rule-based (no Claude key)", "reply": reply}
+
+
+def find_lead(conn, msg):
+    if msg.get("in_reply_to"):
+        row = conn.execute("SELECT l.* FROM messages m JOIN leads l ON l.id=m.lead_id WHERE m.message_id=?",
+                           (msg["in_reply_to"].strip(),)).fetchone()
+        if row:
+            return row
+    return conn.execute("SELECT * FROM leads WHERE email=? AND status NOT IN ('new','audited','ready','disqualified')",
+                        (msg["from"],)).fetchone()
+
+
+def handle_reply(conn, lead, msg, cfg, now):
+    ccfg = cfg.get("closer", {})
+    a = analyse(conn, lead, msg["body"], cfg)
+    cat = a["category"]
+    db.add_message(conn, lead["id"], "inbound", msg["subject"], msg["body"], status="received",
+                   category=cat, message_id=msg["message_id"], in_reply_to=msg["in_reply_to"])
+    db.log_event(conn, lead["id"], f"reply:{cat}", msg["body"][:200])
+    if cat != "out_of_office":
+        db.cancel_pending(conn, lead["id"])
+
+    if cat == "unsubscribe":
+        db.suppress(conn, lead["email"], "asked to unsubscribe")
+        db.set_status(conn, lead["id"], "unsubscribed")
+        return cat
+    if cat == "not_interested":
+        db.set_status(conn, lead["id"], "lost", "not interested")
+        return cat
+    if cat == "out_of_office":
+        return cat
+    if cat == "not_now":
+        days = int(cfg.get("sequence", {}).get("nurture_after_days", 90))
+        db.update_lead(conn, lead["id"], next_action_at=iso(now + timedelta(days=days)), seq_step=4)
+        db.set_status(conn, lead["id"], "nurture", "asked to follow up later")
+
+    if cat == "interested":
+        db.set_status(conn, lead["id"], "interested")
+    elif cat in ("question", "other") and lead["status"] not in ("interested", "meeting_booked", "proposal_sent"):
+        db.set_status(conn, lead["id"], "replied")
+
+    topics = [t for t in ccfg.get("escalate_topics", []) if t.lower() in msg["body"].lower()]
+    escalate = (not ccfg.get("auto_reply", True) or a["needs_human"] or topics or not a["reply"]
+                or a["confidence"] < float(ccfg.get("min_confidence", 0.75))
+                or llm.contains_banned(a["reply"], cfg["offer"].get("banned_phrases", []))
+                or db.autopilot_paused(conn))
+    if cat == "not_now" and not escalate:
+        a["reply"] = a["reply"] or "No problem at all - I'll check back in a few months."
+    subject = msg["subject"] if (msg["subject"] or "").lower().startswith("re:") else f"Re: {msg['subject']}"
+    body = (a["reply"] or "") + short_signature(cfg["offer"])
+    note = None
+    if escalate:
+        note = a["reason"] or "needs your review"
+        if topics:
+            note = f"mentions {', '.join(topics)}; " + note
+    db.add_message(conn, lead["id"], "reply", subject, body, status="escalated" if escalate else "approved",
+                   category=cat, in_reply_to=msg["message_id"], note=note)
+    if escalate or cat in ccfg.get("notify_on", []):
+        notify.owner(f"{'Needs you' if escalate else cat.title()}: {lead['company']}",
+                     f"{lead['company']} ({lead['email']}) replied [{cat}]:\n\n{msg['body'][:1500]}\n\n"
+                     f"{'Draft reply waiting for your approval' if escalate else 'Agent replied automatically'}: "
+                     f"{notify.dashboard_link('/lead/' + str(lead['id']))}", cfg)
+    return cat
+
+
+def handle_calendly(conn, msg, cfg):
+    invitee = calendly_invitee(msg)
+    if not invitee:
+        return None
+    lead = conn.execute("SELECT * FROM leads WHERE email=?", (invitee,)).fetchone()
+    if not lead:
+        domain = invitee.split("@")[1]
+        lead = conn.execute("SELECT * FROM leads WHERE domain=?", (domain,)).fetchone()
+    if not lead:
+        return None
+    db.cancel_pending(conn, lead["id"])
+    db.set_status(conn, lead["id"], "meeting_booked", msg["subject"])
+    notify.owner(f"Meeting booked: {lead['company']}",
+                 f"{lead['company']} booked a call ({invitee}).\n{msg['subject']}\n\nAfter the call, add your notes "
+                 f"and create the proposal here: {notify.dashboard_link('/lead/' + str(lead['id']))}", cfg)
+    return lead["id"]
+
+
+def handle_bounce(conn, msg):
+    n = 0
+    for addr in bounced_addresses(msg):
+        lead = conn.execute("SELECT * FROM leads WHERE email=?", (addr,)).fetchone()
+        if lead:
+            db.suppress(conn, addr, "bounced")
+            db.cancel_pending(conn, lead["id"])
+            db.set_status(conn, lead["id"], "bounced", msg["subject"])
+            n += 1
+    return n
+
+
+def process(conn, msg, cfg, now=None):
+    now = now or datetime.now(timezone.utc)
+    if msg.get("message_id") and conn.execute("SELECT 1 FROM messages WHERE message_id=?",
+                                              (msg["message_id"],)).fetchone():
+        return None
+    if conn.execute("SELECT 1 FROM events WHERE type='inbox_seen' AND detail=?", (msg.get("message_id") or "",)).fetchone():
+        return None
+    result = None
+    if is_bounce(msg):
+        result = "bounce" if handle_bounce(conn, msg) else None
+    elif is_calendly(msg):
+        result = "meeting" if handle_calendly(conn, msg, cfg) else None
+    else:
+        lead = find_lead(conn, msg)
+        if lead:
+            result = handle_reply(conn, lead, msg, cfg, now)
+    if msg.get("message_id") and result in ("bounce", "meeting", None):
+        db.log_event(conn, None, "inbox_seen", msg["message_id"])
+    return result
+
+
+def run(conn, cfg, fetch=mailer.fetch_inbox):
+    n = 0
+    try:
+        for msg in fetch():
+            if process(conn, msg, cfg):
+                n += 1
+    except Exception as exc:
+        log.warning("Closer: could not read inbox (check IMAP settings): %s", exc)
+    log.info("Closer: processed %d new inbox items", n)
+    return n

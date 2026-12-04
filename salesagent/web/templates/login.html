@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Log in{% endblock %}
+{% block body %}
+<div class="card" style="max-width:360px;margin:80px auto">
+  <h1>Sales Agent</h1>
+  <form method="post">
+    <p><input type="text" name="user" placeholder="User" autocomplete="username" required></p>
+    <p><input type="password" name="password" placeholder="Password" autocomplete="current-password" required></p>
+    <button class="primary" type="submit">Log in</button>
+  </form>
+</div>
+{% endblock %}

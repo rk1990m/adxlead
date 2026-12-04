@@ -1,0 +1,20 @@
+<div class="card">
+  <div class="row" style="margin-top:0">
+    <span class="tag">{{ {'first':'Email 1','followup':'Follow-up ' ~ m.step,'nurture':'Check-in','reply':'Reply','proposal':'Proposal','welcome':'Welcome'}.get(m.kind, m.kind) }}</span>
+    <span class="tag {{ m.status }}">{{ m.status }}</span>
+    {% if show_lead %}<a href="{{ url_for('lead', lead_id=m.lead_id) }}"><b>{{ m.company }}</b></a> <span class="mut">{{ m.email }}</span>{% endif %}
+    {% if m.scheduled_at and m.status == 'approved' %}<span class="mut">sends {{ m.scheduled_at[:16].replace('T',' ') }} UTC</span>{% endif %}
+  </div>
+  {% if m.note %}<p class="mut">⚠ {{ m.note }}</p>{% endif %}
+  <form method="post" action="{{ url_for('message_action', msg_id=m.id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="back" value="{{ request.path }}">
+    <p><input type="text" name="subject" value="{{ m.subject or '' }}"></p>
+    <textarea name="body">{{ m.body }}</textarea>
+    <div class="row">
+      {% if m.status in ('draft','escalated') %}<button class="primary" name="action" value="approve">Approve &amp; send</button>{% endif %}
+      <button name="action" value="save">Save edits</button>
+      <button class="danger" name="action" value="skip">Don't send</button>
+    </div>
+  </form>
+</div>

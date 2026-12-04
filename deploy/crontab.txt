@@ -1,0 +1,16 @@
+# Install with:  sudo -u salesagent crontab /opt/cloudesk-sales-agent/deploy/crontab.txt
+CRON_TZ=Asia/Kolkata
+APP=/opt/cloudesk-sales-agent
+
+# Every morning 07:13 IST - Hunter + Auditor + Qualifier
+13 7 * * *  cd $APP && venv/bin/python -m salesagent find >> data/cron.log 2>&1
+
+# Every 15 minutes - Closer (inbox), Deal agent (payments), Sequencer, Sender.
+# Emails only go out in each prospect's 9:00-11:30 local window, weekdays, within the daily cap.
+*/15 * * * *  cd $APP && venv/bin/python -m salesagent work >> data/cron.log 2>&1
+
+# Daily report to OWNER_EMAIL at 21:07 IST
+7 21 * * *  cd $APP && venv/bin/python -m salesagent report >> data/cron.log 2>&1
+
+# Nightly backup (keeps 7 days)
+45 3 * * *  cd $APP && sqlite3 data/sales.db ".backup data/backup-$(date +\%a).db"

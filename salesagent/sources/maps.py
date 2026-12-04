@@ -1,0 +1,137 @@
+"""Local businesses: Google Places (if key) or free OpenStreetMap."""
+import logging
+import time
+
+from .. import net
+from . import gmaps_scraper
+from ..config import env
+
+log = logging.getLogger(__name__)
+
+PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
+NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+
+# niche -> OpenStreetMap tag filter
+OSM_TAGS = {
+    "dentist": '["amenity"="dentist"]',
+    "doctor": '["amenity"="doctors"]',
+    "clinic": '["amenity"="clinic"]',
+    "law firm": '["office"="lawyer"]',
+    "lawyer": '["office"="lawyer"]',
+    "real estate agency": '["office"="estate_agent"]',
+    "accountant": '["office"="accountant"]',
+    "plumber": '["craft"="plumber"]',
+    "electrician": '["craft"="electrician"]',
+    "gym": '["leisure"="fitness_centre"]',
+    "restaurant": '["amenity"="restaurant"]',
+    "salon": '["shop"="hairdresser"]',
+    "hotel": '["tourism"="hotel"]',
+    "car dealer": '["shop"="car"]',
+}
+
+COUNTRY_HINTS = {"uk": "GB", "united kingdom": "GB", "england": "GB", "australia": "AU",
+                 "usa": "US", "united states": "US"}
+
+
+def guess_country(city):
+    c = city.lower()
+    for hint, code in COUNTRY_HINTS.items():
+        if hint in c:
+            return code
+    # "Austin, TX" style -> US
+    parts = [p.strip() for p in city.split(",")]
+    if len(parts) > 1 and len(parts[-1]) == 2 and parts[-1].isupper():
+        return "US"
+    return None
+
+
+def search_google(niche, city, limit):
+    key = env("GOOGLE_PLACES_API_KEY")
+    r = net.post(
+        PLACES_URL,
+        headers={
+            "X-Goog-Api-Key": key,
+            "X-Goog-FieldMask": "places.displayName,places.websiteUri,places.nationalPhoneNumber,"
+                                "places.formattedAddress,places.rating,places.userRatingCount",
+        },
+        json={"textQuery": f"{niche} in {city}", "pageSize": min(limit, 20)},
+    )
+    r.raise_for_status()
+    out = []
+    for p in r.json().get("places", []):
+        out.append({
+            "company": (p.get("displayName") or {}).get("text"),
+            "website": p.get("websiteUri"),
+            "phone": p.get("nationalPhoneNumber"),
+            "signal": f"{niche} in {city}; rating {p.get('rating', '?')} "
+                      f"({p.get('userRatingCount', 0)} reviews); {p.get('formattedAddress', '')}",
+        })
+    return out
+
+
+def search_osm(niche, city, limit):
+    geo = net.get(NOMINATIM_URL, params={"q": city, "format": "json", "limit": 1}).json()
+    if not geo:
+        log.warning("Could not find city %s", city)
+        return []
+    s, n, w, e = geo[0]["boundingbox"]
+    tag = OSM_TAGS.get(niche.lower(), f'["name"~"{niche}",i]')
+    query = f"""[out:json][timeout:60];
+nwr{tag}["website"]({s},{w},{n},{e});
+out tags center {limit};"""
+    time.sleep(1)  # be polite to free services
+    data = net.post(OVERPASS_URL, data={"data": query}, timeout=90).json()
+    out = []
+    for el in data.get("elements", []):
+        t = el.get("tags", {})
+        if not t.get("name"):
+            continue
+        out.append({
+            "company": t["name"],
+            "website": t.get("website") or t.get("contact:website"),
+            "phone": t.get("phone") or t.get("contact:phone"),
+            "email": t.get("email") or t.get("contact:email"),
+            "signal": f"{niche} in {city} (OpenStreetMap)",
+        })
+    return out[:limit]
+
+
+def pick_engine(mcfg):
+    """scraper (free gosom Google Maps scraper) > google_places (API key) > osm (free)."""
+    engine = mcfg.get("engine", "auto")
+    if engine in ("auto", "scraper") and gmaps_scraper.available(mcfg.get("scraper", {})):
+        return "scraper"
+    if engine == "scraper":
+        log.warning("Google Maps scraper not found (install Docker); falling back")
+    if engine in ("auto", "scraper", "google_places") and env("GOOGLE_PLACES_API_KEY"):
+        return "google_places"
+    return "osm"
+
+
+def hunt(cfg):
+    mcfg = cfg.get("hunter", {}).get("maps", {})
+    limit = int(mcfg.get("per_search", 20))
+    engine = pick_engine(mcfg)
+    log.info("Maps engine: %s", engine)
+    if engine == "scraper":
+        searches = [(n, c) for c in mcfg.get("cities", []) for n in mcfg.get("niches", [])]
+        try:
+            for row in gmaps_scraper.scrape(searches, mcfg.get("scraper", {})):
+                row.update(source="maps", country=guess_country(row.get("city") or ""))
+                yield row
+            return
+        except Exception as exc:
+            log.warning("Google Maps scraper failed (%s); using OpenStreetMap instead", exc)
+            engine = "osm"
+    use_google = engine == "google_places"
+    for city in mcfg.get("cities", []):
+        for niche in mcfg.get("niches", []):
+            try:
+                rows = search_google(niche, city, limit) if use_google else search_osm(niche, city, limit)
+            except Exception as exc:  # one bad search should not stop the run
+                log.warning("maps search failed for %s / %s: %s", niche, city, exc)
+                continue
+            for row in rows:
+                row.update(source="maps", niche=niche, city=city, country=guess_country(city))
+                yield row

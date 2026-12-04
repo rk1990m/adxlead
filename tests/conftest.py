@@ -1,0 +1,41 @@
+import copy
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+for k in ("ANTHROPIC_API_KEY", "GOOGLE_PLACES_API_KEY", "PAGESPEED_API_KEY"):
+    os.environ[k] = ""
+
+from salesagent import db  # noqa: E402
+from salesagent.config import load_config  # noqa: E402
+
+BASE_CFG = load_config(Path(__file__).resolve().parent.parent / "config.example.yaml")
+
+
+@pytest.fixture
+def cfg():
+    return copy.deepcopy(BASE_CFG)
+
+
+@pytest.fixture
+def conn():
+    c = db.connect(":memory:")
+    yield c
+    c.close()
+
+
+@pytest.fixture
+def no_sleep(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda *_: None)
+
+
+@pytest.fixture(autouse=True)
+def fake_mx(monkeypatch):
+    """No real DNS in tests: every domain has MX unless a test says otherwise."""
+    from salesagent import auditor
+    auditor._mx_cache.clear()
+    monkeypatch.setattr(auditor, "has_mx", lambda domain: True)

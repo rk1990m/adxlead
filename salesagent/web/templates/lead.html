@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}{{ lead.company }}{% endblock %}
+{% block body %}
+<h1>{{ lead.company }} <span class="tag {{ lead.status }}">{{ lead.status.replace('_',' ') }}</span></h1>
+<div class="grid2">
+<div class="card">
+  <p><b>Why they're a lead:</b> {{ lead.signal or '–' }}
+    {% if lead.signal_url %}<a href="{{ lead.signal_url }}" target="_blank" rel="noopener noreferrer">source</a>{% endif %}</p>
+  <p class="mut">Qualifier: {{ lead.fit_reason or '–' }}</p>
+  <p class="mut">Source {{ lead.source }} · Score {{ lead.score if lead.score is not none else '–' }} · Email step {{ lead.seq_step }}
+    · Website {% if lead.website %}<a href="{{ lead.website }}" target="_blank" rel="noopener noreferrer">{{ lead.domain }}</a>{% else %}none{% endif %}
+    · {{ lead.city or '' }} {{ lead.country or '' }}</p>
+  {% if lead.audit_token %}<p class="mut">Audit report: <a href="{{ url_for('audit_page', token=lead.audit_token) }}" target="_blank" rel="noopener">open</a> · opened by prospect {{ lead.audit_views }}×</p>{% endif %}
+  <form method="post" action="{{ url_for('lead_update', lead_id=lead.id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="row">
+      <input type="text" name="contact_name" value="{{ lead.contact_name or '' }}" placeholder="contact name" style="max-width:200px">
+      <input type="email" name="email" value="{{ lead.email or '' }}" placeholder="email" style="max-width:240px">
+      <select name="status" style="width:auto">
+        {% for s in ['ready','in_sequence','replied','interested','meeting_booked','proposal_sent','won','nurture','lost','unsubscribed','disqualified'] %}
+        <option value="{{ s }}" {{ 'selected' if s==lead.status }}>{{ s.replace('_',' ') }}</option>{% endfor %}
+      </select>
+      <button>Save</button>
+    </div>
+  </form>
+</div>
+<div class="card">
+  <b>Timeline</b>
+  <table style="border:0;margin-top:6px">
+  {% for e in events %}<tr><td class="mut" style="white-space:nowrap">{{ e.created_at[5:16].replace('T',' ') }}</td>
+    <td>{{ e.type.replace('status:','→ ').replace('_',' ') }} <span class="mut">{{ (e.detail or '')[:80] }}</span></td></tr>{% endfor %}
+  </table>
+</div>
+</div>
+
+{% if audit and audit.issues %}
+<h2>Website audit</h2>
+<div class="card"><ul class="issues">{% for i in audit.issues %}<li>{{ i.text }}</li>{% endfor %}</ul>
+  <p class="mut">{% if audit.facts.load_seconds %}Load {{ audit.facts.load_seconds }}s · {% endif %}{% if audit.facts.platform %}{{ audit.facts.platform }} · {% endif %}Emails: {{ audit.facts.emails_found|join(', ') or 'none' }}</p></div>
+{% endif %}
+
+<h2>Proposal</h2>
+{% for d in deals %}
+<div class="card" id="deal-{{ d.id }}">
+  <div class="row" style="margin-top:0"><span class="tag {{ d.status }}">{{ d.status }}</span>
+    <a href="{{ url_for('proposal_page', token=d.token) }}" target="_blank" rel="noopener">Open proposal page</a>
+    <span class="mut">viewed {{ d.views }}× · follow-ups {{ d.followups_sent }}</span></div>
+  <p>{{ d.quote.package_name }} {{ d.quote.billing }} · {{ d.quote.seats }} seat(s) ·
+     previous <s>${{ '{:,.2f}'.format(d.quote.previous_total) }}</s> → <b>${{ '{:,.2f}'.format(d.quote.first_payment) }}</b> first payment</p>
+  <ul class="issues">{% for x in d.quote.discounts %}<li>{{ x.label }}: -{{ x.percent }}% (${{ '{:,.2f}'.format(x.amount) }}, {{ x.applies }})</li>{% endfor %}</ul>
+  <pre class="mut">{{ d.scope }}</pre>
+  {% if d.payment_url %}<p class="mut">Payment link: <a href="{{ d.payment_url }}" target="_blank" rel="noopener noreferrer">{{ d.payment_url }}</a></p>{% endif %}
+  <div class="row">
+    {% if d.status == 'draft' %}
+    <form method="post" action="{{ url_for('deal_send', deal_id=d.id) }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="primary">Create payment link &amp; send proposal</button></form>
+    {% elif d.status == 'sent' %}
+    <form method="post" action="{{ url_for('deal_paid', deal_id=d.id) }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <button>Mark as paid (if paid outside Razorpay)</button></form>
+    {% endif %}
+  </div>
+</div>
+{% endfor %}
+{% if lead.status in ('interested','meeting_booked','replied','proposal_sent') or not deals %}
+<details class="card" {{ 'open' if lead.status == 'meeting_booked' and not deals }}>
+  <summary><b>New proposal</b> (after your call)</summary>
+  <form method="post" action="{{ url_for('proposal_create', lead_id=lead.id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% for i in range(3) %}
+    <div class="row">
+      <select name="role" style="max-width:340px"><option value="">{{ 'Role' if i == 0 else '(optional) another role' }}</option>
+        {% for slug, name in role_names.items() %}<option value="{{ slug }}">{{ name }}</option>{% endfor %}</select>
+      <input type="text" name="seats" value="1" style="max-width:70px" aria-label="seats">
+    </div>{% endfor %}
+    <div class="row">
+      <select name="package" style="width:auto">{% for k, p in packages.items() %}<option value="{{ k }}" {{ 'selected' if k=='growth' }}>{{ p.name }} ({{ p.weekly }}h/wk · {{ p.monthly }}h/mo)</option>{% endfor %}</select>
+      <select name="billing" style="width:auto"><option value="monthly">Monthly (20% OFF New Year Discount)</option><option value="weekly">Weekly</option></select>
+      <label><input type="checkbox" name="partner_code"> Partner code (10% first payment)</label>
+      {% if max_extra %}<label>Extra discount % (max {{ max_extra }}) <input type="text" name="extra_discount" value="0" style="width:60px"></label>{% endif %}
+    </div>
+    <p><textarea name="notes" placeholder="Your call notes: what they need, priorities, deadlines…" style="min-height:110px"></textarea></p>
+    <button class="primary">Create proposal draft</button>
+  </form>
+</details>
+{% endif %}
+
+<h2>Emails</h2>
+{% for m in messages %}
+  {% if m.status in ('draft','approved','escalated') %}{% set show_lead = false %}{% include "_msg.html" %}
+  {% else %}
+  <div class="card">
+    <div class="row" style="margin-top:0">
+      <span class="tag {{ m.category or m.status }}">{{ 'Them' if m.kind=='inbound' else 'Us · ' ~ m.kind }} · {{ m.category or m.status }}</span>
+      <span class="mut">{{ (m.sent_at or m.created_at)[:16].replace('T',' ') }}</span></div>
+    <p><b>{{ m.subject }}</b></p><pre>{{ m.body }}</pre>
+  </div>
+  {% endif %}
+{% else %}<div class="card mut">No emails yet.</div>{% endfor %}
+{% endblock %}

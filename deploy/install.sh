@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# One-time setup on an Ubuntu 22.04+ VPS. Run from the project folder:  sudo bash deploy/install.sh
+set -euo pipefail
+APP=/opt/cloudesk-sales-agent
+
+apt-get update -y
+apt-get install -y python3 python3-venv sqlite3 nginx docker.io
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' \
+  || { echo "Python 3.10+ is needed (Ubuntu 22.04 or newer)"; exit 1; }
+systemctl enable --now docker
+
+id salesagent &>/dev/null || useradd --system --create-home --shell /usr/sbin/nologin salesagent
+mkdir -p "$APP"
+cp -r . "$APP"
+cd "$APP"
+[ -f config.yaml ] || cp config.example.yaml config.yaml
+[ -f .env ] || cp .env.example .env
+mkdir -p data/imports
+python3 -m venv venv
+venv/bin/pip install -q -r requirements.txt
+chown -R salesagent:salesagent "$APP"
+chmod 600 .env
+usermod -aG docker salesagent            # lets the agent run the Google Maps scraper container
+docker pull gosom/google-maps-scraper
+
+cp deploy/salesagent-dashboard.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now salesagent-dashboard
+
+echo
+echo "Installed. Next:"
+echo "  1. sudo nano $APP/.env          (Claude key, mailbox, Razorpay, OWNER_EMAIL, PUBLIC_BASE_URL, dashboard password)"
+echo "  2. sudo nano $APP/config.yaml   (niches, cities, Calendly link, postal address)"
+echo "  3. sudo systemctl restart salesagent-dashboard"
+echo "  4. Set up nginx + HTTPS with deploy/nginx.conf (see README)"
+echo "  5. Start the agent:  sudo -u salesagent crontab $APP/deploy/crontab.txt"

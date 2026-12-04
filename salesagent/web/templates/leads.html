@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Leads{% endblock %}
+{% block body %}
+<h1>Leads</h1>
+<form class="row" method="get" style="margin-bottom:12px">
+  <select name="source" style="width:auto">
+    <option value="">All sources</option>
+    {% for s in ['maps','hiring','funding','agency_reviews','manual'] %}<option value="{{ s }}" {{ 'selected' if s==source }}>{{ s }}</option>{% endfor %}
+  </select>
+  <select name="status" style="width:auto">
+    <option value="">All statuses</option>
+    {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s==status }}>{{ s }}</option>{% endfor %}
+  </select>
+  <button>Filter</button>
+</form>
+<table>
+  <tr><th>Score</th><th>Company</th><th>Contact</th><th>Source</th><th>Why</th><th>Status</th></tr>
+  {% for l in leads %}
+  <tr>
+    <td>{{ l.score if l.score is not none else '–' }}</td>
+    <td><a href="{{ url_for('lead', lead_id=l.id) }}">{{ l.company }}</a><br><span class="mut">{{ l.domain or '' }}</span></td>
+    <td>{{ l.contact_name or '' }}<br><span class="mut">{{ l.email or '–' }}</span></td>
+    <td>{{ l.source }}</td>
+    <td class="mut">{{ (l.signal or '')[:100] }}</td>
+    <td><span class="tag {{ l.status }}">{{ l.status }}</span>{% if l.seq_step %} <span class="mut">#{{ l.seq_step }}</span>{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="6" class="mut">No leads yet.</td></tr>{% endfor %}
+</table>
+{% endblock %}

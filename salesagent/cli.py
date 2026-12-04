@@ -1,0 +1,171 @@
+"""Command line: python -m salesagent <command>"""
+import argparse
+import csv
+import fcntl
+import json
+import logging
+import sys
+from contextlib import contextmanager
+
+from . import auditor, closer, db, deals, hunter, mailer, qualifier, report, sequencer
+from .config import ROOT, load_config
+
+SOURCES = ["maps", "job_boards", "hiring", "funding", "agency_reviews"]
+
+
+@contextmanager
+def lock(name):
+    """Stops two cron runs from sending the same emails at once."""
+    path = ROOT / "data" / f".{name}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            logging.info("%s already running, skipping", name)
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def find_and_prepare(conn, cfg, sources=None):
+    """Agents 1-3: Hunter -> Auditor -> Qualifier."""
+    return {"new_leads": hunter.run(conn, cfg, only=sources),
+            "audited": auditor.run(conn, cfg, limit=300),
+            "ready": qualifier.run(conn, cfg, limit=300)}
+
+
+def work(conn, cfg, send=True):
+    """Agents 4-7: Closer (inbox) -> Deals -> Sequencer -> Sender. Safe to run every 15 minutes."""
+    out = {"inbox": closer.run(conn, cfg)}
+    out["paid"], out["proposal_followups"] = deals.tick(conn, cfg)
+    out["queued"] = sequencer.tick(conn, cfg)
+    if send:
+        out["sent"] = mailer.send_due(conn, cfg)
+    return out
+
+
+def stats(conn):
+    counts = report.pipeline_counts(conn)
+    counts["escalated_replies"] = conn.execute("SELECT COUNT(*) FROM messages WHERE status='escalated'").fetchone()[0]
+    counts["scheduled_emails"] = conn.execute("SELECT COUNT(*) FROM messages WHERE status='approved'").fetchone()[0]
+    return counts
+
+
+def export(conn, path):
+    rows = conn.execute("SELECT id, source, company, contact_name, email, website, phone, city, country, niche, "
+                        "signal, status, score, seq_step FROM leads ORDER BY score DESC").fetchall()
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(rows[0].keys() if rows else ["id"])
+        for r in rows:
+            w.writerow(tuple(r))
+    return len(rows)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="salesagent", description="Cloudesk Work Sales Agent")
+    p.add_argument("--config")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    h = sub.add_parser("hunt", help="Agent 1: find new leads")
+    h.add_argument("--source", action="append", choices=SOURCES)
+    a = sub.add_parser("audit", help="Agent 2: audit websites (or one domain)")
+    a.add_argument("domain", nargs="?")
+    sub.add_parser("qualify", help="Agent 3: qualify audited leads")
+    sub.add_parser("sequence", help="Agent 4/5: queue due emails")
+    sub.add_parser("send", help="Send due emails now")
+    sub.add_parser("inbox", help="Agent 6: read replies, bounces, bookings")
+    sub.add_parser("deals", help="Agent 7: check payments, proposal follow-ups")
+    f = sub.add_parser("find", help="Hunter + Auditor + Qualifier")
+    f.add_argument("--source", action="append", choices=SOURCES)
+    sub.add_parser("work", help="Inbox + deals + sequence + send (run every 15 min)")
+    pr = sub.add_parser("propose", help="Create a proposal for a lead")
+    pr.add_argument("lead_id", type=int)
+    pr.add_argument("--role", action="append", required=True, help="role-slug[:seats], e.g. full-stack-developer:2")
+    pr.add_argument("--package", choices=["starter", "growth", "dedicated"])
+    pr.add_argument("--billing", choices=["weekly", "monthly"])
+    pr.add_argument("--notes", default="")
+    pr.add_argument("--partner-code", action="store_true")
+    pr.add_argument("--extra-discount", type=float, default=0)
+    pr.add_argument("--send", action="store_true", help="send immediately")
+    sub.add_parser("report", help="Email the daily report")
+    sub.add_parser("stats", help="Pipeline counts")
+    sub.add_parser("pause", help="Pause all automatic sending")
+    sub.add_parser("resume", help="Resume automatic sending")
+    e = sub.add_parser("export", help="Export leads to CSV")
+    e.add_argument("path", nargs="?", default="data/leads.csv")
+    args = p.parse_args(argv)
+
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    cfg = load_config(args.config)
+    conn = db.connect()
+    out = None
+    if args.cmd == "hunt":
+        out = {"new_leads": hunter.run(conn, cfg, only=args.source)}
+    elif args.cmd == "audit":
+        if args.domain:
+            from . import net
+            dom = net.domain_of(args.domain)
+            lead = conn.execute("SELECT * FROM leads WHERE domain=?", (dom,)).fetchone()
+            if not lead:
+                lid = db.add_lead(conn, source="manual", company=dom, website=net.normalize_url(args.domain), domain=dom)
+                lead = db.get_lead(conn, lid)
+            auditor.audit_lead(conn, lead, cfg)
+            out = {"lead_id": lead["id"], "audit": db.latest_audit(conn, lead["id"])}
+        else:
+            out = {"audited": auditor.run(conn, cfg, limit=300)}
+    elif args.cmd == "qualify":
+        out = {"ready": qualifier.run(conn, cfg)}
+    elif args.cmd == "sequence":
+        out = {"queued": sequencer.tick(conn, cfg)}
+    elif args.cmd == "send":
+        with lock("send") as ok:
+            out = {"sent": mailer.send_due(conn, cfg) if ok else "already running"}
+    elif args.cmd == "inbox":
+        out = {"processed": closer.run(conn, cfg)}
+    elif args.cmd == "deals":
+        paid, fu = deals.tick(conn, cfg)
+        out = {"paid": paid, "followups": fu}
+    elif args.cmd == "find":
+        with lock("find") as ok:
+            out = find_and_prepare(conn, cfg, args.source) if ok else "already running"
+    elif args.cmd == "work":
+        with lock("send") as ok:
+            out = work(conn, cfg) if ok else "already running"
+    elif args.cmd == "propose":
+        roles = []
+        for r in args.role:
+            slug, _, seats = r.partition(":")
+            roles.append({"role": slug, "seats": int(seats or 1)})
+        did = deals.create_proposal(conn, args.lead_id, roles, cfg, args.package, args.billing, args.notes,
+                                    args.partner_code, args.extra_discount)
+        if args.send:
+            deals.send_proposal(conn, did, cfg)
+        d = deals.get_deal(conn, did)
+        out = {"deal_id": did, "proposal": deals.proposal_url(d), "first_payment": d["quote"]["first_payment"],
+               "discounts": d["quote"]["discounts"], "sent": args.send}
+    elif args.cmd == "report":
+        print(report.build(conn))
+        report.send(conn, cfg)
+    elif args.cmd == "stats":
+        out = stats(conn)
+    elif args.cmd == "pause":
+        db.set_setting(conn, "autopilot_paused", "1")
+        out = "Autopilot paused - nothing will be sent until you run 'resume'."
+    elif args.cmd == "resume":
+        db.set_setting(conn, "autopilot_paused", "0")
+        out = "Autopilot resumed."
+    elif args.cmd == "export":
+        out = f"Exported {export(conn, args.path)} leads to {args.path}"
+    if out is not None:
+        print(json.dumps(out, indent=2, default=str) if not isinstance(out, str) else out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

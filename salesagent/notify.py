@@ -1,0 +1,33 @@
+"""Alerts to the owner (email + optional Slack)."""
+import logging
+
+from . import net
+from .config import env
+
+log = logging.getLogger(__name__)
+
+
+def owner(subject, body, cfg=None, mail_sender=None):
+    """Best-effort: never raises."""
+    sent = False
+    to = env("OWNER_EMAIL")
+    if to:
+        try:
+            from . import mailer
+            (mail_sender or mailer.send)(to, f"[Sales Agent] {subject}", body)
+            sent = True
+        except Exception as exc:
+            log.warning("owner email failed: %s", exc)
+    hook = env("SLACK_WEBHOOK_URL")
+    if hook:
+        try:
+            net.post(hook, json={"text": f"*{subject}*\n{body[:2500]}"}, timeout=10)
+            sent = True
+        except Exception as exc:
+            log.warning("slack failed: %s", exc)
+    return sent
+
+
+def dashboard_link(path=""):
+    base = env("PUBLIC_BASE_URL").rstrip("/")
+    return f"{base}{path}" if base else path

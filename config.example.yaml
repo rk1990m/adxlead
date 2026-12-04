@@ -1,0 +1,134 @@
+# Cloudesk Work Sales Agent settings. Copy to config.yaml and edit.
+# Secrets (API keys, email passwords, Razorpay keys) go in .env, not here.
+
+offer:
+  company: Cloudesk Work                 # always the full brand name
+  website: https://cloudesk.work
+  sender_name: Rohit
+  sender_title: Founder, Cloudesk Work
+  one_liner: >-
+    Dedicated developers on subscription: a vetted developer pod with a Technical Project
+    Manager assigned within 24 hours, work starting within 48 hours, weekly staging QC and
+    GitHub handover, on a simple weekly or monthly plan you can scale or pause.
+  proof_points:
+    - Technical Project Manager assigned within 24 hours; work starts within 48 hours
+    - 7-day risk-free trial
+    - Weekly staging QC and GitHub handover - you own all code
+    - No recruiting fees, no long lock-in contracts, scale or pause anytime
+    - Pre-vetted engineers, no freelancer ghosting
+    - Best price, best service - around 30% off our previous prices
+  call_to_action: Open to a quick 15-minute call this week?
+  booking_link: https://calendly.com/your-link/15min   # REPLACE with your Calendly link
+  postal_address: "New Tech Solution, India"           # required in cold emails (CAN-SPAM)
+  # The Writer, Closer and Deal agent may never use these words/claims
+  banned_phrases:
+    - AI Powered Backend
+    - AI-powered backend
+    - cheaper than US
+    - "% cheaper"
+    - US pricing
+    - European pricing
+    - offshore
+    - 30% off every seat
+    - "5-8 hours"
+    - guaranteed overlap
+
+target_countries: [US, GB, AU]
+
+# ---------------------------------------------------------------- Agent 1: Hunter
+hunter:
+  maps:
+    enabled: true
+    engine: auto            # auto = free Google Maps scraper (Docker) > Google Places API > OpenStreetMap
+    niches: [dentist, law firm, real estate agency, accountant, ecommerce store, marketing agency]
+    cities: ["Austin, TX", "Manchester, UK", "Brisbane, Australia"]
+    per_search: 20
+    scraper:
+      depth: 2
+      emails: true
+      concurrency: 2
+      timeout_minutes: 60
+  job_boards:               # LinkedIn, Indeed, Glassdoor, ZipRecruiter via JobSpy (free)
+    enabled: true
+    sites: [indeed, linkedin, glassdoor, zip_recruiter]
+    search_terms: [web developer, react developer, shopify developer, wordpress developer, full stack developer]
+    countries: [US, GB, AU]
+    results_per_search: 15
+    hours_old: 72
+    max_results: 60
+    pause_seconds: 5
+    exclude_companies: []
+  hiring:                   # Hacker News "Who is hiring", Remotive, RemoteOK
+    enabled: true
+    keywords: [developer, engineer, full stack, frontend, backend, shopify, wordpress]
+    max_results: 40
+  funding:
+    enabled: true
+    feeds:
+      - https://techcrunch.com/category/venture/feed/
+      - https://news.crunchbase.com/feed/
+    max_results: 30
+  agency_reviews:
+    enabled: true
+    csv_folder: data/imports
+
+# ---------------------------------------------------------------- Agent 2: Auditor
+auditor:
+  timeout_seconds: 15
+  slow_page_seconds: 3.0
+  use_pagespeed: false
+  verify_mx: true
+
+# ---------------------------------------------------------------- Agent 3: Qualifier
+qualifier:
+  min_score: 30             # leads below this audit score are not emailed
+  use_claude: true          # Claude checks fit + finds the decision maker's name
+  ideal_customer: >-
+    Small and mid-size businesses, startups and agencies in the US, UK or Australia that need
+    ongoing website, app or software development but cannot justify a full in-house team.
+    Not a fit: large enterprises (1000+ staff), government, recruiters/staffing firms,
+    other software agencies selling the same service, and businesses with no web presence at all.
+
+# ---------------------------------------------------------------- Agent 4/5: Writer + Sender
+autopilot: true             # true = emails go out automatically; false = every email waits for approval
+model: claude-haiku-5-5     # used by all agents
+sequence:                   # days after the previous email
+  followup_days: [3, 4, 7]  # step 2 at +3d, step 3 at +4d after that, breakup at +7d
+  nurture_after_days: 90    # "not now" and no-reply leads get one check-in after this
+  max_words: 120
+sending:
+  daily_limit: 40           # hard cap per day once warmed up
+  warmup:                   # new mailbox: start low, grow every few days
+    start: 10
+    step: 5
+    every_days: 3
+  window_start: "09:00"     # prospect's local time
+  window_end: "11:30"
+  weekdays_only: true
+  min_seconds_between: 60
+  timezones:                # default time zone per country
+    US: America/Chicago
+    GB: Europe/London
+    AU: Australia/Sydney
+    CA: America/Toronto
+
+# ---------------------------------------------------------------- Agent 6/7: Closer
+closer:
+  auto_reply: true          # send replies automatically when Claude is confident
+  min_confidence: 0.75      # below this, the reply waits for you (escalation)
+  escalate_topics: [contract, legal, refund, NDA, custom price, invoice, lawsuit, complaint, security questionnaire]
+  notify_on: [interested, meeting_booked, escalated, won]
+
+# ---------------------------------------------------------------- Agent 8: Deal agent
+deals:
+  payment: razorpay         # razorpay = Razorpay payment link | checkout = link to cloudesk.work/pricing
+  checkout_url: https://cloudesk.work/pricing
+  currency: USD
+  max_extra_discount: 5     # most extra % you allow on top of official discounts (0 = none)
+  proposal_followup_days: [2, 5]
+  proposal_valid_days: 14
+  default_package: growth
+  default_billing: monthly
+
+report:
+  send_daily: true          # daily summary email to OWNER_EMAIL

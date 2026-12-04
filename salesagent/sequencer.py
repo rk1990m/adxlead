@@ -1,0 +1,91 @@
+"""Agent 5 - Sequencer: moves every lead through the email sequence on autopilot.
+
+ready         -> step 1 scheduled in the prospect's next send window
+in_sequence   -> steps 2, 3, 4 after the configured gaps, if no reply
+after step 4  -> nurture (one check-in after ~90 days), then lost
+Replies, bounces and unsubscribes stop the sequence (handled by the inbox/closer).
+"""
+import logging
+from datetime import datetime, timedelta, timezone
+
+from . import db, writer
+from .schedule import iso, lead_tz, next_send_time, parse
+
+log = logging.getLogger(__name__)
+
+SEQ_KINDS = ("first", "followup", "nurture")
+
+
+def _last_seq_message(conn, lead_id):
+    return conn.execute(
+        "SELECT * FROM messages WHERE lead_id=? AND kind IN ('first','followup','nurture') "
+        "AND status NOT IN ('skipped') ORDER BY id DESC LIMIT 1", (lead_id,)).fetchone()
+
+
+def _previous_text(conn, lead_id):
+    rows = conn.execute("SELECT body FROM messages WHERE lead_id=? AND kind IN ('first','followup','nurture') "
+                        "AND status='sent' ORDER BY id", (lead_id,)).fetchall()
+    return "\n---\n".join((r["body"] or "")[:600] for r in rows)
+
+
+def _first_sent(conn, lead_id):
+    return conn.execute("SELECT * FROM messages WHERE lead_id=? AND kind='first' AND status='sent' "
+                        "ORDER BY id LIMIT 1", (lead_id,)).fetchone()
+
+
+def queue_step(conn, lead, step, cfg, now):
+    subject, body = writer.write(conn, lead, step, cfg, _previous_text(conn, lead["id"]))
+    first = _first_sent(conn, lead["id"])
+    kind = "first" if step == 1 else ("nurture" if step == 5 else "followup")
+    in_reply_to = None
+    if step in (2, 3, 4) and first:
+        subject = first["subject"] if (first["subject"] or "").lower().startswith("re:") else f"Re: {first['subject']}"
+        in_reply_to = first["message_id"]
+    status = "approved" if cfg.get("autopilot", True) else "draft"
+    when = next_send_time(cfg, lead_tz(cfg, lead), now)
+    db.add_message(conn, lead["id"], kind, subject, body, status=status, step=step,
+                   in_reply_to=in_reply_to, scheduled_at=iso(when))
+    db.update_lead(conn, lead["id"], seq_step=step, status="in_sequence", next_action_at=None)
+    db.log_event(conn, lead["id"], f"email_queued:{step}", f"{subject} (send {iso(when)})")
+
+
+def tick(conn, cfg, now=None):
+    """Queue every email that is due. Returns number queued."""
+    if db.autopilot_paused(conn):
+        log.info("Sequencer: autopilot paused")
+        return 0
+    now = now or datetime.now(timezone.utc)
+    gaps = cfg.get("sequence", {}).get("followup_days", [3, 4, 7])
+    nurture_days = int(cfg.get("sequence", {}).get("nurture_after_days", 90))
+    queued = 0
+
+    for lead in conn.execute("SELECT * FROM leads WHERE status='ready' ORDER BY score DESC").fetchall():
+        if db.is_suppressed(conn, lead["email"]):
+            db.set_status(conn, lead["id"], "unsubscribed")
+            continue
+        queue_step(conn, lead, 1, cfg, now)
+        queued += 1
+
+    for lead in conn.execute("SELECT * FROM leads WHERE status='in_sequence'").fetchall():
+        last = _last_seq_message(conn, lead["id"])
+        if not last or last["status"] != "sent":
+            continue  # waiting to be sent (or waiting for approval)
+        sent = parse(last["sent_at"])
+        step = last["step"]
+        if step in (1, 2, 3):
+            if now >= sent + timedelta(days=gaps[min(step - 1, len(gaps) - 1)]):
+                queue_step(conn, lead, step + 1, cfg, now)
+                queued += 1
+        elif step == 4 and now >= sent + timedelta(days=7):
+            db.update_lead(conn, lead["id"], next_action_at=iso(sent + timedelta(days=nurture_days)))
+            db.set_status(conn, lead["id"], "nurture", "no reply after 4 emails")
+        elif step == 5 and now >= sent + timedelta(days=14):
+            db.set_status(conn, lead["id"], "lost", "no reply after nurture check-in")
+
+    for lead in conn.execute("SELECT * FROM leads WHERE status='nurture' AND next_action_at IS NOT NULL").fetchall():
+        if now >= parse(lead["next_action_at"]) and not db.is_suppressed(conn, lead["email"]):
+            queue_step(conn, lead, 5, cfg, now)
+            queued += 1
+
+    log.info("Sequencer: queued %d emails", queued)
+    return queued

@@ -1,0 +1,289 @@
+"""Dashboard + public audit/proposal pages.
+Run: gunicorn -w 1 --threads 4 -b 127.0.0.1:8080 salesagent.web.app:app"""
+import hmac
+import secrets
+import threading
+from datetime import date
+from functools import wraps
+
+from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+
+from .. import cli, db, deals, pricing
+from ..config import env, load_config
+
+app = Flask(__name__)
+app.secret_key = env("FLASK_SECRET") or secrets.token_hex(32)
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+
+PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static"}
+BOARD = ["in_sequence", "replied", "interested", "meeting_booked", "proposal_sent", "won", "nurture"]
+
+_conn = None
+_job = {"running": None, "last": None}
+_lock = threading.Lock()
+
+
+def conn():
+    global _conn
+    if _conn is None:
+        _conn = db.connect(app.config.get("DB_PATH"))
+    return _conn
+
+
+def cfg():
+    return load_config()
+
+
+def login_required(fn):
+    @wraps(fn)
+    def wrapper(*a, **kw):
+        if not session.get("user"):
+            return redirect(url_for("login", next=request.path))
+        return fn(*a, **kw)
+    return wrapper
+
+
+@app.before_request
+def csrf_protect():
+    if request.method == "POST" and request.endpoint not in PUBLIC_ENDPOINTS:
+        token = session.get("csrf")
+        if not token or not hmac.compare_digest(token, request.form.get("csrf", "")):
+            abort(400, "Invalid form token, reload the page.")
+
+
+@app.after_request
+def headers(resp):
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return resp
+
+
+@app.context_processor
+def inject():
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_hex(16)
+    return {"csrf": session["csrf"], "job": _job, "paused": db.autopilot_paused(conn()),
+            "role_names": pricing.ROLE_NAMES}
+
+
+# ------------------------------------------------------------------ auth
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        user_ok = hmac.compare_digest(request.form.get("user", ""), env("DASHBOARD_USER", "admin"))
+        pw = env("DASHBOARD_PASSWORD")
+        pw_ok = bool(pw) and pw != "change-me" and hmac.compare_digest(request.form.get("password", ""), pw)
+        if user_ok and pw_ok:
+            session.clear()
+            session["user"] = request.form["user"]
+            nxt = request.args.get("next", "/")
+            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
+        flash("Wrong login. Set DASHBOARD_PASSWORD in .env (not 'change-me').")
+    return render_template("login.html")
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+# ------------------------------------------------------------------ dashboard
+@app.route("/")
+@login_required
+def home():
+    c = conn()
+    escalated = c.execute("SELECT m.*, l.company, l.email FROM messages m JOIN leads l ON l.id=m.lead_id "
+                          "WHERE m.status IN ('escalated','draft') ORDER BY m.id").fetchall()
+    drafts_deals = c.execute("SELECT d.id, d.quote, l.company, l.id AS lead_id FROM deals d JOIN leads l ON l.id=d.lead_id "
+                             "WHERE d.status='draft' ORDER BY d.id DESC").fetchall()
+    events = c.execute("SELECT e.*, l.company FROM events e LEFT JOIN leads l ON l.id=e.lead_id "
+                       "WHERE e.type NOT IN ('inbox_seen','found') ORDER BY e.id DESC LIMIT 25").fetchall()
+    from .. import mailer, report
+    return render_template("home.html", escalated=escalated, deal_drafts=drafts_deals, events=events,
+                           stats=cli.stats(c), sent_today=mailer.sent_today(c), cap=mailer.daily_cap(c, cfg()))
+
+
+@app.route("/pipeline")
+@login_required
+def pipeline():
+    c = conn()
+    cols = {s: c.execute("SELECT * FROM leads WHERE status=? ORDER BY updated_at DESC LIMIT 60", (s,)).fetchall()
+            for s in BOARD}
+    return render_template("pipeline.html", cols=cols)
+
+
+@app.route("/leads")
+@login_required
+def leads():
+    status, source = request.args.get("status"), request.args.get("source")
+    q, params = "SELECT * FROM leads WHERE 1=1", []
+    if status:
+        q += " AND status=?"
+        params.append(status)
+    if source:
+        q += " AND source=?"
+        params.append(source)
+    rows = conn().execute(q + " ORDER BY score DESC NULLS LAST, id DESC LIMIT 500", params).fetchall()
+    return render_template("leads.html", leads=rows, status=status, source=source, statuses=db.STATUSES)
+
+
+@app.route("/lead/<int:lead_id>")
+@login_required
+def lead(lead_id):
+    c = conn()
+    row = db.get_lead(c, lead_id) or abort(404)
+    msgs = c.execute("SELECT * FROM messages WHERE lead_id=? ORDER BY id", (lead_id,)).fetchall()
+    evs = c.execute("SELECT * FROM events WHERE lead_id=? ORDER BY id DESC LIMIT 50", (lead_id,)).fetchall()
+    dls = [deals.get_deal(c, d["id"]) for d in c.execute("SELECT id FROM deals WHERE lead_id=? ORDER BY id DESC", (lead_id,))]
+    return render_template("lead.html", lead=row, audit=db.latest_audit(c, lead_id), messages=msgs, events=evs,
+                           deals=dls, packages=pricing.PACKAGES, max_extra=cfg().get("deals", {}).get("max_extra_discount", 0))
+
+
+@app.post("/lead/<int:lead_id>/update")
+@login_required
+def lead_update(lead_id):
+    c = conn()
+    fields = {}
+    for f in ("email", "contact_name"):
+        if request.form.get(f) is not None:
+            v = request.form[f].strip()
+            fields[f] = (v.lower() if f == "email" else v) or None
+    if fields:
+        db.update_lead(c, lead_id, **fields)
+    status = request.form.get("status")
+    if status in db.STATUSES and status != db.get_lead(c, lead_id)["status"]:
+        if status in ("meeting_booked", "won", "lost", "unsubscribed"):
+            db.cancel_pending(c, lead_id)
+        if status == "unsubscribed":
+            db.suppress(c, db.get_lead(c, lead_id)["email"], "marked by owner")
+        db.set_status(c, lead_id, status, "changed by owner")
+    return redirect(url_for("lead", lead_id=lead_id))
+
+
+@app.post("/message/<int:msg_id>")
+@login_required
+def message_action(msg_id):
+    c = conn()
+    m = c.execute("SELECT * FROM messages WHERE id=?", (msg_id,)).fetchone() or abort(404)
+    if m["status"] not in ("draft", "approved", "escalated"):
+        abort(400, "Already sent")
+    action = request.form.get("action")
+    status = {"approve": "approved", "save": m["status"], "skip": "skipped"}.get(action)
+    if not status:
+        abort(400)
+    c.execute("UPDATE messages SET subject=?, body=?, status=?, scheduled_at=CASE WHEN ?='approved' AND kind='reply' "
+              "THEN NULL ELSE scheduled_at END WHERE id=?",
+              (request.form.get("subject", m["subject"]), request.form.get("body", m["body"]), status, status, msg_id))
+    c.commit()
+    return redirect(request.form.get("back") or url_for("home"))
+
+
+@app.post("/lead/<int:lead_id>/proposal")
+@login_required
+def proposal_create(lead_id):
+    roles = []
+    for slug, seats in zip(request.form.getlist("role"), request.form.getlist("seats")):
+        if slug in pricing.PREVIOUS_HOURLY and seats.strip().isdigit() and int(seats) > 0:
+            roles.append({"role": slug, "seats": int(seats)})
+    if not roles:
+        flash("Pick at least one role.")
+        return redirect(url_for("lead", lead_id=lead_id))
+    try:
+        extra = float(request.form.get("extra_discount") or 0)
+    except ValueError:
+        extra = 0
+    did = deals.create_proposal(conn(), lead_id, roles, cfg(), request.form.get("package"), request.form.get("billing"),
+                                request.form.get("notes", ""), bool(request.form.get("partner_code")), extra)
+    flash("Proposal draft created - check it, then press Send.")
+    return redirect(url_for("lead", lead_id=lead_id) + f"#deal-{did}")
+
+
+@app.post("/deal/<int:deal_id>/send")
+@login_required
+def deal_send(deal_id):
+    d = deals.get_deal(conn(), deal_id) or abort(404)
+    if d["status"] != "draft":
+        abort(400, "Already sent")
+    try:
+        deals.send_proposal(conn(), deal_id, cfg())
+        flash("Proposal queued - it goes out on the next run (within 15 minutes).")
+    except Exception as exc:
+        flash(f"Could not create the payment link: {exc}")
+    return redirect(url_for("lead", lead_id=d["lead_id"]))
+
+
+@app.post("/deal/<int:deal_id>/paid")
+@login_required
+def deal_paid(deal_id):
+    d = deals.get_deal(conn(), deal_id) or abort(404)
+    if d["status"] == "sent":
+        deals.mark_won(conn(), d, cfg(), "marked paid by owner")
+    return redirect(url_for("lead", lead_id=d["lead_id"]))
+
+
+@app.post("/autopilot")
+@login_required
+def autopilot_toggle():
+    db.set_setting(conn(), "autopilot_paused", "0" if db.autopilot_paused(conn()) else "1")
+    return redirect(url_for("home"))
+
+
+def _background(name, fn):
+    def target():
+        try:
+            _job["last"] = f"{name}: {fn()}"
+        except Exception as exc:
+            _job["last"] = f"{name} failed: {exc}"
+        finally:
+            _job["running"] = None
+            _lock.release()
+
+    if not _lock.acquire(blocking=False):
+        flash(f"Busy: {_job['running']} is still running.")
+        return
+    _job["running"] = name
+    threading.Thread(target=target, daemon=True).start()
+    flash(f"Started {name}. Refresh in a few minutes.")
+
+
+@app.post("/run/<what>")
+@login_required
+def run_job(what):
+    path = app.config.get("DB_PATH")
+    if what == "find":
+        _background("Find leads", lambda: cli.find_and_prepare(db.connect(path), cfg()))
+    elif what == "work":
+        _background("Inbox + send", lambda: cli.work(db.connect(path), cfg()))
+    return redirect(url_for("home"))
+
+
+# ------------------------------------------------------------------ public pages (no login)
+def _count_view(table, col_id, token_col, token):
+    c = conn()
+    row = c.execute(f"SELECT * FROM {table} WHERE {token_col}=?", (token,)).fetchone()
+    if not row:
+        abort(404)
+    if session.get(f"seen-{table}-{token}") != str(date.today()) and not session.get("user"):
+        session[f"seen-{table}-{token}"] = str(date.today())
+        views_col = "audit_views" if table == "leads" else "views"
+        c.execute(f"UPDATE {table} SET {views_col}={views_col}+1 WHERE id=?", (row["id"],))
+        c.commit()
+        lead_id = row["id"] if table == "leads" else row["lead_id"]
+        db.log_event(c, lead_id, "viewed_audit" if table == "leads" else "viewed_proposal", request.headers.get("User-Agent", "")[:120])
+    return row
+
+
+@app.route("/audit/<token>")
+def audit_page(token):
+    row = _count_view("leads", "id", "audit_token", token)
+    return render_template("audit_public.html", lead=row, audit=db.latest_audit(conn(), row["id"]), offer=cfg()["offer"])
+
+
+@app.route("/proposal/<token>")
+def proposal_page(token):
+    row = _count_view("deals", "id", "token", token)
+    d = deals.get_deal(conn(), row["id"])
+    return render_template("proposal_public.html", deal=d, q=d["quote"], lead=db.get_lead(conn(), d["lead_id"]),
+                           offer=cfg()["offer"])
