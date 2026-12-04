@@ -1,0 +1,1131 @@
+"""JSON API for the Next.js app: /api/v1/...
+
+Auth: the same session cookie as the dashboard. Every request except login/me needs a signed-in user.
+CSRF: every non-GET request must send the session's token in the X-CSRF-Token header and use JSON (or
+multipart for uploads). Data always comes from the database - nothing here is mocked.
+"""
+import csv
+import io
+import json
+import secrets
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from functools import wraps
+
+from flask import Blueprint, Response, abort, jsonify, request, session
+
+from .. import auditor, closer, db, deals, hunter, net, pricing, qualifier, report
+from .. import settings_store as ss
+from ..config import env
+from ..schedule import iso
+
+bp = Blueprint("api", __name__, url_prefix="/api/v1")
+
+# Pipeline columns in the app (stage -> lead statuses shown there)
+STAGES = [
+    ("new", "New", ["new"]),
+    ("audited", "Audited", ["audited"]),
+    ("qualified", "Qualified", ["ready"]),
+    ("contacted", "Contacted", ["in_sequence"]),
+    ("replied", "Replied", ["replied"]),
+    ("interested", "Interested", ["interested"]),
+    ("meeting_booked", "Meeting booked", ["meeting_booked"]),
+    ("proposal_pending", "Proposal pending", []),   # meeting_booked/interested with a draft proposal
+    ("proposal_sent", "Proposal sent", ["proposal_sent"]),
+    ("won", "Won", ["won"]),
+    ("lost", "Lost", ["lost"]),
+]
+# Where a card may be dropped by hand, and the status it gets
+DROP_TARGETS = {"qualified": "ready", "interested": "interested", "meeting_booked": "meeting_booked",
+                "won": "won", "lost": "lost", "replied": "replied"}
+INBOX_BOXES = {
+    "all": None, "approval": "approval", "interested": ["interested"], "question": ["question", "other"],
+    "not_interested": ["not_interested"], "later": ["not_now", "out_of_office"], "unsubscribed": ["unsubscribe"],
+}
+NOTIFY_TYPES = ("reply:interested", "status:meeting_booked", "status:won", "status:proposal_sent",
+                "viewed_proposal", "job_failed", "status:bounced")
+
+
+def _app():
+    from . import app as webapp
+    return webapp
+
+
+def conn():
+    return _app().conn()
+
+
+def cfg():
+    return _app().cfg()
+
+
+def api_login_required(fn):
+    @wraps(fn)
+    def wrapper(*a, **kw):
+        if not session.get("user") or session.get("pv") != _app()._password_version():
+            return jsonify(error="not_authenticated"), 401
+        return fn(*a, **kw)
+    return wrapper
+
+
+def rows(cur):
+    return [dict(r) for r in cur]
+
+
+def body():
+    return request.get_json(silent=True) or {}
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+# ------------------------------------------------------------------ jobs (background work with status)
+_jobs = {}
+_jobs_lock = threading.Lock()
+
+
+def start_job(kind, label, fn):
+    """Run fn(progress) in a thread. One job of each kind at a time."""
+    with _jobs_lock:
+        for j in _jobs.values():
+            if j["kind"] == kind and j["status"] == "running":
+                return None
+        jid = uuid.uuid4().hex[:10]
+        job = {"id": jid, "kind": kind, "label": label, "status": "running", "progress": "",
+               "started_at": iso(now()), "finished_at": None, "result": None, "error": None}
+        _jobs[jid] = job
+
+    def progress(text):
+        job["progress"] = str(text)[:200]
+
+    def run():
+        try:
+            job["result"] = fn(progress)
+            job["status"] = "done"
+        except Exception as exc:  # shown in the app; also logged as an event
+            job["status"] = "failed"
+            job["error"] = str(exc)[:300]
+            try:
+                db.log_event(db.connect(_app().app.config.get("DB_PATH")), None, "job_failed", f"{label}: {exc}")
+            except Exception:
+                pass
+        finally:
+            job["finished_at"] = iso(now())
+
+    threading.Thread(target=run, daemon=True).start()
+    return job
+
+
+@bp.get("/jobs")
+@api_login_required
+def jobs_list():
+    items = sorted(_jobs.values(), key=lambda j: j["started_at"], reverse=True)[:30]
+    return jsonify(items=items)
+
+
+@bp.get("/jobs/<jid>")
+@api_login_required
+def job_get(jid):
+    return jsonify(_jobs.get(jid) or abort(404))
+
+
+# ------------------------------------------------------------------ auth
+@bp.get("/auth/me")
+def me():
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_hex(16)
+    signed_in = bool(session.get("user")) and session.get("pv") == _app()._password_version()
+    return jsonify(authenticated=signed_in, user=session.get("user") if signed_in else None,
+                   csrf=session["csrf"], first_login=ss.FIRST_PASSWORD_FILE.exists(),
+                   autopilot_paused=db.autopilot_paused(conn()) if signed_in else None,
+                   workspace={"name": cfg()["offer"].get("company", "My workspace"), "kind": "owner"} if signed_in else None)
+
+
+@bp.post("/auth/login")
+def api_login():
+    w = _app()
+    data = body()
+    name = str(data.get("user", ""))[:100]
+    keys = (f"ip:{request.remote_addr}", f"user:{name.lower()}")
+    if w._locked(*keys):
+        return jsonify(error="locked", message="Too many failed attempts. Try again in 15 minutes."), 429
+    import hmac
+    user_ok = hmac.compare_digest(name, env("DASHBOARD_USER", "admin"))
+    pw_ok = ss.check_password(conn(), str(data.get("password", "")))
+    if not (user_ok and pw_ok):
+        w._record_fail(*keys)
+        db.log_event(conn(), None, "login_failed", f"{request.remote_addr} {name}")
+        return jsonify(error="invalid", message="Wrong user name or password."), 401
+    for k in keys:
+        w._fails.pop(k, None)
+    session.clear()
+    session.permanent = True
+    session["user"] = name
+    session["pv"] = w._password_version()
+    session["csrf"] = secrets.token_hex(16)
+    return jsonify(ok=True, csrf=session["csrf"], first_login=ss.FIRST_PASSWORD_FILE.exists())
+
+
+@bp.post("/auth/logout")
+def api_logout():
+    session.clear()
+    return jsonify(ok=True)
+
+
+# ------------------------------------------------------------------ meta + search
+@bp.get("/meta")
+@api_login_required
+def meta():
+    c = cfg()
+    return jsonify(
+        statuses=db.STATUSES,
+        sources=["maps", "job_boards", "hiring", "funding", "agency_reviews"],
+        lead_sources=["maps", "hiring", "funding", "agency_reviews", "manual", "import"],
+        stages=[{"id": s, "label": l} for s, l, _ in STAGES],
+        drop_targets=DROP_TARGETS,
+        roles=[{"slug": k, "name": v, "hourly": pricing.hourly_rate(k), "previous_hourly": pricing.PREVIOUS_HOURLY[k]}
+               for k, v in pricing.ROLE_NAMES.items()],
+        packages=[{"id": k, **v} for k, v in pricing.PACKAGES.items()],
+        max_extra_discount=c.get("deals", {}).get("max_extra_discount", 0),
+        defaults={"niches": c["hunter"]["maps"].get("niches", []), "cities": c["hunter"]["maps"].get("cities", []),
+                  "search_terms": c["hunter"].get("job_boards", {}).get("search_terms", [])},
+        public_base_url=env("PUBLIC_BASE_URL"),
+    )
+
+
+@bp.get("/search")
+@api_login_required
+def search():
+    q = f"%{request.args.get('q', '').strip()}%"
+    if q == "%%":
+        return jsonify(items=[])
+    items = rows(conn().execute(
+        "SELECT id, company, domain, email, status, score FROM leads WHERE company LIKE ? OR domain LIKE ? "
+        "OR email LIKE ? OR contact_name LIKE ? ORDER BY score DESC NULLS LAST LIMIT 8", (q, q, q, q)))
+    return jsonify(items=items)
+
+
+# ------------------------------------------------------------------ overview + today
+def _daily(sql, days, params=()):
+    since = (now() - timedelta(days=days - 1)).date().isoformat()
+    got = {r[0]: r[1] for r in conn().execute(sql, (since, *params))}
+    out = []
+    for i in range(days):
+        d = (now() - timedelta(days=days - 1 - i)).date().isoformat()
+        out.append({"date": d, "value": got.get(d, 0)})
+    return out
+
+
+def _series(days):
+    leads = _daily("SELECT substr(created_at,1,10) d, COUNT(*) FROM leads WHERE created_at >= ? GROUP BY d", days)
+    sent = _daily("SELECT substr(sent_at,1,10) d, COUNT(*) FROM messages WHERE status='sent' AND kind!='inbound' "
+                  "AND sent_at >= ? GROUP BY d", days)
+    replies = _daily("SELECT substr(created_at,1,10) d, COUNT(*) FROM messages WHERE kind='inbound' AND created_at >= ? "
+                     "GROUP BY d", days)
+    audited = _daily("SELECT substr(created_at,1,10) d, COUNT(*) FROM events WHERE type='audited' AND created_at >= ? "
+                     "GROUP BY d", days)
+    return [{"date": a["date"], "leads": a["value"], "audited": d["value"], "sent": b["value"], "replies": c["value"]}
+            for a, b, c, d in zip(leads, sent, replies, audited)]
+
+
+def _funnel():
+    c = conn()
+    reached = lambda statuses: c.execute(
+        f"SELECT COUNT(DISTINCT lead_id) FROM events WHERE type IN ({','.join('?' * len(statuses))})",
+        tuple(f"status:{s}" for s in statuses)).fetchone()[0]
+    total = c.execute("SELECT COUNT(*) FROM leads").fetchone()[0]
+    return [
+        {"stage": "Found", "value": total},
+        {"stage": "Qualified", "value": reached(["ready"])},
+        {"stage": "Contacted", "value": c.execute("SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='first' AND status='sent'").fetchone()[0]},
+        {"stage": "Replied", "value": c.execute("SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='inbound'").fetchone()[0]},
+        {"stage": "Meeting", "value": reached(["meeting_booked"])},
+        {"stage": "Proposal", "value": reached(["proposal_sent"])},
+        {"stage": "Won", "value": reached(["won"])},
+    ]
+
+
+def _metrics():
+    c = conn()
+    one = lambda sql, p=(): c.execute(sql, p).fetchone()[0]
+    today = now().date().isoformat()
+    return {
+        "total_leads": one("SELECT COUNT(*) FROM leads"),
+        "new_today": one("SELECT COUNT(*) FROM leads WHERE created_at LIKE ?", (today + "%",)),
+        "qualified": one("SELECT COUNT(*) FROM leads WHERE status NOT IN ('new','audited','disqualified','skipped')"),
+        "audited": one("SELECT COUNT(DISTINCT lead_id) FROM audits"),
+        "emails_sent": one("SELECT COUNT(*) FROM messages WHERE status='sent' AND kind!='inbound'"),
+        "replies": one("SELECT COUNT(*) FROM messages WHERE kind='inbound'"),
+        "meetings": one("SELECT COUNT(DISTINCT lead_id) FROM events WHERE type='status:meeting_booked'"),
+        "proposals_sent": one("SELECT COUNT(*) FROM deals WHERE status IN ('sent','paid')"),
+        "deals_won": one("SELECT COUNT(*) FROM deals WHERE status='paid'"),
+        "revenue": one("SELECT COALESCE(SUM(json_extract(quote,'$.first_payment')),0) FROM deals WHERE status='paid'"),
+        "pending_approvals": one("SELECT COUNT(*) FROM messages WHERE status IN ('escalated','draft')")
+                             + one("SELECT COUNT(*) FROM deals WHERE status='draft'"),
+    }
+
+
+def _activity(limit=20):
+    return rows(conn().execute(
+        "SELECT e.id, e.lead_id, e.type, e.detail, e.created_at, l.company FROM events e LEFT JOIN leads l ON l.id=e.lead_id "
+        "WHERE e.type NOT IN ('inbox_seen','login_failed') ORDER BY e.id DESC LIMIT ?", (limit,)))
+
+
+def _upcoming(limit=10):
+    return rows(conn().execute(
+        "SELECT m.id, m.lead_id, m.kind, m.step, m.subject, m.scheduled_at, l.company FROM messages m JOIN leads l ON l.id=m.lead_id "
+        "WHERE m.status='approved' ORDER BY COALESCE(m.scheduled_at,'') LIMIT ?", (limit,)))
+
+
+def _deal_rows(where="1=1", params=(), limit=50):
+    out = []
+    for r in conn().execute(f"SELECT d.*, l.company, l.email, l.contact_name FROM deals d JOIN leads l ON l.id=d.lead_id "
+                            f"WHERE {where} ORDER BY d.id DESC LIMIT ?", (*params, limit)):
+        d = dict(r)
+        q = json.loads(d.pop("quote"))
+        d.update(first_payment=q["first_payment"], package=q["package_name"], billing=q["billing"], seats=q["seats"],
+                 previous_total=q["previous_total"], url=f"{env('PUBLIC_BASE_URL').rstrip('/')}/proposal/{d['token']}")
+        out.append(d)
+    return out
+
+
+@bp.get("/overview")
+@api_login_required
+def overview():
+    days = min(max(int(request.args.get("days", 30)), 7), 180)
+    return jsonify(metrics=_metrics(), series=_series(days), funnel=_funnel(), activity=_activity(),
+                   upcoming=_upcoming(), recent_deals=_deal_rows(limit=5),
+                   autopilot_paused=db.autopilot_paused(conn()))
+
+
+def _message_rows(where, params=(), limit=100):
+    return rows(conn().execute(
+        f"SELECT m.*, l.company, l.email, l.contact_name, l.status AS lead_status FROM messages m JOIN leads l ON l.id=m.lead_id "
+        f"WHERE {where} ORDER BY m.id DESC LIMIT ?", (*params, limit)))
+
+
+@bp.get("/today")
+@api_login_required
+def today():
+    end = iso(now().replace(hour=23, minute=59, second=59))
+    return jsonify(
+        approvals=_message_rows("m.status IN ('escalated','draft')"),
+        proposal_drafts=_deal_rows("d.status='draft'"),
+        scheduled=_message_rows("m.status='approved' AND (m.scheduled_at IS NULL OR m.scheduled_at <= ?)", (end,)),
+        metrics=_metrics(),
+    )
+
+
+# ------------------------------------------------------------------ leads
+SORTS = {"score": "score DESC NULLS LAST", "newest": "id DESC", "company": "company COLLATE NOCASE",
+         "updated": "updated_at DESC"}
+
+
+def _lead_filters(args):
+    where, params = ["1=1"], []
+    if args.get("q"):
+        q = f"%{args['q'].strip()}%"
+        where.append("(company LIKE ? OR domain LIKE ? OR email LIKE ? OR contact_name LIKE ? OR city LIKE ?)")
+        params += [q] * 5
+    for key in ("status", "source"):
+        vals = [v for v in args.get(key, "").split(",") if v]
+        if vals:
+            where.append(f"{key} IN ({','.join('?' * len(vals))})")
+            params += vals
+    if args.get("min_score"):
+        where.append("COALESCE(score,0) >= ?")
+        params.append(int(args["min_score"]))
+    if args.get("has_email") == "1":
+        where.append("email IS NOT NULL")
+    if args.get("audited") == "1":
+        where.append("id IN (SELECT lead_id FROM audits)")
+    return " AND ".join(where), params
+
+
+@bp.get("/leads")
+@api_login_required
+def leads_list():
+    where, params = _lead_filters(request.args)
+    page = max(int(request.args.get("page", 1)), 1)
+    size = min(max(int(request.args.get("page_size", 25)), 1), 200)
+    order = SORTS.get(request.args.get("sort", "score"), SORTS["score"])
+    total = conn().execute(f"SELECT COUNT(*) FROM leads WHERE {where}", params).fetchone()[0]
+    items = rows(conn().execute(
+        f"SELECT id, source, company, website, domain, email, contact_name, contact_role, phone, city, country, niche, "
+        f"signal, status, score, seq_step, audit_views, created_at, updated_at FROM leads WHERE {where} ORDER BY {order} "
+        f"LIMIT ? OFFSET ?", (*params, size, (page - 1) * size)))
+    return jsonify(items=items, total=total, page=page, page_size=size)
+
+
+@bp.get("/leads/export.csv")
+@api_login_required
+def leads_export():
+    where, params = _lead_filters(request.args)
+    cur = conn().execute(f"SELECT id, source, company, contact_name, contact_role, email, phone, website, city, country, "
+                         f"niche, signal, status, score, created_at FROM leads WHERE {where} ORDER BY score DESC", params)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([d[0] for d in cur.description])
+    for r in cur:
+        w.writerow(["'" + str(v) if isinstance(v, str) and v[:1] in "=+-@" else v for v in tuple(r)])  # no CSV formula injection
+    return Response(buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=adxlead-leads.csv"})
+
+
+def _report_url(lead):
+    base = env("PUBLIC_BASE_URL").rstrip("/")
+    return f"{base}/audit/{lead['audit_token']}" if lead["audit_token"] else None
+
+
+@bp.get("/leads/<int:lead_id>")
+@api_login_required
+def lead_get(lead_id):
+    c = conn()
+    lead = db.get_lead(c, lead_id) or abort(404)
+    return jsonify(
+        lead=dict(lead), report_url=_report_url(lead), audit=db.latest_audit(c, lead_id),
+        messages=rows(c.execute("SELECT * FROM messages WHERE lead_id=? ORDER BY id", (lead_id,))),
+        events=rows(c.execute("SELECT * FROM events WHERE lead_id=? ORDER BY id DESC LIMIT 100", (lead_id,))),
+        deals=_deal_rows("d.lead_id=?", (lead_id,)),
+        notes=rows(c.execute("SELECT * FROM notes WHERE lead_id=? ORDER BY id DESC", (lead_id,))),
+    )
+
+
+EDITABLE = {"email", "contact_name", "contact_role", "phone", "website", "company", "city", "country"}
+
+
+@bp.patch("/leads/<int:lead_id>")
+@api_login_required
+def lead_update(lead_id):
+    c = conn()
+    lead = db.get_lead(c, lead_id) or abort(404)
+    data = body()
+    fields = {k: (str(v).strip() or None) for k, v in data.items() if k in EDITABLE}
+    if "email" in fields and fields["email"]:
+        fields["email"] = fields["email"].lower()
+    if "website" in fields:
+        fields["domain"] = net.domain_of(fields["website"])
+    if fields:
+        db.update_lead(c, lead_id, **fields)
+    status = data.get("status")
+    if status:
+        if status not in db.STATUSES:
+            return jsonify(error="bad_status"), 400
+        _set_status(c, lead, status, "changed in app")
+    return jsonify(lead=dict(db.get_lead(c, lead_id)))
+
+
+def _set_status(c, lead, status, why):
+    if status == lead["status"]:
+        return
+    if status in ("meeting_booked", "won", "lost", "unsubscribed", "disqualified"):
+        db.cancel_pending(c, lead["id"])
+    if status == "unsubscribed":
+        db.suppress(c, lead["email"], "marked by owner")
+    db.set_status(c, lead["id"], status, why)
+
+
+def _delete_lead(c, lead_id):
+    for t in ("messages", "audits", "deals", "events", "notes"):
+        c.execute(f"DELETE FROM {t} WHERE lead_id=?", (lead_id,))
+    c.execute("DELETE FROM leads WHERE id=?", (lead_id,))
+    c.commit()
+
+
+@bp.delete("/leads/<int:lead_id>")
+@api_login_required
+def lead_delete(lead_id):
+    db.get_lead(conn(), lead_id) or abort(404)
+    _delete_lead(conn(), lead_id)
+    return jsonify(ok=True)
+
+
+@bp.post("/leads")
+@api_login_required
+def lead_create():
+    data = body()
+    company = str(data.get("company", "")).strip()
+    website = net.normalize_url(data.get("website")) if data.get("website") else None
+    if not company and not website:
+        return jsonify(error="missing", message="Company or website is required."), 400
+    domain = net.domain_of(website) if website else None
+    email = (data.get("email") or "").strip().lower() or None
+    dup = conn().execute("SELECT id, company FROM leads WHERE (domain IS NOT NULL AND domain=?) OR (email IS NOT NULL AND email=?)",
+                         (domain, email)).fetchone()
+    if dup:
+        return jsonify(error="duplicate", message=f"Already in your leads as {dup['company']}.", lead_id=dup["id"]), 409
+    lid = db.add_lead(conn(), source="manual", company=company or domain, website=website, domain=domain, email=email,
+                      contact_name=data.get("contact_name"), city=data.get("city"), country=data.get("country"),
+                      signal="Added by hand")
+    if not lid:
+        return jsonify(error="duplicate", message="This lead already exists."), 409
+    return jsonify(lead=dict(db.get_lead(conn(), lid))), 201
+
+
+@bp.post("/leads/<int:lead_id>/audit")
+@api_login_required
+def lead_audit(lead_id):
+    c = conn()
+    lead = db.get_lead(c, lead_id) or abort(404)
+    if lead["status"] in ("audited", "ready", "disqualified"):
+        db.update_lead(c, lead_id, status="new")
+        lead = db.get_lead(c, lead_id)
+    auditor.audit_lead(c, lead, cfg())
+    lead = db.get_lead(c, lead_id)
+    return jsonify(lead=dict(lead), audit=db.latest_audit(c, lead_id), report_url=_report_url(lead))
+
+
+@bp.post("/leads/<int:lead_id>/qualify")
+@api_login_required
+def lead_qualify(lead_id):
+    c = conn()
+    lead = db.get_lead(c, lead_id) or abort(404)
+    if lead["status"] != "audited":
+        return jsonify(error="not_audited", message="Run the audit first (only audited leads can be qualified)."), 400
+    ok = qualifier.qualify_lead(c, lead, cfg())
+    return jsonify(ok=ok, lead=dict(db.get_lead(c, lead_id)))
+
+
+@bp.post("/leads/<int:lead_id>/notes")
+@api_login_required
+def note_add(lead_id):
+    db.get_lead(conn(), lead_id) or abort(404)
+    text = str(body().get("body", "")).strip()[:5000]
+    if not text:
+        return jsonify(error="empty"), 400
+    conn().execute("INSERT INTO notes (lead_id, body, created_at) VALUES (?,?,?)", (lead_id, text, db.now()))
+    conn().commit()
+    return jsonify(notes=rows(conn().execute("SELECT * FROM notes WHERE lead_id=? ORDER BY id DESC", (lead_id,)))), 201
+
+
+@bp.delete("/notes/<int:note_id>")
+@api_login_required
+def note_delete(note_id):
+    conn().execute("DELETE FROM notes WHERE id=?", (note_id,))
+    conn().commit()
+    return jsonify(ok=True)
+
+
+@bp.post("/leads/bulk")
+@api_login_required
+def leads_bulk():
+    data = body()
+    ids = [int(i) for i in data.get("ids", [])][:500]
+    action = data.get("action")
+    if not ids or action not in ("audit", "qualify", "delete", "status"):
+        return jsonify(error="bad_request"), 400
+    if action == "delete":
+        for i in ids:
+            _delete_lead(conn(), i)
+        return jsonify(ok=True, done=len(ids))
+    if action == "status":
+        status = data.get("status")
+        if status not in db.STATUSES:
+            return jsonify(error="bad_status"), 400
+        for i in ids:
+            lead = db.get_lead(conn(), i)
+            if lead:
+                _set_status(conn(), lead, status, "bulk change in app")
+        return jsonify(ok=True, done=len(ids))
+    path = _app().app.config.get("DB_PATH")
+
+    def work(progress):
+        c, conf, done = db.connect(path), cfg(), 0
+        for n, i in enumerate(ids, 1):
+            lead = db.get_lead(c, i)
+            if not lead:
+                continue
+            progress(f"{n}/{len(ids)} {lead['company']}")
+            if action == "audit":
+                if lead["status"] in ("audited", "ready", "disqualified"):
+                    db.update_lead(c, i, status="new")
+                    lead = db.get_lead(c, i)
+                auditor.audit_lead(c, lead, conf)
+            elif lead["status"] == "audited":
+                qualifier.qualify_lead(c, lead, conf)
+            done += 1
+        return {"processed": done}
+
+    job = start_job(f"bulk_{action}", f"Bulk {action} ({len(ids)} leads)", work)
+    if not job:
+        return jsonify(error="busy", message=f"A bulk {action} is already running."), 409
+    return jsonify(job=job), 202
+
+
+# ------------------------------------------------------------------ hunter + auditor jobs
+@bp.post("/hunter/run")
+@api_login_required
+def hunter_run():
+    data = body()
+    sources = [s for s in data.get("sources", []) if s in ("maps", "job_boards", "hiring", "funding", "agency_reviews")]
+    if not sources:
+        return jsonify(error="no_sources", message="Pick at least one source."), 400
+    conf = cfg()
+    if data.get("niches"):
+        conf["hunter"]["maps"]["niches"] = [str(x).strip() for x in data["niches"] if str(x).strip()][:20]
+    if data.get("cities"):
+        conf["hunter"]["maps"]["cities"] = [str(x).strip() for x in data["cities"] if str(x).strip()][:20]
+    if data.get("search_terms"):
+        conf["hunter"]["job_boards"]["search_terms"] = [str(x).strip() for x in data["search_terms"] if str(x).strip()][:20]
+    for s in sources:
+        conf["hunter"].setdefault(s, {})["enabled"] = True
+    auto = bool(data.get("audit", True))
+    path = _app().app.config.get("DB_PATH")
+
+    def work(progress):
+        c = db.connect(path)
+        progress("Searching " + ", ".join(sources))
+        added = hunter.run(c, conf, only=sources)
+        out = {"new_leads": added}
+        if auto and added:
+            progress(f"Auditing {added} new leads")
+            out["audited"] = auditor.run(c, conf, limit=300)
+            progress("Qualifying")
+            out["ready"] = qualifier.run(c, conf, limit=300)
+        return out
+
+    job = start_job("hunt", "Find leads: " + ", ".join(sources), work)
+    if not job:
+        return jsonify(error="busy", message="A lead search is already running."), 409
+    return jsonify(job=job), 202
+
+
+def _import_rows(text):
+    reader = csv.DictReader(io.StringIO(text))
+    alias = {
+        "company": ["company", "company name", "business", "name", "client"],
+        "website": ["website", "url", "domain", "site"],
+        "email": ["email", "e-mail", "contact email"],
+        "phone": ["phone", "telephone", "phone number"],
+        "contact_name": ["contact", "contact name", "full name", "owner"],
+        "city": ["city", "location"],
+        "country": ["country"],
+    }
+    for raw in reader:
+        low = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
+        row = {f: next((low[a] for a in names if low.get(a)), None) for f, names in alias.items()}
+        yield row
+
+
+@bp.post("/hunter/import")
+@api_login_required
+def hunter_import():
+    f = request.files.get("file")
+    if not f:
+        return jsonify(error="no_file"), 400
+    data = f.read(5 * 1024 * 1024 + 1)
+    if len(data) > 5 * 1024 * 1024:
+        return jsonify(error="too_large", message="CSV must be under 5 MB."), 400
+    added = dup = bad = 0
+    for row in _import_rows(data.decode("utf-8-sig", "replace")):
+        website = net.normalize_url(row["website"]) if row["website"] else None
+        domain = net.domain_of(website)
+        if domain and net.is_platform(domain):
+            website = domain = None
+        company = row["company"] or domain
+        if not company:
+            bad += 1
+            continue
+        lid = db.add_lead(conn(), source="import", company=company, website=website, domain=domain,
+                          email=(row["email"] or "").lower() or None, phone=row["phone"],
+                          contact_name=row["contact_name"], city=row["city"], country=row["country"],
+                          signal=f"Imported from {f.filename}"[:200])
+        if lid:
+            added += 1
+        else:
+            dup += 1
+    return jsonify(added=added, duplicates=dup, skipped=bad)
+
+
+@bp.post("/auditor/run")
+@api_login_required
+def auditor_run():
+    urls = [u.strip() for u in body().get("urls", []) if str(u).strip()][:200]
+    if not urls:
+        return jsonify(error="no_urls", message="Enter at least one website."), 400
+    bad = []
+    for u in urls:
+        try:
+            net.check_url(net.normalize_url(u))
+        except net.BlockedURL:
+            bad.append(u)
+    if bad:
+        return jsonify(error="blocked", message="These addresses are not allowed: " + ", ".join(bad[:5])), 400
+    path = _app().app.config.get("DB_PATH")
+
+    def work(progress):
+        c, conf, ids = db.connect(path), cfg(), []
+        for n, u in enumerate(urls, 1):
+            url = net.normalize_url(u)
+            dom = net.domain_of(url)
+            progress(f"{n}/{len(urls)} {dom}")
+            lead = c.execute("SELECT * FROM leads WHERE domain=?", (dom,)).fetchone()
+            if not lead:
+                lid = db.add_lead(c, source="manual", company=dom, website=url, domain=dom, signal="Audited from the app")
+                lead = db.get_lead(c, lid)
+            elif lead["status"] in ("audited", "ready", "disqualified"):
+                db.update_lead(c, lead["id"], status="new")
+                lead = db.get_lead(c, lead["id"])
+            auditor.audit_lead(c, lead, conf)
+            ids.append(lead["id"])
+        return {"audited": len(ids), "lead_ids": ids}
+
+    job = start_job("audit", f"Audit {len(urls)} website(s)", work)
+    if not job:
+        return jsonify(error="busy", message="An audit run is already in progress."), 409
+    return jsonify(job=job), 202
+
+
+@bp.get("/audits")
+@api_login_required
+def audits_list():
+    items = []
+    for r in conn().execute(
+            "SELECT l.id, l.company, l.domain, l.website, l.email, l.status, l.score, l.audit_token, l.audit_views, "
+            "a.issues, a.facts, a.created_at AS audited_at FROM leads l JOIN audits a ON a.id = "
+            "(SELECT MAX(id) FROM audits WHERE lead_id=l.id) ORDER BY a.id DESC LIMIT 300"):
+        d = dict(r)
+        d["issues"] = json.loads(d["issues"])
+        d["facts"] = json.loads(d["facts"])
+        d["report_url"] = f"{env('PUBLIC_BASE_URL').rstrip('/')}/audit/{d['audit_token']}" if d["audit_token"] else None
+        items.append(d)
+    return jsonify(items=items)
+
+
+# ------------------------------------------------------------------ inbox + messages
+@bp.get("/inbox")
+@api_login_required
+def inbox():
+    box = request.args.get("box", "all")
+    if box not in INBOX_BOXES:
+        abort(400)
+    c = conn()
+    convs = []
+    for r in c.execute("SELECT l.id AS lead_id, l.company, l.email, l.contact_name, l.status, MAX(m.id) AS last_id "
+                       "FROM messages m JOIN leads l ON l.id=m.lead_id WHERE m.kind='inbound' "
+                       "GROUP BY l.id ORDER BY last_id DESC LIMIT 300"):
+        last = c.execute("SELECT * FROM messages WHERE id=?", (r["last_id"],)).fetchone()
+        pending = c.execute("SELECT id, status, note FROM messages WHERE lead_id=? AND kind='reply' AND "
+                            "status IN ('escalated','draft','approved') ORDER BY id DESC LIMIT 1", (r["lead_id"],)).fetchone()
+        item = {**dict(r), "category": last["category"], "subject": last["subject"], "snippet": (last["body"] or "")[:160],
+                "received_at": last["created_at"], "pending_reply": dict(pending) if pending else None}
+        cats = INBOX_BOXES[box]
+        if cats == "approval":
+            if not pending or pending["status"] not in ("escalated", "draft"):
+                continue
+        elif cats and item["category"] not in cats:
+            continue
+        convs.append(item)
+    return jsonify(items=convs)
+
+
+@bp.get("/inbox/counts")
+@api_login_required
+def inbox_counts():
+    c = conn()
+    out = {"approval": c.execute("SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='reply' AND status IN ('escalated','draft')").fetchone()[0]}
+    latest = c.execute("SELECT m.category FROM messages m WHERE m.id IN (SELECT MAX(id) FROM messages WHERE kind='inbound' GROUP BY lead_id)").fetchall()
+    cats = [r[0] for r in latest]
+    out["all"] = len(cats)
+    for k, v in INBOX_BOXES.items():
+        if isinstance(v, list):
+            out[k] = sum(1 for x in cats if x in v)
+    return jsonify(out)
+
+
+@bp.post("/messages/<int:msg_id>")
+@api_login_required
+def message_action(msg_id):
+    c = conn()
+    m = c.execute("SELECT * FROM messages WHERE id=?", (msg_id,)).fetchone() or abort(404)
+    if m["status"] not in ("draft", "approved", "escalated"):
+        return jsonify(error="already_sent", message="This email was already sent or skipped."), 409
+    data = body()
+    action = data.get("action")
+    status = {"approve": "approved", "save": m["status"], "skip": "skipped"}.get(action)
+    if not status:
+        return jsonify(error="bad_action"), 400
+    subject = str(data.get("subject", m["subject"]) or "")[:300]
+    text = str(data.get("body", m["body"]) or "")[:20000]
+    banned = [p for p in cfg()["offer"].get("banned_phrases", []) if p.lower() in f"{subject} {text}".lower()]
+    if action == "approve" and banned:
+        return jsonify(error="banned_phrase", message=f"Contains a banned phrase: {banned[0]}"), 400
+    c.execute("UPDATE messages SET subject=?, body=?, status=?, scheduled_at=CASE WHEN ?='approved' AND kind='reply' "
+              "THEN NULL ELSE scheduled_at END WHERE id=?", (subject, text, status, status, msg_id))
+    c.commit()
+    db.log_event(c, m["lead_id"], f"message_{action}", subject)
+    return jsonify(message=dict(c.execute("SELECT * FROM messages WHERE id=?", (msg_id,)).fetchone()))
+
+
+@bp.post("/leads/<int:lead_id>/reply")
+@api_login_required
+def reply_create(lead_id):
+    """Write your own reply to the latest inbound message (queued like an approved reply)."""
+    c = conn()
+    lead = db.get_lead(c, lead_id) or abort(404)
+    last = c.execute("SELECT * FROM messages WHERE lead_id=? AND kind='inbound' ORDER BY id DESC LIMIT 1", (lead_id,)).fetchone()
+    if not last:
+        return jsonify(error="no_inbound", message="There is no reply to answer yet."), 400
+    text = str(body().get("body", "")).strip()
+    if not text:
+        return jsonify(error="empty"), 400
+    from ..writer import short_signature
+    subject = last["subject"] if (last["subject"] or "").lower().startswith("re:") else f"Re: {last['subject']}"
+    c.execute("UPDATE messages SET status='skipped' WHERE lead_id=? AND kind='reply' AND status IN ('escalated','draft')", (lead_id,))
+    mid = db.add_message(c, lead_id, "reply", subject, text + short_signature(cfg()["offer"]), status="approved",
+                         in_reply_to=last["message_id"])
+    db.log_event(c, lead_id, "message_written", subject)
+    return jsonify(message=dict(c.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone())), 201
+
+
+# ------------------------------------------------------------------ campaign (the email sequence)
+@bp.get("/campaign")
+@api_login_required
+def campaign():
+    c = conn()
+    one = lambda sql, p=(): c.execute(sql, p).fetchone()[0]
+    steps = []
+    for step, label in ((1, "Email 1 (audit)"), (2, "Follow-up 1"), (3, "Follow-up 2"), (4, "Breakup"), (5, "Check-in")):
+        sent = one("SELECT COUNT(*) FROM messages WHERE step=? AND kind IN ('first','followup','nurture') AND status='sent'", (step,))
+        steps.append({"step": step, "label": label, "sent": sent,
+                      "queued": one("SELECT COUNT(*) FROM messages WHERE step=? AND kind IN ('first','followup','nurture') "
+                                    "AND status IN ('approved','draft')", (step,))})
+    recipients = one("SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='first'")
+    stats = {
+        "recipients": recipients,
+        "sent": one("SELECT COUNT(*) FROM messages WHERE status='sent' AND kind IN ('first','followup','nurture')"),
+        "bounced": one("SELECT COUNT(*) FROM leads WHERE status='bounced'"),
+        "replies": one("SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='inbound'"),
+        "unsubscribed": one("SELECT COUNT(*) FROM leads WHERE status='unsubscribed'"),
+        "interested": one("SELECT COUNT(DISTINCT lead_id) FROM messages WHERE kind='inbound' AND category='interested'"),
+        "in_sequence": one("SELECT COUNT(*) FROM leads WHERE status='in_sequence'"),
+    }
+    stats["delivered"] = max(stats["sent"] - stats["bounced"], 0)
+    from .. import mailer
+    sc = cfg().get("sending", {})
+    return jsonify(
+        stats=stats, steps=steps, autopilot=cfg().get("autopilot", True), paused=db.autopilot_paused(c),
+        sending={"daily_limit": sc.get("daily_limit"), "cap_today": mailer.daily_cap(c, cfg()), "sent_today": mailer.sent_today(c),
+                 "window": f"{sc.get('window_start', '09:00')}-{sc.get('window_end', '11:30')}", "weekdays_only": sc.get("weekdays_only", True),
+                 "followup_days": cfg().get("sequence", {}).get("followup_days", [3, 4, 7])},
+        queue=_message_rows("m.status IN ('approved','draft','escalated') AND m.kind IN ('first','followup','nurture')", limit=200),
+    )
+
+
+@bp.post("/autopilot")
+@api_login_required
+def autopilot():
+    paused = bool(body().get("paused"))
+    db.set_setting(conn(), "autopilot_paused", "1" if paused else "0")
+    db.log_event(conn(), None, "autopilot_paused" if paused else "autopilot_resumed", session.get("user"))
+    return jsonify(paused=paused)
+
+
+@bp.post("/run/<what>")
+@api_login_required
+def run_now(what):
+    from .. import cli
+    path = _app().app.config.get("DB_PATH")
+    if what == "work":
+        job = start_job("work", "Check inbox + send due emails", lambda p: cli.work(db.connect(path), cfg()))
+    elif what == "find":
+        job = start_job("hunt", "Find + audit + qualify (all sources)", lambda p: cli.find_and_prepare(db.connect(path), cfg()))
+    else:
+        abort(404)
+    if not job:
+        return jsonify(error="busy", message="Already running."), 409
+    return jsonify(job=job), 202
+
+
+# ------------------------------------------------------------------ pipeline
+@bp.get("/pipeline")
+@api_login_required
+def pipeline():
+    c = conn()
+    draft_leads = {r[0] for r in c.execute("SELECT lead_id FROM deals WHERE status='draft'")}
+    values = {r["lead_id"]: json.loads(r["quote"])["first_payment"]
+              for r in c.execute("SELECT lead_id, quote FROM deals WHERE id IN (SELECT MAX(id) FROM deals GROUP BY lead_id)")}
+    nxt = {r[0]: r[1] for r in c.execute("SELECT lead_id, MIN(scheduled_at) FROM messages WHERE status='approved' GROUP BY lead_id")}
+    cols = {s: [] for s, _, _ in STAGES}
+    status_to_stage = {st: s for s, _, sts in STAGES for st in sts}
+    q = request.args.get("q", "").strip().lower()
+    for r in c.execute("SELECT id, company, contact_name, email, status, score, source, updated_at, audit_views FROM leads "
+                       "WHERE status NOT IN ('disqualified','skipped','bounced','unsubscribed','nurture') ORDER BY updated_at DESC LIMIT 2000"):
+        d = dict(r)
+        if q and q not in (d["company"] or "").lower() and q not in (d["email"] or "").lower():
+            continue
+        stage = "proposal_pending" if d["id"] in draft_leads and d["status"] in ("interested", "meeting_booked", "replied") \
+            else status_to_stage.get(d["status"])
+        if not stage:
+            continue
+        d.update(stage=stage, deal_value=values.get(d["id"]), next_followup=nxt.get(d["id"]))
+        if len(cols[stage]) < 200:
+            cols[stage].append(d)
+    return jsonify(columns=[{"id": s, "label": l, "droppable": s in DROP_TARGETS, "items": cols[s]} for s, l, _ in STAGES])
+
+
+@bp.post("/pipeline/move")
+@api_login_required
+def pipeline_move():
+    data = body()
+    lead = db.get_lead(conn(), int(data.get("lead_id", 0))) or abort(404)
+    stage = data.get("stage")
+    if stage not in DROP_TARGETS:
+        return jsonify(error="not_allowed", message="Leads can't be moved to this stage by hand."), 400
+    _set_status(conn(), lead, DROP_TARGETS[stage], "moved on pipeline")
+    return jsonify(lead=dict(db.get_lead(conn(), lead["id"])))
+
+
+# ------------------------------------------------------------------ deals / proposals
+def _quote_args(data):
+    roles = [{"role": r.get("role"), "seats": int(r.get("seats", 1))} for r in data.get("roles", [])
+             if r.get("role") in pricing.PREVIOUS_HOURLY and int(r.get("seats", 1)) > 0]
+    if not roles:
+        raise ValueError("Pick at least one role.")
+    return dict(roles=roles, package=data.get("package") or cfg()["deals"].get("default_package", "growth"),
+                billing=data.get("billing") or cfg()["deals"].get("default_billing", "monthly"),
+                partner_code=bool(data.get("partner_code")), extra=float(data.get("extra_discount") or 0))
+
+
+@bp.post("/deals/quote")
+@api_login_required
+def deal_quote():
+    try:
+        a = _quote_args(body())
+        q = pricing.quote(a["roles"], a["package"], a["billing"], new_client=True, partner_code=a["partner_code"],
+                          extra_discount_percent=a["extra"], max_extra_discount=cfg()["deals"].get("max_extra_discount", 0))
+    except (ValueError, KeyError) as exc:
+        return jsonify(error="bad_request", message=str(exc)), 400
+    return jsonify(quote=q)
+
+
+@bp.get("/deals")
+@api_login_required
+def deals_list():
+    status = request.args.get("status")
+    return jsonify(items=_deal_rows("d.status=?", (status,), 300) if status else _deal_rows(limit=300))
+
+
+@bp.post("/deals")
+@api_login_required
+def deal_create():
+    data = body()
+    lead = db.get_lead(conn(), int(data.get("lead_id", 0))) or abort(404)
+    try:
+        a = _quote_args(data)
+    except ValueError as exc:
+        return jsonify(error="bad_request", message=str(exc)), 400
+    did = deals.create_proposal(conn(), lead["id"], a["roles"], cfg(), a["package"], a["billing"],
+                                str(data.get("notes", ""))[:5000], a["partner_code"], a["extra"])
+    if data.get("scope"):
+        conn().execute("UPDATE deals SET scope=? WHERE id=?", (str(data["scope"])[:8000], did))
+        conn().commit()
+    return jsonify(deal=_deal_detail(did)), 201
+
+
+def _deal_detail(did):
+    d = deals.get_deal(conn(), did) or abort(404)
+    d["url"] = deals.proposal_url(d)
+    d["lead"] = dict(db.get_lead(conn(), d["lead_id"]))
+    return d
+
+
+@bp.get("/deals/<int:did>")
+@api_login_required
+def deal_get(did):
+    return jsonify(deal=_deal_detail(did))
+
+
+@bp.patch("/deals/<int:did>")
+@api_login_required
+def deal_update(did):
+    d = deals.get_deal(conn(), did) or abort(404)
+    if d["status"] != "draft":
+        return jsonify(error="not_draft", message="Only draft proposals can be edited."), 409
+    data = body()
+    if "scope" in data:
+        conn().execute("UPDATE deals SET scope=? WHERE id=?", (str(data["scope"])[:8000], did))
+    if data.get("roles"):
+        try:
+            a = _quote_args(data)
+            q = pricing.quote(a["roles"], a["package"], a["billing"], new_client=True, partner_code=a["partner_code"],
+                              extra_discount_percent=a["extra"], max_extra_discount=cfg()["deals"].get("max_extra_discount", 0))
+        except ValueError as exc:
+            return jsonify(error="bad_request", message=str(exc)), 400
+        q["valid_until"] = d["quote"].get("valid_until")
+        conn().execute("UPDATE deals SET quote=? WHERE id=?", (json.dumps(q), did))
+    if "notes" in data:
+        conn().execute("UPDATE deals SET notes=? WHERE id=?", (str(data["notes"])[:5000], did))
+    conn().commit()
+    return jsonify(deal=_deal_detail(did))
+
+
+@bp.post("/deals/<int:did>/send")
+@api_login_required
+def deal_send(did):
+    d = deals.get_deal(conn(), did) or abort(404)
+    if d["status"] != "draft":
+        return jsonify(error="not_draft", message="This proposal was already sent."), 409
+    if body().get("confirm") is not True:
+        return jsonify(error="confirm_required", message="Confirm before sending."), 400
+    try:
+        url = deals.send_proposal(conn(), did, cfg())
+    except Exception as exc:
+        return jsonify(error="payment_link_failed", message=f"Could not create the payment link: {exc}"), 502
+    return jsonify(deal=_deal_detail(did), payment_url=url)
+
+
+@bp.post("/deals/<int:did>/paid")
+@api_login_required
+def deal_paid(did):
+    d = deals.get_deal(conn(), did) or abort(404)
+    if d["status"] != "sent":
+        return jsonify(error="not_sent"), 409
+    deals.mark_won(conn(), d, cfg(), "marked paid in app")
+    return jsonify(deal=_deal_detail(did))
+
+
+# ------------------------------------------------------------------ reports
+@bp.get("/reports")
+@api_login_required
+def reports():
+    days = min(max(int(request.args.get("days", 30)), 1), 365)
+    since = iso(now() - timedelta(days=days))
+    c = conn()
+    by_source = []
+    for src in [r[0] for r in c.execute("SELECT DISTINCT source FROM leads")]:
+        one = lambda sql: c.execute(sql, (src, since)).fetchone()[0]
+        by_source.append({
+            "source": src,
+            "found": one("SELECT COUNT(*) FROM leads WHERE source=? AND created_at>=?"),
+            "contacted": one("SELECT COUNT(DISTINCT m.lead_id) FROM messages m JOIN leads l ON l.id=m.lead_id WHERE l.source=? AND m.kind='first' AND m.status='sent' AND m.sent_at>=?"),
+            "replied": one("SELECT COUNT(DISTINCT m.lead_id) FROM messages m JOIN leads l ON l.id=m.lead_id WHERE l.source=? AND m.kind='inbound' AND m.created_at>=?"),
+            "interested": one("SELECT COUNT(DISTINCT m.lead_id) FROM messages m JOIN leads l ON l.id=m.lead_id WHERE l.source=? AND m.kind='inbound' AND m.category='interested' AND m.created_at>=?"),
+            "won": one("SELECT COUNT(*) FROM deals d JOIN leads l ON l.id=d.lead_id WHERE l.source=? AND d.status='paid' AND d.paid_at>=?"),
+        })
+    revenue = _daily("SELECT substr(paid_at,1,10) d, SUM(json_extract(quote,'$.first_payment')) FROM deals WHERE status='paid' AND paid_at >= ? GROUP BY d",
+                     min(days, 180))
+    cats = rows(c.execute("SELECT category, COUNT(*) n FROM messages WHERE kind='inbound' AND created_at>=? GROUP BY category", (since,)))
+    return jsonify(days=days, series=_series(min(days, 180)), by_source=by_source, revenue=revenue,
+                   reply_categories=cats, funnel=_funnel(), daily_summary=report.build(c))
+
+
+# ------------------------------------------------------------------ settings
+@bp.get("/settings")
+@api_login_required
+def settings_get():
+    c, conf = conn(), cfg()
+    keys = []
+    for name, label, help_, secret, group in ss.ENV_FIELDS:
+        saved = ss.get_env_value(c, name) or env(name)
+        keys.append({"name": name, "label": label, "help": help_, "secret": secret, "group": group,
+                     "value": None if secret else saved, "is_set": bool(saved),
+                     "masked": ss.masked(saved) if secret else None, "unreadable": ss.unreadable(c, name)})
+    business = [{"path": p, "label": l, "help": h, "kind": k, "value": ss.config_value(conf, p)}
+                for p, l, h, k in ss.CONFIG_FIELDS]
+    return jsonify(keys=keys, business=business, first_login=ss.FIRST_PASSWORD_FILE.exists(),
+                   autopilot_paused=db.autopilot_paused(c))
+
+
+@bp.put("/settings/keys")
+@api_login_required
+def settings_keys():
+    data, c, changed = body(), conn(), 0
+    for name, _l, _h, secret, _g in ss.ENV_FIELDS:
+        if name not in data:
+            continue
+        val = str(data[name] or "").strip()
+        if secret and not val:
+            continue
+        ss.set_env_value(c, name, val)
+        changed += 1
+    for name in data.get("clear", []):
+        if name in ss.ENV_NAMES:
+            ss.set_env_value(c, name, "")
+            import os
+            os.environ.pop(name, None)
+            changed += 1
+    return jsonify(ok=True, changed=changed)
+
+
+@bp.put("/settings/business")
+@api_login_required
+def settings_business():
+    data, errors = body(), []
+    for path, label, _h, kind in ss.CONFIG_FIELDS:
+        if path not in data:
+            continue
+        v = data[path]
+        try:
+            if kind == "bool":
+                v = bool(v)
+            elif kind == "int":
+                v = int(float(v))
+            elif kind in ("csv", "lines"):
+                v = [str(x).strip() for x in (v if isinstance(v, list) else str(v).replace(",", "\n").splitlines()) if str(x).strip()]
+            else:
+                v = str(v).strip()
+            ss.save_config_value(conn(), path, v)
+        except (ValueError, TypeError):
+            errors.append(label)
+    if errors:
+        return jsonify(ok=False, message="Must be a number: " + ", ".join(errors)), 400
+    return jsonify(ok=True)
+
+
+@bp.post("/settings/password")
+@api_login_required
+def settings_password():
+    data = body()
+    if not ss.check_password(conn(), str(data.get("current", ""))):
+        return jsonify(error="wrong_password", message="Current password is wrong."), 400
+    try:
+        ss.change_password(conn(), str(data.get("new", "")))
+    except ValueError as exc:
+        return jsonify(error="weak_password", message=str(exc)), 400
+    session["pv"] = _app()._password_version()
+    return jsonify(ok=True)
+
+
+@bp.post("/settings/test/<what>")
+@api_login_required
+def settings_test(what):
+    ok, msg = _app().run_integration_test(what)
+    return jsonify(ok=ok, message=msg), (200 if ok else 400)
+
+
+# ------------------------------------------------------------------ notifications
+@bp.get("/notifications")
+@api_login_required
+def notifications():
+    c = conn()
+    seen = int(db.get_setting(c, "notifications_seen_id", "0") or 0)
+    qs = ",".join("?" * len(NOTIFY_TYPES))
+    items = rows(c.execute(
+        f"SELECT e.id, e.lead_id, e.type, e.detail, e.created_at, l.company FROM events e LEFT JOIN leads l ON l.id=e.lead_id "
+        f"WHERE e.type IN ({qs}) ORDER BY e.id DESC LIMIT 50", NOTIFY_TYPES))
+    esc = c.execute("SELECT COUNT(*) FROM messages WHERE status='escalated'").fetchone()[0]
+    for i in items:
+        i["unread"] = i["id"] > seen
+    return jsonify(items=items, unread=sum(1 for i in items if i["unread"]), pending_approvals=esc)
+
+
+@bp.post("/notifications/read")
+@api_login_required
+def notifications_read():
+    last = conn().execute("SELECT MAX(id) FROM events").fetchone()[0] or 0
+    db.set_setting(conn(), "notifications_seen_id", str(last))
+    return jsonify(ok=True)
+
+
+@bp.errorhandler(404)
+def not_found(_e):
+    return jsonify(error="not_found"), 404
+
+
+@bp.errorhandler(400)
+def bad_request(_e):
+    return jsonify(error="bad_request"), 400

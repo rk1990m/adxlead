@@ -1,0 +1,314 @@
+"""JSON API used by the Next.js app."""
+import io
+import json
+import time
+
+import pytest
+import responses
+
+from salesagent import db, notify
+from salesagent.web import api
+from salesagent.web import app as webapp
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("DASHBOARD_USER", "admin")
+    monkeypatch.setenv("DASHBOARD_PASSWORD", "api-test-password")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://adxlead.test")
+    monkeypatch.setattr(notify, "owner", lambda *a, **k: True)
+    webapp._conn = None
+    api._jobs.clear()
+    webapp.app.config.update(TESTING=True, DB_PATH=str(tmp_path / "api.db"))
+    yield webapp.app.test_client()
+    webapp._conn = None
+
+
+class Api:
+    def __init__(self, client):
+        self.c = client
+        me = client.get("/api/v1/auth/me").get_json()
+        r = client.post("/api/v1/auth/login", json={"user": "admin", "password": "api-test-password"})
+        assert r.status_code == 200, r.get_json()
+        self.csrf = r.get_json()["csrf"]
+
+    def h(self):
+        return {"X-CSRF-Token": self.csrf}
+
+    def get(self, url, **kw):
+        return self.c.get("/api/v1" + url, **kw)
+
+    def post(self, url, json=None, **kw):
+        return self.c.post("/api/v1" + url, json=json if json is not None else {}, headers=self.h(), **kw)
+
+    def patch(self, url, json):
+        return self.c.patch("/api/v1" + url, json=json, headers=self.h())
+
+    def put(self, url, json):
+        return self.c.put("/api/v1" + url, json=json, headers=self.h())
+
+    def delete(self, url):
+        return self.c.delete("/api/v1" + url, headers=self.h())
+
+
+@pytest.fixture
+def a(client):
+    return Api(client)
+
+
+def seed(conn, **kw):
+    f = dict(source="maps", company="Acme Dental", website="https://acme.example", domain="acme.example",
+             email="mike@acme.example", contact_name="Mike Ross", country="US", city="Austin, TX")
+    f.update(kw)
+    status = f.pop("status", "audited")
+    lid = db.add_lead(conn, **f)
+    db.update_lead(conn, lid, status=status, score=kw.get("score", 70), audit_token=f"tok{lid}")
+    db.save_audit(conn, lid, 70, [{"code": "slow", "text": "Slow"}], {"emails_found": [f["email"]]})
+    return lid
+
+
+def wait_job(a, jid):
+    for _ in range(100):
+        j = a.get(f"/jobs/{jid}").get_json()
+        if j["status"] != "running":
+            return j
+        time.sleep(0.05)
+    raise AssertionError("job did not finish")
+
+
+# ---------------------------------------------------------------- auth + security
+def test_auth_required_and_csrf(client):
+    assert client.get("/api/v1/overview").status_code == 401
+    assert client.get("/api/v1/auth/me").get_json()["authenticated"] is False
+    assert client.post("/api/v1/auth/login", data={"user": "admin", "password": "x"}).status_code == 415  # JSON only
+    assert client.post("/api/v1/auth/login", json={"user": "admin", "password": "nope"}).status_code == 401
+    a = Api(client)
+    assert client.post("/api/v1/autopilot", json={"paused": True}).status_code == 403          # no CSRF header
+    assert a.post("/autopilot", {"paused": True}).get_json()["paused"] is True
+    me = a.get("/auth/me").get_json()
+    assert me["authenticated"] and me["autopilot_paused"] is True and me["workspace"]["kind"] == "owner"
+    a.post("/auth/logout")
+    assert client.get("/api/v1/overview").status_code == 401
+
+
+def test_api_login_lockout(client):
+    for _ in range(5):
+        client.post("/api/v1/auth/login", json={"user": "admin", "password": "bad"})
+    r = client.post("/api/v1/auth/login", json={"user": "admin", "password": "api-test-password"})
+    assert r.status_code == 429
+
+
+# ---------------------------------------------------------------- overview / today / meta / search
+def test_overview_numbers_come_from_database(a):
+    c = webapp.conn()
+    lid = seed(c, status="in_sequence")
+    db.add_message(c, lid, "first", "hello", "body", status="sent", step=1, sent_at=db.now())
+    db.add_message(c, lid, "inbound", "Re: hello", "interested", status="received", category="interested")
+    db.add_message(c, lid, "reply", "Re: hello", "draft", status="escalated", note="NDA")
+    o = a.get("/overview?days=7").get_json()
+    m = o["metrics"]
+    assert (m["total_leads"], m["emails_sent"], m["replies"], m["pending_approvals"]) == (1, 1, 1, 1)
+    assert len(o["series"]) == 7 and o["series"][-1]["sent"] == 1 and o["series"][-1]["leads"] == 1
+    assert [f["stage"] for f in o["funnel"]][0] == "Found"
+    t = a.get("/today").get_json()
+    assert len(t["approvals"]) == 1 and t["approvals"][0]["note"] == "NDA"
+    assert a.get("/search?q=acme").get_json()["items"][0]["company"] == "Acme Dental"
+    meta = a.get("/meta").get_json()
+    assert any(r["slug"] == "full-stack-developer" and r["hourly"] == 60 for r in meta["roles"])
+
+
+# ---------------------------------------------------------------- leads
+def test_leads_list_filter_page_sort_export(a):
+    c = webapp.conn()
+    for i in range(30):
+        seed(c, company=f"Co {i:02d}", domain=f"co{i}.example", website=f"https://co{i}.example",
+             email=f"a@co{i}.example", score=i, source="maps" if i % 2 else "hiring")
+    r = a.get("/leads?page=2&page_size=10&sort=score").get_json()
+    assert r["total"] == 30 and len(r["items"]) == 10 and r["items"][0]["score"] == 19
+    assert a.get("/leads?source=hiring").get_json()["total"] == 15
+    assert a.get("/leads?min_score=25").get_json()["total"] == 5
+    assert a.get("/leads?q=co%2007").get_json()["items"][0]["company"] == "Co 07"
+    csv_text = a.get("/leads/export.csv?source=hiring").get_data(as_text=True)
+    assert csv_text.startswith("id,source,company") and csv_text.count("\n") == 16
+
+
+def test_lead_crud_notes_duplicate_and_formula_safe_export(a):
+    r = a.post("/leads", {"company": "=HYPERLINK(evil)", "website": "new.example", "email": "x@new.example"})
+    assert r.status_code == 201
+    lid = r.get_json()["lead"]["id"]
+    dup = a.post("/leads", {"company": "Again", "website": "https://www.new.example/"})
+    assert dup.status_code == 409 and dup.get_json()["lead_id"] == lid
+    assert "'=HYPERLINK" in a.get("/leads/export.csv").get_data(as_text=True)
+    assert a.patch(f"/leads/{lid}", {"contact_name": "Ann", "status": "interested"}).get_json()["lead"]["status"] == "interested"
+    assert a.patch(f"/leads/{lid}", {"status": "bogus"}).status_code == 400
+    notes = a.post(f"/leads/{lid}/notes", {"body": "Call on Monday"}).get_json()["notes"]
+    assert notes[0]["body"] == "Call on Monday"
+    d = a.get(f"/leads/{lid}").get_json()
+    assert d["lead"]["contact_name"] == "Ann" and d["notes"] and any(e["type"] == "status:interested" for e in d["events"])
+    assert a.delete(f"/notes/{notes[0]['id']}").status_code == 200
+    assert a.delete(f"/leads/{lid}").status_code == 200
+    assert a.get(f"/leads/{lid}").status_code == 404
+
+
+@responses.activate
+def test_audit_and_qualify_lead(a):
+    responses.get("https://acme.example/", body="<html><title>Acme</title><a href='mailto:mike@acme.example'>m</a></html>")
+    responses.get("https://acme.example", body="<p>Mike Ross, Owner</p>")
+    for p in ("/about", "/about-us", "/team"):
+        responses.get("https://acme.example" + p, status=404)
+    lid = seed(webapp.conn(), status="new")
+    r = a.post(f"/leads/{lid}/audit").get_json()
+    assert r["audit"]["issues"] and r["report_url"].startswith("https://adxlead.test/audit/")
+    q = a.post(f"/leads/{lid}/qualify").get_json()
+    assert q["lead"]["status"] in ("ready", "disqualified")
+
+
+@responses.activate
+def test_bulk_audit_job(a):
+    c = webapp.conn()
+    ids = [seed(c, company=f"B{i}", domain=f"b{i}.example", website=f"https://b{i}.example", email=f"x@b{i}.example",
+                status="new") for i in range(3)]
+    for i in range(3):
+        responses.get(f"https://b{i}.example/", body="<html><title>B</title></html>")
+    r = a.post("/leads/bulk", {"ids": ids, "action": "audit"})
+    assert r.status_code == 202
+    job = wait_job(a, r.get_json()["job"]["id"])
+    assert job["status"] == "done" and job["result"]["processed"] == 3
+    assert a.post("/leads/bulk", {"ids": ids, "action": "status", "status": "lost"}).get_json()["done"] == 3
+
+
+# ---------------------------------------------------------------- hunter + auditor
+def test_csv_import_with_duplicates(a):
+    data = "Company,Website,Email,City\nNew Co,newco.example,hi@newco.example,Austin\nNew Co 2,www.newco.example,,\n,,,\n"
+    r = a.c.post("/api/v1/hunter/import", data={"file": (io.BytesIO(data.encode()), "list.csv")},
+                 headers=a.h(), content_type="multipart/form-data")
+    assert r.get_json() == {"added": 1, "duplicates": 1, "skipped": 1}
+
+
+def test_hunter_run_job(a, monkeypatch):
+    from salesagent import hunter as h
+    seen = {}
+    monkeypatch.setattr(h, "run", lambda c, conf, only=None: seen.update(only=only, niches=conf["hunter"]["maps"]["niches"]) or 0)
+    r = a.post("/hunter/run", {"sources": ["maps"], "niches": ["gym"], "cities": ["Leeds, UK"]})
+    assert r.status_code == 202
+    job = wait_job(a, r.get_json()["job"]["id"])
+    assert job["status"] == "done" and seen == {"only": ["maps"], "niches": ["gym"]}
+    assert a.post("/hunter/run", {"sources": []}).status_code == 400
+
+
+def test_auditor_blocks_internal_urls(a):
+    r = a.post("/auditor/run", {"urls": ["http://169.254.169.254/latest/meta-data", "example.com"]})
+    assert r.status_code == 400 and "not allowed" in r.get_json()["message"]
+
+
+@responses.activate
+def test_auditor_run_and_list(a):
+    responses.get("http://shop.example/", body="<html><title>Shop</title></html>")
+    r = a.post("/auditor/run", {"urls": ["shop.example"]})
+    job = wait_job(a, r.get_json()["job"]["id"])
+    assert job["status"] == "done"
+    items = a.get("/audits").get_json()["items"]
+    assert items[0]["domain"] == "shop.example" and items[0]["report_url"]
+
+
+# ---------------------------------------------------------------- inbox / messages / campaign
+def test_inbox_boxes_and_actions(a):
+    c = webapp.conn()
+    lid = seed(c, status="replied")
+    db.add_message(c, lid, "first", "hello", "b", status="sent", message_id="<m1@x>", sent_at=db.now())
+    db.add_message(c, lid, "inbound", "Re: hello", "Can you sign an NDA?", status="received", category="question",
+                   message_id="<r1@x>")
+    rid = db.add_message(c, lid, "reply", "Re: hello", "Sure", status="escalated", note="mentions NDA")
+    assert len(a.get("/inbox?box=approval").get_json()["items"]) == 1
+    assert len(a.get("/inbox?box=interested").get_json()["items"]) == 0
+    assert a.get("/inbox/counts").get_json()["question"] == 1
+    r = a.post(f"/messages/{rid}", {"action": "approve", "subject": "Re: hello", "body": "Happy to discuss on a call."})
+    assert r.get_json()["message"]["status"] == "approved"
+    assert a.post(f"/messages/{rid}", {"action": "skip"}).status_code in (200, 409)
+    own = a.post(f"/leads/{lid}/reply", {"body": "My own answer"})
+    assert own.status_code == 201 and own.get_json()["message"]["in_reply_to"] == "<r1@x>"
+
+
+def test_banned_phrase_blocks_approval(a):
+    c = webapp.conn()
+    lid = seed(c, status="replied")
+    mid = db.add_message(c, lid, "reply", "Re", "x", status="escalated")
+    r = a.post(f"/messages/{mid}", {"action": "approve", "body": "We are cheaper than US agencies"})
+    assert r.status_code == 400 and r.get_json()["error"] == "banned_phrase"
+
+
+def test_campaign_stats(a):
+    c = webapp.conn()
+    lid = seed(c, status="in_sequence")
+    db.add_message(c, lid, "first", "s", "b", status="sent", step=1, sent_at=db.now())
+    db.add_message(c, lid, "followup", "Re: s", "b", status="approved", step=2, scheduled_at=db.now())
+    r = a.get("/campaign").get_json()
+    assert r["stats"]["sent"] == 1 and r["steps"][0]["sent"] == 1 and r["steps"][1]["queued"] == 1 and len(r["queue"]) == 1
+
+
+# ---------------------------------------------------------------- pipeline
+def test_pipeline_columns_and_moves(a):
+    c = webapp.conn()
+    lid = seed(c, status="interested")
+    cols = {col["id"]: col for col in a.get("/pipeline").get_json()["columns"]}
+    assert cols["interested"]["items"][0]["id"] == lid and cols["won"]["droppable"] and not cols["contacted"]["droppable"]
+    assert a.post("/pipeline/move", {"lead_id": lid, "stage": "contacted"}).status_code == 400
+    assert a.post("/pipeline/move", {"lead_id": lid, "stage": "meeting_booked"}).get_json()["lead"]["status"] == "meeting_booked"
+    a.post("/deals", {"lead_id": lid, "roles": [{"role": "backend-developer", "seats": 1}]})
+    cols = {col["id"]: col for col in a.get("/pipeline").get_json()["columns"]}
+    assert cols["proposal_pending"]["items"][0]["deal_value"] == 3520.0
+
+
+# ---------------------------------------------------------------- deals
+def test_quote_create_edit_send_paid(a):
+    lid = seed(webapp.conn(), status="meeting_booked")
+    q = a.post("/deals/quote", {"roles": [{"role": "full-stack-developer", "seats": 1}], "package": "growth",
+                                "billing": "monthly", "extra_discount": 50}).get_json()["quote"]
+    assert q["first_payment"] == 3648.0  # 4800 -20% -5% (extra capped at 5)
+    d = a.post("/deals", {"lead_id": lid, "roles": [{"role": "full-stack-developer", "seats": 1}], "scope": "- Build X"}).get_json()["deal"]
+    assert d["status"] == "draft" and d["scope"] == "- Build X"
+    d = a.patch(f"/deals/{d['id']}", {"roles": [{"role": "full-stack-developer", "seats": 3}], "package": "growth",
+                                      "billing": "monthly"}).get_json()["deal"]
+    assert d["quote"]["seats"] == 3 and d["quote"]["discounts"][0]["label"].startswith("Team discount")
+    assert a.post(f"/deals/{d['id']}/send", {}).status_code == 400            # needs explicit confirm
+    s = a.post(f"/deals/{d['id']}/send", {"confirm": True}).get_json()
+    assert s["deal"]["status"] == "sent" and s["payment_url"]
+    assert a.patch(f"/deals/{d['id']}", {"scope": "x"}).status_code == 409    # no edits after sending
+    assert a.post(f"/deals/{d['id']}/paid").get_json()["deal"]["status"] == "paid"
+    assert a.get("/deals?status=paid").get_json()["items"][0]["first_payment"] > 0
+    assert a.get("/overview").get_json()["metrics"]["deals_won"] == 1
+
+
+# ---------------------------------------------------------------- reports / settings / notifications
+def test_reports(a):
+    seed(webapp.conn(), source="hiring")
+    r = a.get("/reports?days=30").get_json()
+    assert r["by_source"][0]["source"] == "hiring" and r["by_source"][0]["found"] == 1 and "Pipeline now" in r["daily_summary"]
+
+
+def test_settings_api(a):
+    s = a.get("/settings").get_json()
+    assert any(k["name"] == "RAZORPAY_KEY_SECRET" and k["secret"] for k in s["keys"])
+    a.put("/settings/keys", {"RAZORPAY_KEY_SECRET": "test-abcd12345678", "OWNER_EMAIL": "me@x.example"})
+    s = a.get("/settings").get_json()
+    k = next(k for k in s["keys"] if k["name"] == "RAZORPAY_KEY_SECRET")
+    assert k["is_set"] and k["value"] is None and "5678" in k["masked"]
+    assert "test-abcd12345678" not in json.dumps(s)
+    assert a.put("/settings/business", {"sending.daily_limit": "abc"}).status_code == 400
+    assert a.put("/settings/business", {"sending.daily_limit": 30, "hunter.maps.niches": "gym, spa"}).get_json()["ok"]
+    b = {f["path"]: f["value"] for f in a.get("/settings").get_json()["business"]}
+    assert b["sending.daily_limit"] == 30 and b["hunter.maps.niches"] == ["gym", "spa"]
+    assert a.post("/settings/password", {"current": "wrong", "new": "x" * 12}).status_code == 400
+    assert a.post("/settings/password", {"current": "api-test-password", "new": "a-new-long-pass"}).get_json()["ok"]
+    a.put("/settings/keys", {"clear": ["RAZORPAY_KEY_SECRET"]})
+    assert not next(k for k in a.get("/settings").get_json()["keys"] if k["name"] == "RAZORPAY_KEY_SECRET")["is_set"]
+
+
+def test_notifications(a):
+    c = webapp.conn()
+    lid = seed(c, status="interested")
+    db.log_event(c, lid, "reply:interested", "yes")
+    n = a.get("/notifications").get_json()
+    assert n["unread"] == 1 and n["items"][0]["company"] == "Acme Dental"
+    a.post("/notifications/read")
+    assert a.get("/notifications").get_json()["unread"] == 0

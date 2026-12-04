@@ -34,8 +34,7 @@ python -m salesagent stats | report | pause | resume | export leads.csv
 python -m pytest -q                  # tests (all network calls are mocked)
 ```
 SaaS plan: `docs/SAAS_ARCHITECTURE.md`, `docs/SAAS_ROADMAP.md` (M0 security done).
-```
-```
+
 Slash commands in `.claude/commands/` wrap these. Subagents are in `.claude/agents/`.
 
 ## Hard rules (owner) — never break these

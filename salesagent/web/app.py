@@ -91,8 +91,20 @@ def login_required(fn):
     return wrapper
 
 
+API_CSRF_EXEMPT = {"api.api_login", "api.api_logout"}
+
+
 @app.before_request
 def csrf_protect():
+    if request.blueprint == "api":
+        if request.method in ("GET", "HEAD", "OPTIONS") or request.endpoint in API_CSRF_EXEMPT:
+            if request.endpoint == "api.api_login" and not request.is_json:
+                abort(415)  # JSON only: a plain HTML form on another site cannot post here
+            return None
+        token = session.get("csrf")
+        if not token or not hmac.compare_digest(token, request.headers.get("X-CSRF-Token", "")):
+            return {"error": "csrf", "message": "Session expired - reload the page."}, 403
+        return None
     if request.method == "POST" and request.endpoint not in PUBLIC_ENDPOINTS:
         token = session.get("csrf")
         if not token or not hmac.compare_digest(token, request.form.get("csrf", "")):
@@ -394,9 +406,8 @@ def settings_password():
     return redirect(url_for("settings") + "#password")
 
 
-@app.post("/settings/test/<what>")
-@login_required
-def settings_test(what):
+def run_integration_test(what):
+    """Returns (ok, message)."""
     from .. import llm, mailer, net
     try:
         if what == "claude":
@@ -420,10 +431,19 @@ def settings_test(what):
             mode = "LIVE" if env("RAZORPAY_KEY_ID").startswith("rzp_live") else "TEST"
             msg = f"Razorpay keys work ({mode} mode)."
         else:
-            abort(404)
-        flash("✓ " + msg)
+            return False, f"unknown test {what}"
+        return True, msg
     except Exception as exc:
-        flash(f"✗ {what} test failed: {str(exc)[:200]}")
+        return False, f"{what} test failed: {str(exc)[:200]}"
+
+
+@app.post("/settings/test/<what>")
+@login_required
+def settings_test(what):
+    if what not in ("claude", "email", "inbox", "razorpay"):
+        abort(404)
+    ok, msg = run_integration_test(what)
+    flash(("✓ " if ok else "✗ ") + msg)
     return redirect(url_for("settings") + "#keys")
 
 
@@ -455,3 +475,8 @@ def proposal_page(token):
     d = deals.get_deal(conn(), row["id"])
     return render_template("proposal_public.html", deal=d, q=d["quote"], lead=db.get_lead(conn(), d["lead_id"]),
                            offer=cfg()["offer"])
+
+
+from .api import bp as api_bp  # noqa: E402  (registered last: it imports helpers from this module)
+
+app.register_blueprint(api_bp)
