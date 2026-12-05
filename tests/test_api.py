@@ -479,3 +479,21 @@ def test_add_email_to_bounced_lead_and_erase(a):
     assert a.post(f"/leads/{lid}/erase", {}).status_code == 400                         # needs confirm
     assert a.post(f"/leads/{lid}/erase", {"confirm": True}).get_json()["erased"] == 1
     assert a.get(f"/leads/{lid}").status_code == 404
+
+
+def test_mailbox_role_cold_or_hot_leads(a, monkeypatch):
+    from salesagent import deliverability
+    monkeypatch.setattr(deliverability, "_txt", lambda name: [])
+    box = a.post("/mailboxes", {"smtp_host": "smtp.gmail.com", "smtp_user": "rohit@hot.example", "smtp_password": "pw",
+                                "role": "replies"}).get_json()["mailbox"]
+    assert box["role"] == "replies"
+    assert a.post("/mailboxes", {"smtp_host": "smtp.gmail.com", "smtp_user": "x@hot.example", "smtp_password": "pw",
+                                 "role": "both"}).status_code == 400
+    assert a.patch(f"/mailboxes/{box['id']}", {"role": "cold"}).get_json()["mailbox"]["role"] == "cold"
+    main = next(m for m in a.get("/mailboxes").get_json()["items"] if m["is_main"])
+    assert main["role"] == "cold"
+    assert a.patch(f"/mailboxes/{main['id']}", {"role": "replies"}).get_json()["mailbox"]["role"] == "replies"
+    # editing other fields keeps the role
+    box = a.patch(f"/mailboxes/{box['id']}", {"role": "replies"}).get_json()["mailbox"]
+    box = a.patch(f"/mailboxes/{box['id']}", {"smtp_host": "smtp.gmail.com", "smtp_user": "rohit@hot.example", "label": "Hot"}).get_json()["mailbox"]
+    assert box["role"] == "replies" and box["label"] == "Hot"

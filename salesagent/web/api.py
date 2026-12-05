@@ -1252,7 +1252,7 @@ def _mailbox_out(row):
             "from_email": row["from_email"] or "", "smtp_host": (env("SMTP_HOST") if main else row["smtp_host"]) or "",
             "smtp_port": row["smtp_port"] or "", "smtp_user": (env("SMTP_USER") if main else row["smtp_user"]) or "",
             "imap_host": row["imap_host"] or "", "imap_port": row["imap_port"] or "", "daily_limit": row["daily_limit"],
-            "status": row["status"], "configured": bool(env("SMTP_HOST") and env("SMTP_USER")) if main else bool(row["smtp_host"] and row["smtp_password"]),
+            "status": row["status"], "role": mailboxes.role(row), "configured": bool(env("SMTP_HOST") and env("SMTP_USER")) if main else bool(row["smtp_host"] and row["smtp_password"]),
             "password_set": bool(row["smtp_password"]), "password_unreadable": bool(row["smtp_password"]) and _unreadable(row["smtp_password"]),
             "sent_today": mailboxes.sent_today(c, row), "cap_today": mailboxes.daily_cap(c, row, cfg()),
             "campaigns": mailboxes.used_by(c, row["id"]), "health": mailboxes.health(row),
@@ -1596,7 +1596,16 @@ def _clean_mailbox(data, old=None):
     if not m["smtp_password"]:
         raise ValueError("Enter the app password for this mailbox.")
     m["daily_limit"] = _num(data.get("daily_limit"), 1, 500)
+    m["role"] = _role(data.get("role"), old)
     return m
+
+
+def _role(v, old=None):
+    if v in (None, ""):
+        return mailboxes.role(old) if old is not None else "cold"
+    if v not in mailboxes.ROLES:
+        raise ValueError("Pick what this mailbox is for: cold emails or hot leads.")
+    return v
 
 
 @bp.get("/mailboxes")
@@ -1658,12 +1667,22 @@ def mailbox_update(mid):
     if row["is_main"]:
         if "label" in d:
             c.execute("UPDATE mailboxes SET label=?, updated_at=? WHERE id=?", (str(d["label"]).strip()[:80] or "Main mailbox", db.now(), mid))
-            c.commit()
+        if "role" in d:
+            try:
+                c.execute("UPDATE mailboxes SET role=?, updated_at=? WHERE id=?", (_role(d["role"], row), db.now(), mid))
+            except ValueError as exc:
+                return jsonify(error="bad_request", message=str(exc)), 400
+        c.commit()
         return jsonify(mailbox=_mailbox_out(mailboxes.get(c, mid)))
     if "status" in d and len(d) == 1:
         if d["status"] not in ("active", "paused"):
             return jsonify(error="bad_request"), 400
         c.execute("UPDATE mailboxes SET status=?, pause_reason=NULL, updated_at=? WHERE id=?", (d["status"], db.now(), mid))
+    elif "role" in d and len(d) == 1:
+        try:
+            c.execute("UPDATE mailboxes SET role=?, updated_at=? WHERE id=?", (_role(d["role"], row), db.now(), mid))
+        except ValueError as exc:
+            return jsonify(error="bad_request", message=str(exc)), 400
     else:
         try:
             m = _clean_mailbox(d, row)

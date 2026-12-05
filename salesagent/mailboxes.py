@@ -14,6 +14,8 @@ from .schedule import parse
 
 log = logging.getLogger(__name__)
 
+ROLES = ("cold", "replies")   # cold: sends cold emails. replies: answers hot leads (replies, proposals, payments), never cold
+
 FIELDS = ("label", "from_name", "from_email", "smtp_host", "smtp_port", "smtp_user", "smtp_password", "imap_host", "imap_port")
 
 
@@ -71,13 +73,36 @@ def creds(row, from_name=None):
             "smtp_user": row["smtp_user"], "smtp_password": password, "imap_host": row["imap_host"] or "", "imap_port": row["imap_port"] or "993"}
 
 
+def role(row):
+    try:
+        r = row["role"]
+    except (IndexError, KeyError):
+        r = None
+    return r if r in ROLES else "cold"
+
+
+def is_cold(row):
+    return row is not None and role(row) == "cold"
+
+
+def reply_mailbox(conn):
+    """The hot-leads mailbox set in Settings, Mailboxes (first active one with role 'replies'), or None."""
+    for row in conn.execute("SELECT * FROM mailboxes WHERE role='replies' AND status='active' ORDER BY is_main DESC, id").fetchall():
+        return row
+    return None
+
+
 def for_campaign(conn, camp):
-    """Active mailboxes this campaign sends from (the main mailbox when none are picked)."""
+    """Active cold-email mailboxes this campaign sends from (the main mailbox, or every cold mailbox, when none
+    are picked). Hot-leads mailboxes (role 'replies') never send cold emails."""
     ids = json.loads(camp["mailbox_ids"] or "[]") if camp is not None else []
-    rows = [r for r in (get(conn, i) for i in ids) if r and r["status"] == "active"]
+    rows = [r for r in (get(conn, i) for i in ids) if r and r["status"] == "active" and is_cold(r)]
     if not rows and not ids:
         m = get(conn, main_id(conn))
-        rows = [m] if m else []
+        if is_cold(m):
+            rows = [m]
+        else:
+            rows = [r for r in all_mailboxes(conn) if r["status"] == "active" and is_cold(r)]
     return rows
 
 
@@ -129,9 +154,16 @@ BOUNCE_DAYS = 7
 
 def health(row):
     try:
-        return json.loads(row["health"]) if row is not None and "health" in row.keys() and row["health"] else None
+        h = json.loads(row["health"]) if row is not None and "health" in row.keys() and row["health"] else None
     except (TypeError, ValueError):
         return None
+    if h and not is_cold(row) and h.get("summary"):
+        # a hot-leads mailbox sends no cold emails, so the cold cap doesn't apply - only the spam risk does
+        cap = f" Cold emails from this mailbox are held to {deliverability.LIMITED_CAP} a day until it's fixed."
+        if cap in h["summary"]:
+            h["summary"] = h["summary"].replace(cap, " Your replies may land in spam until it's fixed.")
+        h["limited"] = False
+    return h
 
 
 def smtp_host(row):
@@ -177,8 +209,8 @@ def auto_pause(conn, cfg, now=None):
     """Pause any mailbox bouncing more than BOUNCE_MAX_RATE of its recent cold emails, and tell the owner."""
     paused = []
     for row in all_mailboxes(conn):
-        if row["status"] != "active":
-            continue
+        if row["status"] != "active" or not is_cold(row):
+            continue   # a hot-leads mailbox sends no cold emails, so cold bounce rates don't apply
         sent, bounced = bounce_stats(conn, row, now)
         if sent >= BOUNCE_MIN_SENT and bounced / sent > BOUNCE_MAX_RATE:
             reason = f"{bounced} of {sent} cold emails bounced in {BOUNCE_DAYS} days ({bounced / sent:.0%})"

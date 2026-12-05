@@ -25,8 +25,10 @@ export type Payment = {
   stripe_webhook_set?: boolean; razorpay_webhook_set?: boolean; webhook_urls?: { stripe: string; razorpay: string };
 };
 
+export type MailboxRole = "cold" | "replies";
+
 export type Mailbox = {
-  id: number; is_main: boolean; label: string; address: string; from_name: string; from_email: string;
+  id: number; is_main: boolean; role: MailboxRole; label: string; address: string; from_name: string; from_email: string;
   smtp_host: string; smtp_port: string; smtp_user: string; imap_host: string; imap_port: string;
   daily_limit: number | null; status: "active" | "paused"; configured: boolean; password_set: boolean; password_unreadable: boolean;
   sent_today: number; cap_today: number; campaigns: { id: number; name: string }[];

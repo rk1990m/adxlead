@@ -127,11 +127,16 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
                 continue
         box = None
         warm_id = (lead_cfg.get("sending") or {}).get("reply_mailbox_id")
+        if not warm_id and use_boxes:
+            default_warm = mailboxes.reply_mailbox(conn)   # the hot-leads mailbox from Settings
+            warm_id = default_warm["id"] if default_warm is not None else None
         warm = mailboxes.get(conn, int(warm_id)) if (use_boxes and not cold and warm_id) else None
         if warm is not None and warm["status"] == "active":
             box = warm      # a person answered: the conversation continues from the main-domain mailbox
         elif use_boxes:
             box = mailboxes.get(conn, lead["mailbox_id"]) if lead["mailbox_id"] else None
+            if box is not None and cold and not mailboxes.is_cold(box):
+                box = None      # that mailbox became the hot-leads mailbox: cold emails pick another one
             if box is not None:
                 if cold and (box["status"] != "active" or room(box) <= 0):
                     continue

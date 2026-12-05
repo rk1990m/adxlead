@@ -257,8 +257,11 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
     topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   const show = (n: number) => step === n;
-  const boxes = data.mailboxes;
-  const chosenBoxes = f.mailbox_ids.length ? boxes.filter((b) => f.mailbox_ids.includes(b.id)) : boxes.filter((b) => b.is_main);
+  const boxes = data.mailboxes.filter((b) => b.role !== "replies");            // cold email mailboxes
+  const hotBoxes = data.mailboxes.filter((b) => b.role === "replies");
+  const defaultHot = hotBoxes.find((b) => b.status === "active") ?? null;
+  const defaultBoxes = boxes.some((b) => b.is_main) ? boxes.filter((b) => b.is_main) : boxes.filter((b) => b.status === "active");
+  const chosenBoxes = f.mailbox_ids.length ? boxes.filter((b) => f.mailbox_ids.includes(b.id)) : defaultBoxes;
 
   const items = f.price_list.filter((i) => i.name.trim()).length;
   const summary: { label: string; value: React.ReactNode; done: boolean; step: number }[] = [
@@ -482,15 +485,15 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
         </Panel>}
 
         {show(2) && <Panel title="Mailboxes" action={<Button type="button" size="sm" icon={<Plus className="size-3.5" />} onClick={() => setBoxOpen(true)}>Add a new mailbox</Button>}>
-          <p className="mb-4 max-w-[72ch] text-[13px] text-muted">Pick one or more. Cold emails are spread across them, each within its own daily limit; a lead always hears from the same mailbox. Mailboxes you add here are saved in Settings, Mailboxes for other campaigns too.</p>
+          <p className="mb-4 max-w-[72ch] text-[13px] text-muted">Cold email mailboxes: pick one or more. Cold emails are spread across them, each within its own daily limit; a lead always hears from the same mailbox. Mailboxes you add here are saved in Settings, Mailboxes for other campaigns too.</p>
           <ul className="divide-y divide-line rounded-[var(--radius-control)] border border-line">
             {boxes.map((b, n) => {
-              const on = f.mailbox_ids.length ? f.mailbox_ids.includes(b.id) : b.is_main;
+              const on = f.mailbox_ids.length ? f.mailbox_ids.includes(b.id) : defaultBoxes.some((m) => m.id === b.id);
               return (
                 <li key={b.id} className="flex items-center gap-3 px-3 py-2.5">
                   <input type="checkbox" id={`mb-${b.id}`} checked={on} className="size-4 accent-[var(--color-pine)]"
                     onChange={(e) => setF((x) => {
-                      const cur = x.mailbox_ids.length ? x.mailbox_ids : boxes.filter((m) => m.is_main).map((m) => m.id);
+                      const cur = x.mailbox_ids.length ? x.mailbox_ids : defaultBoxes.map((m) => m.id);
                       return { ...x, mailbox_ids: e.target.checked ? [...new Set([...cur, b.id])] : cur.filter((i) => i !== b.id) };
                     })} />
                   <label htmlFor={`mb-${b.id}`} className="min-w-0 flex-1 cursor-pointer">
@@ -506,21 +509,22 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
               );
             })}
           </ul>
-          {!chosenBoxes.length && <p className="mt-2 text-[13px] text-danger">Pick at least one mailbox, or this campaign can&apos;t send.</p>}
+          {!boxes.length && <p className="px-3 py-2.5 text-[13px] text-muted">No cold email mailbox yet. Add one to send cold emails.</p>}
+          {!chosenBoxes.length && <p className="mt-2 text-[13px] text-danger">Pick at least one cold email mailbox, or this campaign can&apos;t send.</p>}
           {chosenBoxes.some((b) => b.is_main) && (
             <div className="mt-4 max-w-md"><Field label="From name on the main mailbox" htmlFor="c-from" hint="What people see for this campaign, e.g. Asha from Rank Studio.">
               <Input id="c-from" value={f.from_name} onChange={set("from_name")} placeholder={main.sender_name || ""} /></Field></div>
           )}
           <div className="mt-4 max-w-xl">
-            <Field label="When someone replies, answer from" htmlFor="c-reply-box"
-              hint="Cold emails go from the mailboxes above. Replies, proposals and payment emails can come from your main address, e.g. rohit@cloudesk.work, in the same thread. That mailbox is never used for cold emails.">
+            <Field label="Hot leads email: when someone replies, answer from" htmlFor="c-reply-box"
+              hint="Replies, proposals and payment emails go from this address in the same thread. It never sends cold emails. Set your usual one once in Settings, Mailboxes, Hot leads email.">
               <Select id="c-reply-box" value={f.reply_mailbox_id} onChange={set("reply_mailbox_id")}>
-                <option value="">The same mailbox that sent the cold email</option>
-                {boxes.map((b) => <option key={b.id} value={String(b.id)}>#{b.id} {b.label || b.address}{f.mailbox_ids.includes(b.id) ? " (also sends cold emails here)" : ""}</option>)}
+                <option value="">{defaultHot ? `Hot leads email from Settings (${defaultHot.address || defaultHot.label})` : "The cold mailbox that first wrote to the lead"}</option>
+                {[...hotBoxes, ...boxes].filter((b) => b.id !== defaultHot?.id).map((b) => <option key={b.id} value={String(b.id)}>{b.label || b.address}{b.role === "replies" ? " (hot leads)" : f.mailbox_ids.includes(b.id) ? " (also ticked for cold emails)" : ""}</option>)}
               </Select>
             </Field>
             {f.reply_mailbox_id && f.mailbox_ids.includes(Number(f.reply_mailbox_id)) &&
-              <p className="mt-1 text-[12.5px] text-amber">This mailbox is also ticked for cold emails above. It will be kept for replies only.</p>}
+              <p className="mt-1 text-[12.5px] text-amber">This mailbox is also ticked for cold emails above. In this campaign it answers hot leads only.</p>}
           </div>
           <More label="Follow-up timing">
             <Row label="Days between follow-ups" hint="After email 1, follow-up 1 and follow-up 2. Empty: Settings.">
@@ -528,7 +532,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
             </Row>
           </More>
           <MailboxDialog open={boxOpen} onClose={() => setBoxOpen(false)}
-            onSaved={(m) => setF((x) => ({ ...x, mailbox_ids: [...new Set([...(x.mailbox_ids.length ? x.mailbox_ids : boxes.filter((b) => b.is_main).map((b) => b.id)), m.id])] }))} />
+            onSaved={(m) => m.role === "replies" ? undefined : setF((x) => ({ ...x, mailbox_ids: [...new Set([...(x.mailbox_ids.length ? x.mailbox_ids : defaultBoxes.map((b) => b.id)), m.id])] }))} />
         </Panel>}
 
         {show(2) && <Panel title="Autopilot or manual">

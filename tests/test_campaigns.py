@@ -341,3 +341,31 @@ def test_replies_go_from_the_warm_mailbox(conn, cfg, monkeypatch):
     mailer.send_due(conn, cfg, sender=lambda to, s, b, irt=None, mailbox=None, **kw: used.append(mailbox) or "<id>", sleep=lambda *_: None)
     assert used and used[0]["from_email"] == "rohit@cloudesk.example"
     assert db.get_lead(conn, lid)["mailbox_id"] == mailboxes.main_id(conn)      # cold mailbox stays the lead's own
+
+
+def test_hot_leads_mailbox_from_settings(conn, cfg, monkeypatch):
+    """A mailbox marked 'replies' in Settings answers hot leads for every campaign and never sends cold emails."""
+    from salesagent import crypto, mailboxes, mailer
+    c = campaigns.ensure_default(conn, cfg)
+    main = mailboxes.ensure_main(conn)
+    hot = conn.execute("INSERT INTO mailboxes (is_main, label, from_email, smtp_host, smtp_port, smtp_user, smtp_password, role, status, created_at, updated_at) "
+                       "VALUES (0, 'Hot leads', 'rohit@cloudesk.example', 'smtp.example.com', '587', 'rohit@cloudesk.example', ?, 'replies', 'active', ?, ?)",
+                       (crypto.encrypt("pw"), db.now(), db.now())).lastrowid
+    camp = campaigns.get(conn, c)
+    assert [b["id"] for b in mailboxes.for_campaign(conn, camp)] == [main]          # cold pool: main only
+    conn.execute("UPDATE campaigns SET mailbox_ids=? WHERE id=?", (f"[{main}, {hot}]", c))
+    conn.commit()
+    assert [b["id"] for b in mailboxes.for_campaign(conn, campaigns.get(conn, c))] == [main]   # even when picked
+    assert mailboxes.reply_mailbox(conn)["id"] == hot
+    lid = make_lead(conn, campaign_id=c)
+    db.update_lead(conn, lid, mailbox_id=main)
+    db.add_message(conn, lid, "reply", "Re: hi", "Thanks!", status="approved", in_reply_to="<x@them>")
+    used = []
+    monkeypatch.setattr(mailer.net, "check_mail_host", lambda *a, **k: None)
+    mailer.send_due(conn, cfg, sender=lambda to, s, b, irt=None, mailbox=None, **kw: used.append(mailbox) or "<id>", sleep=lambda *_: None)
+    assert used and used[0]["from_email"] == "rohit@cloudesk.example"
+    # main switched to hot-leads too: no cold mailbox is left, so cold emails have nowhere to go
+    conn.execute("UPDATE mailboxes SET role='replies' WHERE id=?", (main,))
+    conn.execute("UPDATE campaigns SET mailbox_ids='[]' WHERE id=?", (c,))
+    conn.commit()
+    assert mailboxes.for_campaign(conn, campaigns.get(conn, c)) == []

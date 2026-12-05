@@ -168,13 +168,27 @@ with sync_playwright() as p:
 
     # a shared mailbox from Settings
     page.goto(BASE + "/settings?tab=mailboxes")
-    page.get_by_role("button", name="Add mailbox").click()
+    page.get_by_role("button", name="Add cold mailbox").click()
     page.get_by_label("Login (email address)").fill(f"e2e{int(time.time())}@rank.example")
     page.get_by_role("textbox", name="App password").fill("app-pass-123")
     page.get_by_label("SMTP server").fill("smtp.rank.example")
     page.get_by_role("dialog").get_by_role("button", name="Add mailbox").click()
     expect(page.get_by_text("Any campaign can use it now.")).to_be_visible()
-    expect(page.get_by_text("#4")).to_be_visible()
+
+    # the hot leads email: replies, proposals and payments come from it, never cold emails
+    page.get_by_role("button", name="Add hot leads email").click()
+    expect(page.get_by_role("radio", name="Hot leads", exact=False)).to_be_checked()
+    expect(page.get_by_label("Cold emails per day")).to_have_count(0)
+    page.get_by_label("Login (email address)").fill(f"hot{int(time.time())}@rank.example")
+    page.get_by_role("textbox", name="App password").fill("app-pass-123")
+    page.get_by_label("SMTP server").fill("smtp.rank.example")
+    page.get_by_role("dialog").get_by_role("button", name="Add mailbox").click()
+    expect(page.get_by_text("Hot leads get answers from it now.")).to_be_visible()
+    expect(page.get_by_text("answers every campaign's hot leads", exact=False)).to_be_visible()
+    page.screenshot(path=str(OUT / "desktop-mailbox-roles.png"), full_page=True)
+    page.goto(BASE + "/campaigns/edit?id=2")
+    page.get_by_role("button", name="Sending", exact=False).first.click()
+    expect(page.get_by_label("Hot leads email: when someone replies, answer from")).to_contain_text("Hot leads email from Settings")
 
     page.goto(BASE + "/leads")
     page.get_by_role("combobox", name="Campaign").select_option(label="Test SEO Studio")
