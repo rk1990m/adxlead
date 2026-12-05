@@ -35,8 +35,15 @@ def _first_sent(conn, lead_id):
 
 def queue_step(conn, lead, step, cfg, now):
     cfg = campaigns.for_lead(conn, cfg, lead)
-    if step == 1 and plans.room(conn, "contacted_per_month", db.account_of(conn, lead), cfg) == 0:
+    account = db.account_of(conn, lead)
+    if step == 1 and plans.room(conn, "contacted_per_month", account, cfg) == 0:
         return False          # the plan's new leads for this month are used up; the lead waits for next month
+    rules = cfg.get("_plan") or {}
+    if rules.get("expired"):
+        return False          # the trial is over: nothing new goes out until they upgrade
+    done = plans.cold_sent(conn, account) if ("ai_emails" in rules or "auto_send" in rules) else 0
+    if "ai_emails" in rules and done >= rules["ai_emails"]:
+        cfg = {**cfg, "_no_ai": True}          # trial: after the first AI emails, the plain template
     subject, body, review = writer.write_reviewed(conn, lead, step, cfg, _previous_text(conn, lead["id"]))
     first = _first_sent(conn, lead["id"])
     kind = "first" if step == 1 else ("nurture" if step == 5 else "followup")
@@ -56,6 +63,9 @@ def queue_step(conn, lead, step, cfg, now):
     if status == "approved" and review and not review["ok"]:
         status = "draft"
         note = "Low quality score, please check. " + (note or "")
+    if status == "approved" and "auto_send" in rules and done >= rules["auto_send"]:
+        status = "draft"
+        note = f"Trial: the first {rules['auto_send']} emails went out automatically; approve each one from here. " + (note or "")
     when = next_send_time(cfg, lead_tz(cfg, lead), now)
     db.add_message(conn, lead["id"], kind, subject, body, status=status, step=step,
                    in_reply_to=in_reply_to, scheduled_at=iso(when), note=note,

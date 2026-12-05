@@ -107,7 +107,7 @@ def analyse(conn, lead, text, cfg):
     cfg = campaigns.for_lead(conn, cfg, lead)
     offer = cfg.get("offer", {})
     prices = pricing.price_summary_text() if campaigns.uses_cloudesk_pricing(cfg) else "Do not quote any prices."
-    if llm.available():
+    if llm.available() and not cfg.get("_no_ai_replies"):      # trial: replies are sorted by rules, you answer
         prompt = f"""You are {offer.get('sender_name')} from {offer.get('company')}, handling a prospect's reply.
 About us: {offer.get('one_liner')}
 Facts you may use (nothing else): {'; '.join(offer.get('proof_points', []))}. {prices}

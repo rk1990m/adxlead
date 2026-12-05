@@ -13,7 +13,7 @@ type Limits = { business_profiles: number | null; campaigns: number | null; mail
 type Overview = {
   accounts: { id: number; name: string; plan: string; plan_id: string; created_at: string; is_you: boolean; leads: number; mailboxes: number;
     usage: Partial<Record<keyof Limits, number>>; limits: Limits }[];
-  plans: { id: string; name: string; price_usd: number; for: string; limits: Limits }[];
+  plans: { id: string; name: string; price_usd: number; for: string; limits: Limits; features?: string[] }[];
   ai: { order: string[]; ready: boolean; writer: string | null; reviewer: string | null };
   platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string };
 };
@@ -99,17 +99,18 @@ export default function AdminPage() {
         <section aria-labelledby="pp-h" className="space-y-3">
           <div>
             <h2 id="pp-h" className="text-[15px] font-semibold">Plans</h2>
-            <p className="text-[13px] text-muted">What customers can buy. Prices and limits can be changed in the server config (saas.plans).</p>
+            <p className="text-[13px] text-muted">What customers can buy, and the free trial (not shown on the pricing page). Prices and limits of paid plans can be changed in the server config (saas.plans).</p>
           </div>
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
             {d.plans.map((p) => (
               <Panel key={p.id}>
-                <div className="flex items-baseline justify-between"><h3 className="text-[14px] font-semibold">{p.name}</h3><span className="num text-[15px] font-semibold">${p.price_usd}/mo</span></div>
+                <div className="flex items-baseline justify-between"><h3 className="text-[14px] font-semibold">{p.name}</h3><span className="num text-[15px] font-semibold">{p.price_usd ? `$${p.price_usd}/mo` : "Free"}</span></div>
                 <p className="mb-2 text-[12.5px] text-muted">{p.for}</p>
                 <ul className="space-y-0.5 text-[13px]">
+                  {p.id === "trial" ? (p.features || []).map((f) => <li key={f}>{f}</li>) : <>
                   <li>{lim(p.limits.contacted_per_month)} leads contacted a month</li>
                   <li>{lim(p.limits.business_profiles)} business{p.limits.business_profiles === 1 ? "" : "es"}, {lim(p.limits.campaigns)} campaign{p.limits.campaigns === 1 ? "" : "s"}</li>
-                  <li>{lim(p.limits.mailboxes)} sending mailbox{p.limits.mailboxes === 1 ? "" : "es"}</li>
+                  <li>{lim(p.limits.mailboxes)} sending mailbox{p.limits.mailboxes === 1 ? "" : "es"}</li></>}
                 </ul>
               </Panel>
             ))}

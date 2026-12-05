@@ -116,7 +116,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   pricing cloudesk) = developers: the audit is a hiring brief (roles + tech stack), score is signal strength +
   reachability (`auditor.score_need`), no website report or website criticism in emails.
 - Plans (`plans.py`, docs/PLANS.md): Starter/Growth/Agency limits on campaigns, mailboxes, business profiles and
-  new leads contacted per month; owner account (id 1, table `accounts`) unlimited.
+  new leads contacted per month; owner account (id 1, table `accounts`) unlimited. Trial (`plans.TRIAL`, docs/PLANS.md):
+  14 days, master-database leads only (max 100, never the owner's or busy companies), first 30 cold emails AI +
+  automatic then template + approval, no AI on replies or qualifying, 1 AI draft, 2 proposals, no bulk email,
+  nothing new after it ends. Applied through `plans.rules` -> `campaigns.with_plan` (`cfg["_plan"]`).
 - `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,
   pages fetched with `net.fetch_page`); AI target suggestions; price file parsing. Nothing is saved there.
 

@@ -10,7 +10,7 @@ How the limits were set (Dec 2026, see docs/PLANS.md):
 "Contacted lead" = a lead that got its first email this month. Finding, checking and skipping leads is not
 counted. The owner account (id 1) has no limits. Prices can be changed in config `saas.plans`.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 UNLIMITED = None
 
@@ -30,6 +30,17 @@ PLANS = [
      "features": ["5,000 new leads contacted a month", "Up to 10 businesses (one per client), 20 campaigns",
                   "10 sending mailboxes", "Team members", "Reports under your own name", "Everything in Growth"]},
 ]
+# Free trial: shows the product without AI costs or abuse risk. Only leads the master database already has (no
+# new searches), never the owner's leads or companies another account is talking to. The first 30 cold emails are
+# written by AI and go out automatically; after that emails use the plain template and each one waits for approval.
+# Replies are never answered automatically. One AI campaign draft. Bulk email off. Not shown on the pricing page.
+TRIAL = {"id": "trial", "name": "Trial", "price_usd": 0, "public": False, "for": "14 days to try AdxLead, free",
+         "limits": {"business_profiles": 1, "campaigns": 1, "mailboxes": 1, "contacted_per_month": 100},
+         "rules": {"days": 14, "leads": 100, "ai_emails": 30, "auto_send": 30, "ai_drafts": 1, "proposals": 2,
+                   "search": False, "ai_qualify": False, "ai_replies": False, "bulk": False, "keep_days": 30},
+         "features": ["14 days, free", "Up to 100 leads from AdxLead's database", "First 30 emails written by AI and sent automatically",
+                      "After that, you approve every email", "1 campaign, 1 sending mailbox", "You answer replies yourself",
+                      "Up to 2 proposals"]}
 OWNER = {"id": "owner", "name": "Owner", "price_usd": 0, "for": "", "features": [],
          "limits": {"business_profiles": UNLIMITED, "campaigns": UNLIMITED, "mailboxes": UNLIMITED, "contacted_per_month": UNLIMITED}}
 LABELS = {"business_profiles": "businesses", "campaigns": "campaigns", "mailboxes": "mailboxes",
@@ -55,6 +66,8 @@ def for_account(conn, account_id=1, cfg=None):
     plan_id = row["plan"] if row else ("owner" if account_id == 1 else "starter")
     if plan_id == "owner":
         return OWNER
+    if plan_id == "trial":
+        return TRIAL
     return next((p for p in all_plans(cfg) if p["id"] == plan_id), PLANS[0])
 
 
@@ -89,3 +102,55 @@ def room(conn, what, account_id=1, cfg=None):
     plan = for_account(conn, account_id, cfg)
     limit = plan["limits"].get(what)
     return None if limit is UNLIMITED else max(0, limit - usage(conn, account_id)[what])
+
+
+def trial_ends(conn, account_id):
+    """When this account's trial ends (None when it isn't on a trial)."""
+    row = conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+    if not row or row["plan"] != "trial":
+        return None
+    if "trial_ends_at" in row.keys() and row["trial_ends_at"]:
+        return datetime.fromisoformat(row["trial_ends_at"])
+    return datetime.fromisoformat(row["created_at"]) + timedelta(days=TRIAL["rules"]["days"])
+
+
+def rules(conn, account_id=1, cfg=None):
+    """What this account's plan allows beyond the counted limits. Empty for paid plans and the owner.
+    'expired' = the trial is over: nothing new is found or sent (replies still come in)."""
+    plan = for_account(conn, account_id, cfg)
+    r = dict(plan.get("rules") or {})
+    if plan["id"] == "trial":
+        end = trial_ends(conn, account_id)
+        r["ends_at"] = end.isoformat() if end else None
+        r["expired"] = bool(end and datetime.now(timezone.utc) >= end.astimezone(timezone.utc))
+    return r
+
+
+def cold_sent(conn, account_id):
+    """Cold emails this account has queued or sent (skipped ones don't count)."""
+    return conn.execute("SELECT COUNT(*) FROM messages m JOIN leads l ON l.id=m.lead_id JOIN campaigns c ON c.id=l.campaign_id "
+                        "WHERE c.account_id=? AND m.kind IN ('first','followup','nurture') AND m.status != 'skipped'",
+                        (account_id,)).fetchone()[0]
+
+
+def leads_total(conn, account_id):
+    return conn.execute("SELECT COUNT(*) FROM leads l JOIN campaigns c ON c.id=l.campaign_id WHERE c.account_id=?",
+                        (account_id,)).fetchone()[0]
+
+
+class NotInPlan(Exception):
+    """A clear, user-facing reason this plan doesn't include the action."""
+
+
+def use_ai_draft(conn, account_id, cfg=None):
+    """Count one AI campaign draft; raise NotInPlan when the plan's drafts are used up."""
+    limit = rules(conn, account_id, cfg).get("ai_drafts")
+    if limit is None:
+        return
+    key = f"ai_drafts:{account_id}"
+    used = int(conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()[0]
+               if conn.execute("SELECT 1 FROM settings WHERE key=?", (key,)).fetchone() else 0)
+    if used >= limit:
+        raise NotInPlan(f"Your trial includes {limit} AI draft. Fill the fields yourself, or upgrade to use AI again.")
+    conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(used + 1)))
+    conn.commit()

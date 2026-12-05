@@ -45,3 +45,19 @@ Limits live in `salesagent/plans.py` (`PLANS`); prices and texts can be changed 
 account (id 1) has no limits. Checks: creating a campaign or a mailbox, and queuing a first email (monthly count).
 
 Sources: Anthropic, OpenAI and Google pricing pages and price trackers, checked 5 December 2026.
+
+
+## Trial (free, 14 days, not on the pricing page)
+
+Shows the product without AI cost or abuse risk (`plans.TRIAL`, rules in `plans.rules`):
+
+- Leads: up to 100, only from the master database (no new searches). Never the owner's leads, never a company any
+  account is talking to right now (`hunter._trial_from_master`).
+- Emails: the first 30 cold emails are written by AI and go out automatically; after that the plain template is used
+  and every email waits for approval (`sequencer.queue_step`).
+- Replies: sorted by rules, never answered automatically, no AI (`campaigns.with_plan`, `closer.analyse`).
+- AI setup help: one "Draft with AI" in Who buys from you; website import and target suggestions are off.
+- 1 campaign, 1 mailbox, up to 2 proposals, no bulk email.
+- When it ends: nothing new is found or sent; replies still come in. Data is kept 30 days (`keep_days`) so an upgrade
+  continues where they stopped. (Deleting expired trial data comes with SaaS accounts.)
+- One trial per company / domain and a verified email: enforced at sign-up (SaaS accounts, next step).

@@ -3,7 +3,7 @@ import logging
 
 import copy
 
-from . import campaigns, db, master, net
+from . import campaigns, db, master, net, plans
 from .sources import SOURCES
 
 log = logging.getLogger(__name__)
@@ -15,7 +15,43 @@ def run(conn, cfg, only=None, campaign_id=None):
     camps = [c for c in campaigns.all_campaigns(conn) if c["status"] == "active" and (campaign_id is None or c["id"] == campaign_id)]
     if not camps:
         return _run_one(conn, cfg, only, None) if campaign_id is None and not campaigns.all_campaigns(conn) else 0
-    return sum(_run_one(conn, campaigns.merged(cfg, c), only, c["id"]) for c in camps)
+    total = 0
+    for c in camps:
+        r = plans.rules(conn, c["account_id"] or 1)
+        if r.get("expired"):
+            continue                      # trial over: nothing new is found
+        m = campaigns.merged(cfg, c)
+        total += _trial_from_master(conn, m, c, r) if r.get("search") is False else _run_one(conn, m, only, c["id"])
+    return total
+
+
+def _trial_from_master(conn, cfg, camp, r):
+    """Trial accounts don't search: they get companies the master database already has for their targets, up to the
+    trial's lead limit. Never the owner's leads, and never a company any account is talking to right now."""
+    from .sequencer import ACTIVE
+    room = max(0, int(r.get("leads", 100)) - plans.leads_total(conn, camp["account_id"]))
+    if not room:
+        return 0
+    h = cfg.get("hunter", {})
+    pairs = [(n, c) for c in (h.get("maps", {}).get("cities") or []) for n in (h.get("maps", {}).get("niches") or [])]
+    pairs += [(t, "") for t in (h.get("job_boards", {}).get("search_terms") or [])]
+    blocked = {row[0] for row in conn.execute(
+        f"SELECT l.company_id FROM leads l JOIN campaigns c ON c.id=l.campaign_id WHERE l.company_id IS NOT NULL "
+        f"AND (c.account_id=1 OR l.status IN ({','.join('?' * len(ACTIVE))}))", ACTIVE)}
+    n = 0
+    for keyword, place in pairs:
+        for co in master.companies_for(conn, keyword, place):
+            if n >= room:
+                return n
+            if co["id"] in blocked:
+                continue
+            row = master.lead_row(conn, co, niche=keyword, city=place or None)
+            row["campaign_id"] = camp["id"]
+            if db.add_lead(conn, keyword=keyword, location=place, **row):
+                n += 1
+                blocked.add(co["id"])
+    log.info("Hunter: trial campaign %s got %d leads from the master database", camp["id"], n)
+    return n
 
 
 def _from_master(conn, cfg, campaign_id):

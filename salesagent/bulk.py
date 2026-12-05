@@ -154,6 +154,9 @@ def add_lead(conn, lead, reason):
     email = (lead["email"] or "").strip().lower()
     if "@" not in email:
         raise BulkError("This lead has no email address.")
+    from . import plans
+    if plans.rules(conn, db.account_of(conn, lead)).get("bulk") is False:
+        raise BulkError("Bulk email isn't part of the trial. Upgrade to add people to your Mailchimp or Brevo list.")
     if not replied(conn, lead):
         raise BulkError("Only leads who replied to you can join your bulk email list. Leads you found and haven't heard from can't.")
     account = db.account_of(conn, lead)

@@ -225,7 +225,7 @@ CREATE TABLE IF NOT EXISTS master_searches (   -- when a source last scraped a k
 CREATE TABLE IF NOT EXISTS accounts (         -- SaaS accounts; 1 = the owner (no limits)
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
-    plan TEXT NOT NULL DEFAULT 'starter',      -- owner | starter | growth | agency (plans.py)
+    plan TEXT NOT NULL DEFAULT 'starter',      -- owner | trial | starter | growth | agency (plans.py)
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS business_profiles ( -- what a business sells and who buys it, filled once, used by its campaigns
@@ -373,7 +373,8 @@ def _migrate(conn):
     _add_column(conn, "mailboxes", "health", "TEXT")            # deliverability.check_domain() result (JSON)
     _add_column(conn, "mailboxes", "pause_reason", "TEXT")      # set when paused automatically (bounces)
     _add_column(conn, "mailboxes", "role", "TEXT DEFAULT 'cold'")  # cold = sends cold emails; replies = hot leads only
-    _add_column(conn, "leads", "reply_mailbox_id", "INTEGER")   # the hot leads mailbox that answers this lead (sticky)
+    _add_column(conn, "leads", "reply_mailbox_id", "INTEGER")
+    _add_column(conn, "accounts", "trial_ends_at", "TEXT")      # plan 'trial': when it ends (plans.trial_ends)   # the hot leads mailbox that answers this lead (sticky)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_messages_mailbox ON messages(mailbox_id, sent_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_leads_campaign ON leads(campaign_id, status)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_leads_domain ON leads(domain)")

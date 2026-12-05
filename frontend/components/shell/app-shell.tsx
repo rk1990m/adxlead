@@ -145,7 +145,11 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
         <div className="hidden items-center gap-2 border-l border-line pl-3 sm:flex">
           <div className="text-right leading-tight">
             <div className="text-[13px] font-medium">{me?.workspace?.name}</div>
-            <div className="text-[11px] text-muted">Owner plan · no limits</div>
+            <div className={cx("text-[11px]", me?.plan?.expired ? "text-danger" : "text-muted")}>
+              {!me?.plan ? "" : me.plan.id === "owner" ? "Owner plan, no limits"
+                : me.plan.id === "trial" ? (me.plan.expired ? "Trial ended. Upgrade to keep going" : `Trial, ${me.plan.trial_days_left} day${me.plan.trial_days_left === 1 ? "" : "s"} left`)
+                : `${me.plan.name} plan`}
+            </div>
           </div>
         </div>
         <button aria-label="Log out" title="Log out"

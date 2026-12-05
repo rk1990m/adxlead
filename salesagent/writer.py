@@ -213,7 +213,7 @@ def write_reviewed(conn, lead, step, cfg, previous=""):
     about = f"{lead['company']} ({lead['niche'] or lead['source']}, {lead['city'] or ''}); contact {lead['contact_name'] or 'unknown'}"
     kind = "first" if step == 1 else "followup"
     subject = body = review = None
-    if llm.available():
+    if llm.available() and not cfg.get("_no_ai"):     # _no_ai: the plan's AI emails are used up (trial)
         prompt = build_prompt(lead, audit, step, offer, cfg.get("sequence", {}).get("max_words", 120), previous, cloudesk,
                               cfg.get("playbook"))
         feedback = ""

@@ -117,6 +117,8 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
         lead_cfg = campaigns.for_lead(conn, cfg, lead)
         camp = camps.get(lead["campaign_id"] or campaigns.default_id(conn))
         cold = m["kind"] in WINDOWED
+        if cold and (lead_cfg.get("_plan") or {}).get("expired"):
+            continue          # trial over: queued cold emails wait; replies and proposals still go
         if cold:
             if camp is not None and camp["status"] != "active":
                 continue  # paused, stopped or not started: cold emails wait, replies and proposals still go

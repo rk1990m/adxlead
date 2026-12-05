@@ -72,6 +72,15 @@ def api_login_required(fn):
     return wrapper
 
 
+def _plan_info():
+    acct = int(session.get("account_id") or 1)
+    p, r = plans.for_account(conn(), acct, cfg()), plans.rules(conn(), acct, cfg())
+    days = None
+    if r.get("ends_at"):
+        days = max(0, (datetime.fromisoformat(r["ends_at"]) - datetime.now(timezone.utc)).days)
+    return {"id": p["id"], "name": p["name"], "trial_days_left": days, "expired": bool(r.get("expired"))}
+
+
 def is_admin():
     """The platform owner (account 1). Until SaaS accounts exist the one dashboard login is the owner."""
     return bool(session.get("user")) and int(session.get("account_id") or 1) == 1
@@ -160,7 +169,7 @@ def me():
                    csrf=session["csrf"], first_login=ss.FIRST_PASSWORD_FILE.exists(),
                    autopilot_paused=db.autopilot_paused(conn()) if signed_in else None,
                    workspace={"name": cfg()["offer"].get("company", "My workspace"), "kind": "owner"} if signed_in else None,
-                   is_admin=is_admin() if signed_in else False)
+                   is_admin=is_admin() if signed_in else False, plan=_plan_info() if signed_in else None)
 
 
 @bp.post("/auth/login")
@@ -1059,6 +1068,11 @@ def deals_list():
 def deal_create():
     data = body()
     lead = db.get_lead(conn(), int(data.get("lead_id", 0))) or abort(404)
+    acct = db.account_of(conn(), lead)
+    limit = plans.rules(conn(), acct, cfg()).get("proposals")
+    if limit is not None and conn().execute("SELECT COUNT(*) FROM deals d JOIN leads l ON l.id=d.lead_id JOIN campaigns c ON c.id=l.campaign_id "
+                                            "WHERE c.account_id=?", (acct,)).fetchone()[0] >= limit:
+        return jsonify(error="not_in_plan", message=f"Your trial includes {limit} proposals. Upgrade to send more."), 402
     try:
         a = _quote_args(data)
     except ValueError as exc:
@@ -1524,12 +1538,25 @@ def campaign_delete(cid):
     return jsonify(ok=True, moved=moved)
 
 
+def _account():
+    return int(session.get("account_id") or 1)
+
+
+def _trial_ai_only_draft():
+    """On the trial, AI setup help is the one campaign draft (Who buys from you); other AI helpers are off."""
+    if plans.rules(conn(), _account(), cfg()).get("ai_drafts") is not None:
+        return jsonify(error="not_in_plan", message="On the trial, use Draft with AI in Who buys from you, or fill this in yourself."), 402
+    return None
+
+
 @bp.post("/campaigns/import-website")
 @api_login_required
 def campaign_import_website():
     url = str(body().get("url") or "").strip()
     if not url:
         return jsonify(error="bad_request", message="Enter the website address."), 400
+    if (blocked := _trial_ai_only_draft()):
+        return blocked
     try:
         return jsonify(site_import.extract(url, cfg()))
     except site_import.ImportError_ as exc:
@@ -1550,6 +1577,10 @@ def profile_get():
 def campaign_playbook_draft():
     """Who buys from you: AI drafts the playbook from the business profile + website. Only unanswered
     questions come back. Nothing is saved here."""
+    try:
+        plans.use_ai_draft(conn(), _account(), cfg())
+    except plans.NotInPlan as exc:
+        return jsonify(error="not_in_plan", message=str(exc)), 402
     d = body()
     prof = playbook.clean_profile({**(_profile(conn()) or {}), **{k: v for k, v in (d.get("profile") or {}).items() if v}})
     site_text = ""
@@ -1566,6 +1597,8 @@ def campaign_playbook_draft():
 @bp.post("/campaigns/suggest-targets")
 @api_login_required
 def campaign_suggest_targets():
+    if (blocked := _trial_ai_only_draft()):
+        return blocked
     d = body()
     try:
         return jsonify(site_import.suggest_targets(str(d.get("one_liner") or "")[:1500], str(d.get("ideal_customer") or "")[:1500],
@@ -1877,7 +1910,7 @@ def admin_overview():
     order = llm.order()
     server = [env("SERVER_PUBLIC_IP")] if net.ip_allowed(env("SERVER_PUBLIC_IP") or "") else _ips(request.host.split(":")[0])
     return jsonify(
-        accounts=accounts, plans=plans.all_plans(conf),
+        accounts=accounts, plans=[plans.TRIAL] + list(plans.all_plans(conf)),
         ai={"order": order, "ready": bool(order), "writer": order[0] if order else None, "reviewer": llm.review_provider() if order else None},
         platform={"server_ips": server, "scraper_concurrency": ((conf.get("hunter") or {}).get("maps") or {}).get("scraper", {}).get("concurrency"),
                   "last_find": db.get_setting(c, "last_run:find"), "last_work": db.get_setting(c, "last_run:work"),

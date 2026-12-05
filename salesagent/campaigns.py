@@ -212,6 +212,21 @@ def for_lead(conn, cfg, lead):
     base = cfg.get("_base", cfg)
     out = merged(base, camp)
     out["_base"] = base
+    return with_plan(conn, out, camp)
+
+
+def with_plan(conn, out, camp):
+    """Apply the account's plan rules to a campaign's settings (the trial runs without AI on leads and replies)."""
+    from . import plans
+    r = plans.rules(conn, camp["account_id"] if "account_id" in camp.keys() and camp["account_id"] else 1)
+    out["_plan"] = r
+    if r.get("ai_qualify") is False:
+        out.setdefault("qualifier", {})["use_claude"] = False
+    if "auto_send" in r:
+        out.setdefault("quality", {})["approve_first"] = 0     # trial: its first emails go out by themselves
+    if r.get("ai_replies") is False:
+        out.setdefault("closer", {})["auto_reply"] = False
+        out["_no_ai_replies"] = True
     return out
 
 
