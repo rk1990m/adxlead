@@ -182,9 +182,11 @@ def test_unsubscribe_stops_that_account_only(conn, cfg):
     assert db.get_lead(conn, leads["a2"])["status"] == "unsubscribed"      # all campaigns of that account
     assert db.get_lead(conn, leads["b1"])["status"] == "in_sequence"       # the other account continues
     assert db.is_suppressed(conn, "info@cust-a.example", 1)
-    assert db.is_suppressed(conn, "ceo@cust-a.example", 1) is False         # unknown address: not linked yet
-    master.add_email(conn, db.get_lead(conn, leads["a1"])["company_id"], "ceo@cust-a.example")
-    assert db.is_suppressed(conn, "ceo@cust-a.example", 1)                  # same company: stopped too
+    co = db.get_lead(conn, leads["a1"])["company_id"]
+    master.add_email(conn, co, "contact@cust-a.example")
+    master.add_email(conn, co, "ceo@cust-a.example")
+    assert db.is_suppressed(conn, "contact@cust-a.example", 1)              # another shared inbox: stopped
+    assert not db.is_suppressed(conn, "ceo@cust-a.example", 1)              # a named person: not stopped
     assert not db.is_suppressed(conn, "info@cust-a.example", 2)
     assert conn.execute("SELECT COUNT(*) FROM master_emails WHERE status='invalid'").fetchone()[0] == 0   # master untouched
 
@@ -249,4 +251,28 @@ def test_ceo_writes_back_after_info_unsubscribed(conn, cfg, monkeypatch):
     assert not db.is_suppressed(conn, "ceo@cust-a.example", 1)                    # the CEO can be answered
     assert db.is_suppressed(conn, "info@cust-a.example", 1)                       # info@ stays blocked
     master.add_email(conn, lead["company_id"], "hr@cust-a.example")
-    assert db.is_suppressed(conn, "hr@cust-a.example", 1)                         # rest of the company stays blocked
+    assert db.is_suppressed(conn, "hr@cust-a.example", 1)                         # other shared inboxes stay blocked
+
+
+def test_named_people_are_not_blocked_by_info(conn, cfg):
+    leads = two_accounts(conn, cfg)
+    co = db.get_lead(conn, leads["a1"])["company_id"]
+    master.add_email(conn, co, "ceo@cust-a.example")
+    optout.unsubscribe(conn, db.get_lead(conn, leads["a1"]), "link")       # info@ says stop
+    assert db.get_lead(conn, leads["a1"])["status"] == "unsubscribed"     # that lead stops
+    other = db.get_lead(conn, leads["a2"])                                 # same account, other offer
+    assert other["email"] == "ceo@cust-a.example" and other["status"] == "ready"
+    assert db.get_lead(conn, leads["b1"])["email"] == "info@cust-a.example"   # other account untouched
+
+
+def test_person_opt_out_blocks_only_that_person(conn, cfg):
+    c = campaigns.ensure_default(conn, cfg)
+    lid = db.add_lead(conn, source="maps", company="Cust B", domain="cust-b.example", email="rohit@cust-b.example", campaign_id=c)
+    co = db.get_lead(conn, lid)["company_id"]
+    master.add_email(conn, co, "info@cust-b.example")
+    master.add_email(conn, co, "priya@cust-b.example")
+    optout.unsubscribe(conn, db.get_lead(conn, lid), "reply")
+    assert db.is_suppressed(conn, "rohit@cust-b.example", 1)
+    assert not db.is_suppressed(conn, "info@cust-b.example", 1)
+    assert not db.is_suppressed(conn, "priya@cust-b.example", 1)
+    assert optout.is_role("Info@x.com") and optout.is_role("customer-service@x.com") and not optout.is_role("ceo@x.com")

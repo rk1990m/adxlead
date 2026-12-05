@@ -58,8 +58,9 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   one cold sequence at a time (`sequencer.busy_elsewhere`). No global unsubscribe block in the master.
 - Unsubscribe (`optout.py`): per account (`campaigns.account_id`, 1 = owner until SaaS accounts). Link `/u/<token>`
   (HMAC token, GET = confirm page, POST = unsubscribe, also RFC 8058 one-click from Gmail/Yahoo), reply
-  "unsubscribe", or owner marking it - all stop every campaign of that account for that address and its company.
-  Other accounts keep going. `db.is_suppressed(conn, email, account_id)` also blocks master-invalid addresses.
+  "unsubscribe", or owner marking it - all stop every campaign of that account for that address. A shared inbox
+  (info@, contact@... `optout.is_role`) also stops the company's other shared inboxes; named people (ceo@, rohit@)
+  are only stopped by their own opt-out, and the account's other campaigns move to them. Other accounts keep going. `db.is_suppressed(conn, email, account_id)` also blocks master-invalid addresses.
   If someone at that company writes back themselves (e.g. CEO after info@ opted out), only that address is
   allowed again (`db.allow`) and the reply always waits for the owner; the rest of the company stays blocked.
 - `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,

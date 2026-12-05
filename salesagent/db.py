@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS suppression (   -- per account: who must not get this account's emails
     account_id INTEGER NOT NULL DEFAULT 1,   -- the AdxLead account (1 = owner until SaaS accounts exist)
     email TEXT NOT NULL,
-    company_id INTEGER,                      -- set on unsubscribe: the whole company is stopped for this account
+    company_id INTEGER,                      -- set when a shared inbox opted out: the company's shared inboxes stop
     campaign_id INTEGER,                     -- the campaign they opted out from (for stats)
     reason TEXT,
     allowed INTEGER NOT NULL DEFAULT 0,      -- 1 = this person wrote back on their own after a company-wide opt-out
@@ -434,8 +434,8 @@ def account_of(conn, lead):
 
 
 def is_suppressed(conn, email, account_id=1):
-    """True if this account must not email the address: it (or its company) unsubscribed from this account,
-    or the address bounced for anyone (invalid in the master database)."""
+    """True if this account must not email the address: it unsubscribed from this account (or, for a shared
+    inbox like info@, another shared inbox of the company did), or it bounced for anyone (master: invalid)."""
     if not email:
         return False
     email = email.lower()
@@ -443,12 +443,15 @@ def is_suppressed(conn, email, account_id=1):
         return True
     if conn.execute("SELECT 1 FROM suppression WHERE account_id=? AND email=? AND allowed=1", (account_id, email)).fetchone():
         return False     # wrote back themselves after their company opted out
-    row = conn.execute(
-        "SELECT 1 FROM suppression WHERE account_id=? AND allowed=0 AND (email=? OR company_id IN "
-        "(SELECT company_id FROM master_emails WHERE email=? AND company_id IS NOT NULL)) "
-        "UNION ALL SELECT 1 FROM master_emails WHERE email=? AND status='invalid' LIMIT 1",
-        (account_id, email, email, email)).fetchone()
-    return row is not None
+    if conn.execute("SELECT 1 FROM suppression WHERE account_id=? AND allowed=0 AND email=?", (account_id, email)).fetchone():
+        return True
+    from .optout import is_role
+    if not is_role(email):
+        return False     # a named person is only blocked by their own opt-out
+    # a shared inbox of a company whose shared inbox opted out (suppression.company_id is set only then)
+    return conn.execute("SELECT 1 FROM suppression WHERE account_id=? AND allowed=0 AND company_id IN "
+                        "(SELECT company_id FROM master_emails WHERE email=? AND company_id IS NOT NULL)",
+                        (account_id, email)).fetchone() is not None
 
 
 def suppress(conn, email, reason, account_id=1, company_id=None, campaign_id=None):

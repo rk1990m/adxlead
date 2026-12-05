@@ -16,10 +16,10 @@
   <p class="lede">It may be incomplete. Reply "unsubscribe" to the email and you won't hear from the sender again.</p>
 {% elif state == 'done' or done %}
   <h1>You're unsubscribed</h1>
-  <p class="lede">You won't get any more emails from {{ sender }}. This applies to every address at your company.</p>
+  <p class="lede">You won't get any more emails from {{ sender }} at this address.</p>
 {% else %}
   <h1>Stop emails from {{ sender }}?</h1>
-  <p class="lede">You won't get any more emails from {{ sender }}, about this or anything else. This applies to every address at your company.</p>
+  <p class="lede">You won't get any more emails from {{ sender }} at this address, about this or anything else.</p>
   <form method="post" action="/u/{{ token }}"><button type="submit">Unsubscribe</button></form>
 {% endif %}
 </div></div>
