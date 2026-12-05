@@ -21,15 +21,6 @@
       "sha256": "515605fc82123016befe4443ec11fc383982d9d14d78dd0b53e2705ede78a8c4"
     },
     {
-      "id": "markdown",
-      "path": "markdown-delivery.md",
-      "title": "Public Markdown and llms.txt",
-      "status": "provisional",
-      "owner": "seo-technical + seo-sitemap",
-      "outcome": "33 pages exported locally; live delivery pending deploy",
-      "sha256": "9d0418fdb04aa94da5c07a8b78ea1ea19b327bf20ab416ed83a6dd2949e5e7e2"
-    },
-    {
       "id": "summary",
       "path": "delivery-summary.md",
       "title": "Delivery summary",
@@ -37,6 +28,15 @@
       "owner": "seo router",
       "outcome": "Consolidated outcome and next steps",
       "sha256": "e18533982c956fa9d4b2182d1838fcdd0a7482e25ce33ccc712a438f3ce9aefd"
+    },
+    {
+      "id": "markdown",
+      "path": "markdown-delivery.md",
+      "title": "Public Markdown and llms.txt",
+      "status": "completed",
+      "owner": "seo-technical + seo-sitemap",
+      "outcome": "33 pages live, MIME and canonical header verified",
+      "sha256": "6e604c7b82f1226288e1e3b1f74dcce6b6720e46070395ecd9332f6edf7698f2"
     }
   ]
 }

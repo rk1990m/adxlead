@@ -1,6 +1,6 @@
 # Public Markdown, llms.txt and sitemap.md
 
-Status: implemented locally (validated by tests and a local server); not yet delivered live. Owner: technical + sitemap lanes.
+Status: delivered and verified live on 2026-12-06 (see the end of this note). Owner: technical + sitemap lanes.
 Maintenance owner: the deploy script (regenerated on every `deploy/update.sh` run). Date: 2026-12-06.
 
 ## What exists
@@ -28,3 +28,10 @@ unsubscribe and payment pages (private, per lead).
 - Live verification (MIME on the real host, no SPA fallback, CDN) is pending deploy; it is not claimed here.
 
 These files are a publisher convention. They don't grant crawl permission and don't show that any AI engine reads or cites them.
+
+## Live delivery (2026-12-06)
+After HTTPS was fixed and `deploy/update.sh` ran on the server (log: "Markdown: 33 pages, llms.txt, sitemap.md and topic maps"):
+- `https://adxlead.com/llms.txt` → `Content-Type: text/plain; charset=utf-8`
+- `https://adxlead.com/features.md` → `Content-Type: text/markdown; charset=utf-8`, `Link: <https://adxlead.com/features>; rel="canonical"`
+- External fetch of `/llms.txt` returned the guide with 15 links.
+`http://adxlead.com` → 301 to HTTPS; `https://adxlead.com` → 200. Remaining: Search Console property and sitemap submission (owner).
