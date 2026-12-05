@@ -5,10 +5,10 @@
 <div class="grid2">
 <div class="card">
   <p><b>Why they're a lead:</b> {{ lead.signal or '–' }}
-    {% if lead.signal_url %}<a href="{{ lead.signal_url }}" target="_blank" rel="noopener noreferrer">source</a>{% endif %}</p>
+    {% if lead.signal_url %}<a href="{{ lead.signal_url|href }}" target="_blank" rel="noopener noreferrer">source</a>{% endif %}</p>
   <p class="mut">Qualifier: {{ lead.fit_reason or '–' }}</p>
   <p class="mut">Source {{ lead.source }} · Score {{ lead.score if lead.score is not none else '–' }} · Email step {{ lead.seq_step }}
-    · Website {% if lead.website %}<a href="{{ lead.website }}" target="_blank" rel="noopener noreferrer">{{ lead.domain }}</a>{% else %}none{% endif %}
+    · Website {% if lead.website %}<a href="{{ lead.website|href }}" target="_blank" rel="noopener noreferrer">{{ lead.domain }}</a>{% else %}none{% endif %}
     · {{ lead.city or '' }} {{ lead.country or '' }}</p>
   {% if lead.audit_token %}<p class="mut">Audit report: <a href="{{ url_for('audit_page', token=lead.audit_token) }}" target="_blank" rel="noopener">open</a> · opened by prospect {{ lead.audit_views }}×</p>{% endif %}
   <form method="post" action="{{ url_for('lead_update', lead_id=lead.id) }}">
@@ -49,7 +49,7 @@
      previous <s>${{ '{:,.2f}'.format(d.quote.previous_total) }}</s> → <b>${{ '{:,.2f}'.format(d.quote.first_payment) }}</b> first payment</p>
   <ul class="issues">{% for x in d.quote.discounts %}<li>{{ x.label }}: -{{ x.percent }}% (${{ '{:,.2f}'.format(x.amount) }}, {{ x.applies }})</li>{% endfor %}</ul>
   <pre class="mut">{{ d.scope }}</pre>
-  {% if d.payment_url %}<p class="mut">Payment link: <a href="{{ d.payment_url }}" target="_blank" rel="noopener noreferrer">{{ d.payment_url }}</a></p>{% endif %}
+  {% if d.payment_url %}<p class="mut">Payment link: <a href="{{ d.payment_url|href }}" target="_blank" rel="noopener noreferrer">{{ d.payment_url }}</a></p>{% endif %}
   <div class="row">
     {% if d.status == 'draft' %}
     <form method="post" action="{{ url_for('deal_send', deal_id=d.id) }}"><input type="hidden" name="csrf" value="{{ csrf }}">

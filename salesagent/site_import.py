@@ -146,13 +146,21 @@ def parse_price_file(filename, data):
             raise ImportError_("That Excel file can't be read. Save it as .xlsx and try again.")
         ws = wb.worksheets[0]
         it = ws.iter_rows(values_only=True)
-        header = [str(c or "").strip().lower() for c in next(it, [])]
-        rows = [dict(zip(header, r)) for r in it if any(v not in (None, "") for v in r)][:500]
+        header = [str(c or "").strip().lower() for c in next(it, [])][:50]
+        rows = []
+        for i, r in enumerate(it):                 # stop early: a tiny .xlsx can claim millions of rows
+            if i >= 5000 or len(rows) >= 500:
+                break
+            r = r[:50]
+            if any(v not in (None, "") for v in r):
+                rows.append(dict(zip(header, r)))
+        wb.close()
     elif name.endswith((".csv", ".txt")):
         import csv
         import io
         reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig", "replace")))
-        rows = [{(k or "").strip().lower(): v for k, v in r.items()} for r in reader][:500]
+        import itertools
+        rows = [{(k or "").strip().lower(): v for k, v in list(r.items())[:50]} for r in itertools.islice(reader, 500)]
     else:
         raise ImportError_("Upload an Excel (.xlsx) or CSV file.")
     alias = {"name": ("name", "item", "service", "product", "plan", "package", "title"),

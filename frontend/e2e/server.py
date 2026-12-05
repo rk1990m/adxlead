@@ -23,7 +23,12 @@ from cryptography.fernet import Fernet  # noqa: E402
 
 os.environ["ADXLEAD_MASTER_KEY"] = Fernet.generate_key().decode()
 
-from salesagent import campaigns, db, notify, pricing  # noqa: E402
+from salesagent import campaigns, db, net, notify, pricing  # noqa: E402
+
+# Throwaway test servers use made-up *.example mail hosts: resolve them to a public documentation address
+# so the "mail server must be public" check passes without real DNS.
+_real_resolve = net.resolve
+net.resolve = lambda h: {"93.184.216.34"} if h.endswith(".example") else _real_resolve(h)
 from salesagent.web import app as webapp  # noqa: E402
 
 notify.owner = lambda *a, **k: True

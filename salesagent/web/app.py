@@ -14,20 +14,22 @@ from functools import wraps
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from .. import campaigns, cli, db, deals, mailboxes, optout, webhooks, payments, pricing
+from .. import campaigns, net, cli, db, deals, mailboxes, optout, webhooks, payments, pricing
 from .. import settings_store as ss
 from ..config import env, load_config
 
 app = Flask(__name__)
 log = logging.getLogger(__name__)
 app.secret_key = secrets.token_hex(32)  # replaced by the saved secret on first request
-app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", MAX_CONTENT_LENGTH=6 * 1024 * 1024,
                   PERMANENT_SESSION_LIFETIME=timedelta(hours=12))
 # gunicorn only listens on 127.0.0.1 behind nginx, so the one proxy hop is trusted
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 
 # Login throttling: 5 failed attempts per IP (or per user name) in 15 minutes -> 15 minute lockout
 MAX_FAILS, WINDOW = 5, 15 * 60
+USER_MAX_FAILS = 50          # many IPs guessing one user name: slow them down without letting one attacker lock the owner out
+MAX_TRACKED = 10000
 _fails = defaultdict(deque)
 
 PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static", "unsubscribe_page", "payment_webhook"}
@@ -72,19 +74,32 @@ def _password_version():
     return hashlib.sha256(h.encode()).hexdigest()[:16]
 
 
+def login_keys(ip, name):
+    """IP alone, IP + user, and the user name alone (with a much higher limit)."""
+    name = (name or "").lower()[:100]
+    return (f"ip:{ip}", f"ipuser:{ip}:{name}", f"user:{name}")
+
+
 def _locked(*keys):
     now = time.monotonic()
     for k in keys:
-        q = _fails[k]
+        q = _fails.get(k)
+        if not q:
+            continue
         while q and now - q[0] > WINDOW:
             q.popleft()
-        if len(q) >= MAX_FAILS:
+        if len(q) >= (USER_MAX_FAILS if k.startswith("user:") else MAX_FAILS):
             return True
     return False
 
 
 def _record_fail(*keys):
     now = time.monotonic()
+    if len(_fails) > MAX_TRACKED:          # random user names must not fill the memory
+        for k in [k for k, q in _fails.items() if not q or now - q[-1] > WINDOW]:
+            _fails.pop(k, None)
+        if len(_fails) > MAX_TRACKED:
+            _fails.clear()
     for k in keys:
         _fails[k].append(now)
 
@@ -135,9 +150,24 @@ def headers(resp):
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+    resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    resp.headers.setdefault("Content-Security-Policy", CSP)
     if request.is_secure:
-        resp.headers["Strict-Transport-Security"] = "max-age=31536000"
+        resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if request.path.startswith(("/api/", "/classic/")) and resp.mimetype == "application/json":
+        resp.headers.setdefault("Cache-Control", "no-store")
     return resp
+
+
+# The app is a static export with small inline boot scripts, so scripts need 'unsafe-inline'; everything is
+# still limited to this site: no outside scripts, no data sent to other hosts, no framing.
+CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+       "img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
+       "base-uri 'self'; form-action 'self'; object-src 'none'")
+
+
+app.jinja_env.filters["href"] = net.safe_href
 
 
 @app.context_processor
@@ -153,11 +183,11 @@ def inject():
 def login():
     if request.method == "POST":
         name = request.form.get("user", "")[:100]
-        keys = (f"ip:{request.remote_addr}", f"user:{name.lower()}")
+        keys = login_keys(request.remote_addr, name)
         if _locked(*keys):
             flash("Too many failed attempts. Try again in 15 minutes.")
             return render_template("login.html", first_login=ss.FIRST_PASSWORD_FILE.exists()), 429
-        user_ok = hmac.compare_digest(name, env("DASHBOARD_USER", "admin"))
+        user_ok = hmac.compare_digest(name.encode(), env("DASHBOARD_USER", "admin").encode())
         pw_ok = ss.check_password(conn(), request.form.get("password", ""))
         if not (user_ok and pw_ok):
             _record_fail(*keys)
@@ -472,8 +502,12 @@ def _count_view(table, col_id, token_col, token):
     row = c.execute(f"SELECT * FROM {table} WHERE {token_col}=?", (token,)).fetchone()
     if not row:
         abort(404)
-    if session.get(f"seen-{table}-{token}") != str(date.today()) and not session.get("user"):
-        session[f"seen-{table}-{token}"] = str(date.today())
+    seen = session.get("seen") if isinstance(session.get("seen"), dict) else {}
+    key = f"{table[0]}{row['id']}"
+    if seen.get(key) != str(date.today()) and not session.get("user"):
+        seen = dict(list(seen.items())[-19:])          # keep the cookie small
+        seen[key] = str(date.today())
+        session["seen"] = seen
         views_col = "audit_views" if table == "leads" else "views"
         c.execute(f"UPDATE {table} SET {views_col}={views_col}+1 WHERE id=?", (row["id"],))
         c.commit()
@@ -526,6 +560,9 @@ def unsubscribe_page(token):
 
 @app.route("/proposal/<token>")
 def proposal_page(token):
+    draft = conn().execute("SELECT status FROM deals WHERE token=?", (token,)).fetchone()
+    if draft and draft["status"] == "draft" and not session.get("user"):
+        abort(404)          # not sent yet: only the owner can preview it
     row = _count_view("deals", "id", "token", token)
     d = deals.get_deal(conn(), row["id"])
     lead = db.get_lead(conn(), d["lead_id"])

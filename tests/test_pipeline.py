@@ -184,8 +184,11 @@ def test_unsubscribe_and_not_now_and_bounce_and_calendly(conn, cfg):
     assert db.get_lead(conn, b)["status"] == "nurture"
 
     c = make_lead(conn, status="in_sequence", company="Gone", email="x@gone.com", domain="gone.com")
+    db.add_message(conn, c, "first", "hi", "b", status="sent", step=1)
+    conn.execute("UPDATE messages SET sent_at=? WHERE lead_id=?", (db.now(), c))
     bounce = {"from": "mailer-daemon@googlemail.com", "subject": "Delivery Status Notification (Failure)",
-              "message_id": "<b@x>", "in_reply_to": "", "body": "", "raw_body": "Final-Recipient: rfc822; x@gone.com"}
+              "message_id": "<b@x>", "in_reply_to": "", "body": "",
+              "raw_body": "Final-Recipient: rfc822; x@gone.com\nStatus: 5.1.1"}
     assert closer.process(conn, bounce, cfg) == "bounce"
     assert db.get_lead(conn, c)["status"] == "bounced" and db.is_suppressed(conn, "x@gone.com")
     assert closer.process(conn, bounce, cfg) is None  # not processed twice

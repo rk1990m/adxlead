@@ -80,3 +80,9 @@ export const ISSUE_GROUP: Record<string, string> = {
   no_title: "SEO", no_meta_description: "SEO", no_h1: "SEO", images_no_alt: "SEO",
   outdated_copyright: "Content", no_contact_form: "Content", unreachable: "Availability", no_website: "Availability",
 };
+
+/** Only http(s) and mailto links go into href; javascript:, data: and junk from scraped data become "#". */
+export function safeHref(url: string | null | undefined) {
+  const u = (url || "").trim();
+  return /^(https?:\/\/|mailto:)/i.test(u) ? u : "#";
+}

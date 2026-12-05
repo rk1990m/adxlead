@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 
-from . import campaigns, db, mailboxes, master, optout
+from . import campaigns, db, mailboxes, master, net, optout
 from .config import env
 from .schedule import in_window, iso, lead_tz, next_send_time, parse
 
@@ -23,7 +23,9 @@ WINDOWED = ("first", "followup", "nurture")  # only these wait for the prospect'
 def _smtp(mailbox):
     """(host, port, user, password) - the campaign's own server if it has one, else the main mailbox."""
     if mailbox and mailbox.get("own_server"):
-        return mailbox["smtp_host"], int(mailbox.get("smtp_port") or 587), mailbox["smtp_user"], mailbox.get("smtp_password", "")
+        host, port = mailbox["smtp_host"], int(mailbox.get("smtp_port") or 587)
+        net.check_mail_host(host, port, "smtp")
+        return host, port, mailbox["smtp_user"], mailbox.get("smtp_password", "")
     return env("SMTP_HOST"), int(env("SMTP_PORT", "587")), env("SMTP_USER"), env("SMTP_PASSWORD")
 
 
@@ -198,6 +200,7 @@ def fetch_inbox(days=14, mailbox=None):
     if mailbox and mailbox.get("own_server"):
         host, port = mailbox.get("imap_host") or mailbox["smtp_host"].replace("smtp.", "imap.", 1), int(mailbox.get("imap_port") or 993)
         user, password = mailbox["smtp_user"], mailbox.get("smtp_password", "")
+        net.check_mail_host(host, port, "imap")
     else:
         host, port, user, password = env("IMAP_HOST"), int(env("IMAP_PORT", "993")), env("SMTP_USER"), env("SMTP_PASSWORD")
     with imaplib.IMAP4_SSL(host, port) as im:

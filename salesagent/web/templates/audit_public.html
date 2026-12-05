@@ -51,7 +51,7 @@
     {% if offer.pitch %}<p>{{ offer.pitch }}</p>
     {% elif cloudesk %}<p>{{ offer.company }} gives you a dedicated developer on a simple weekly or monthly plan. A project manager is assigned within 24 hours, work starts within 48 hours, and every change is reviewed on staging first. 7-day risk-free trial.</p>
     {% else %}<p>{{ offer.one_liner }}</p>{% endif %}
-    <a class="btn light" href="{{ offer.booking_link }}" target="_blank" rel="noopener">Book a free 15-minute call</a>
+    <a class="btn light" href="{{ offer.booking_link|href }}" target="_blank" rel="noopener">Book a free 15-minute call</a>
   </div>
   <footer>This audit was prepared by {{ offer.company }} ({{ offer.website }}) from publicly available information on {{ audit.created_at[:10] if audit else '' }}. It is automated and may not catch everything.</footer>
 </div>

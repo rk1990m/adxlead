@@ -49,11 +49,24 @@ if ! grep -q '^ADXLEAD_MASTER_KEY=.\+' "$APP/.env" 2>/dev/null; then
   echo "Created ADXLEAD_MASTER_KEY in $APP/.env - back up this file: without it saved keys cannot be read."
 fi
 chown -R salesagent:salesagent "$APP"
+chmod 600 "$APP/.env" 2>/dev/null || true
 chmod 700 "$APP"/data 2>/dev/null || true
+find "$APP"/data -maxdepth 2 -type f \( -name '*.db*' -o -name '.master_key' -o -name '*.txt' \) -exec chmod 600 {} + 2>/dev/null || true
+# keep the systemd unit (security settings) in step with the repo
+if ! cmp -s "$APP/deploy/salesagent-dashboard.service" /etc/systemd/system/salesagent-dashboard.service; then
+  cp "$APP/deploy/salesagent-dashboard.service" /etc/systemd/system/
+  systemctl daemon-reload
+fi
 systemctl restart salesagent-dashboard
 # the dashboard creates its database (and first password) on the first request
-for i in $(seq 1 15); do curl -s -o /dev/null http://127.0.0.1:43140/api/v1/auth/me && break; sleep 1; done
+ok=""
+for i in $(seq 1 15); do curl -sf -o /dev/null http://127.0.0.1:43140/api/v1/auth/me && { ok=1; break; }; sleep 1; done
 echo
+if [ -z "$ok" ]; then
+  echo "The dashboard did not start. Last log lines:" >&2
+  journalctl -u salesagent-dashboard -n 30 --no-pager >&2
+  exit 1
+fi
 echo "Updated."
 if [ -f "$APP/data/FIRST_LOGIN_PASSWORD.txt" ]; then
   echo "Dashboard login -> user: admin"

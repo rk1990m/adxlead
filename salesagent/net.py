@@ -9,6 +9,7 @@ Two kinds of requests:
   redirect hop, with a response-size cap.
 """
 import ipaddress
+import re
 import socket
 from urllib.parse import urljoin, urlparse
 
@@ -55,7 +56,7 @@ def ip_allowed(ip):
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
         addr = addr.ipv4_mapped
     if (addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast
-            or addr.is_reserved or addr.is_unspecified):
+            or addr.is_reserved or addr.is_unspecified or not addr.is_global):
         return False
     return not any(addr in net for net in EXTRA_BLOCKED)
 
@@ -164,6 +165,33 @@ def fetch_page(url, timeout=15, max_bytes=MAX_BYTES):
         r.url = url
         return r
     raise BlockedURL("too many redirects")
+
+
+SMTP_PORTS, IMAP_PORTS = {25, 465, 587, 2525}, {993, 143}
+
+
+def check_mail_host(host, port, kind="smtp"):
+    """A mail server a user typed in must be a public server on a mail port - never an address inside our
+    network (otherwise a mailbox setting could be used to probe the server's internal services)."""
+    host = (host or "").strip().lower()
+    if not host or not re.fullmatch(r"[a-z0-9.-]{1,253}", host):
+        raise BlockedURL("Enter the mail server's name, for example smtp.gmail.com.")
+    if int(port) not in (SMTP_PORTS if kind == "smtp" else IMAP_PORTS):
+        raise BlockedURL(f"Port {port} is not a {kind.upper()} port.")
+    if host in ("localhost",) or host.endswith((".local", ".internal", ".localhost")):
+        raise BlockedURL("That mail server is not reachable from the internet.")
+    try:
+        ips = {host} if re.fullmatch(r"[0-9.]+", host) else resolve(host)
+    except OSError:
+        raise BlockedURL(f"{host} could not be found.")
+    if not ips or any(not ip_allowed(ip) for ip in ips):
+        raise BlockedURL("That mail server is not reachable from the internet.")
+
+
+def safe_href(url):
+    """Only http(s) and mailto links are put in pages; anything else (javascript:, data:) becomes '#'."""
+    u = (url or "").strip()
+    return u if re.match(r"(?i)^(https?://|mailto:)", u) else "#"
 
 
 # ---------------------------------------------------------------- URL helpers

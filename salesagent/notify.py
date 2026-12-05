@@ -19,6 +19,9 @@ def owner(subject, body, cfg=None, mail_sender=None):
         except Exception as exc:
             log.warning("owner email failed: %s", exc)
     hook = env("SLACK_WEBHOOK_URL")
+    if hook and not hook.startswith("https://hooks.slack.com/"):
+        log.warning("Slack webhook ignored: it must start with https://hooks.slack.com/")
+        hook = ""
     if hook:
         try:
             net.post(hook, json={"text": f"*{subject}*\n{body[:2500]}"}, timeout=10)

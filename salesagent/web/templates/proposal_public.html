@@ -36,10 +36,10 @@
     {% else %}
     {% if pay_error %}<p>The payment page couldn't open just now. Please try again in a minute, or reply to the email.</p>{% endif %}
     <h2>Ready to start?</h2>
-    {% if deal.payment_url %}<a class="btn light" href="{{ deal.payment_url }}" rel="noopener">{% if q.subscription and auto %}Start: pay {{ money(q.first_payment) }} today{% else %}Pay {{ money(q.first_payment) }}{% endif %}</a>
+    {% if deal.payment_url %}<a class="btn light" href="{{ deal.payment_url|href }}" rel="noopener">{% if q.subscription and auto %}Start: pay {{ money(q.first_payment) }} today{% else %}Pay {{ money(q.first_payment) }}{% endif %}</a>
     {% elif pay_instructions %}<p>How to pay:</p><pre style="white-space:pre-wrap;font:inherit">{{ pay_instructions }}</pre>
     {% else %}<p>Reply to the email and we'll take it from there.</p>{% endif %}
-    {% if offer.booking_link %}<a class="btn" style="margin-left:8px" href="{{ offer.booking_link }}" target="_blank" rel="noopener">Questions? Book a call</a>{% endif %}
+    {% if offer.booking_link %}<a class="btn" style="margin-left:8px" href="{{ offer.booking_link|href }}" target="_blank" rel="noopener">Questions? Book a call</a>{% endif %}
     {% endif %}
   </div>
 {% else %}
@@ -92,8 +92,8 @@
   <div class="cta">
     <h2>Ready to start?</h2>
     <p>Pay the first {{ q.period }} securely and we'll assign your project manager within 24 hours.</p>
-    {% if deal.payment_url %}<a class="btn light" href="{{ deal.payment_url }}" target="_blank" rel="noopener">Pay ${{ '{:,.2f}'.format(q.first_payment) }} and start</a>{% endif %}
-    <a class="btn" style="margin-left:8px" href="{{ offer.booking_link }}" target="_blank" rel="noopener">Questions? Book a call</a>
+    {% if deal.payment_url %}<a class="btn light" href="{{ deal.payment_url|href }}" target="_blank" rel="noopener">Pay ${{ '{:,.2f}'.format(q.first_payment) }} and start</a>{% endif %}
+    <a class="btn" style="margin-left:8px" href="{{ offer.booking_link|href }}" target="_blank" rel="noopener">Questions? Book a call</a>
   </div>
 {% endif %}
   <footer>{{ offer.company }} · {{ offer.website }} · {{ offer.postal_address }}</footer>

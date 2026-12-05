@@ -14,7 +14,7 @@ function LoginForm() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const next = params.get("next");
-  const safeNext = next && next.startsWith("/") && !next.startsWith("//") && next !== "/" ? next : "/overview";
+  const safeNext = next && /^\/(?![\/\\])[\w\-./?=&%]*$/.test(next) && next !== "/" ? next : "/overview";
 
   useEffect(() => { if (me?.authenticated) router.replace(safeNext); }, [me, router, safeNext]);
 

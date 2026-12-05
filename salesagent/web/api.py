@@ -151,11 +151,11 @@ def api_login():
     w = _app()
     data = body()
     name = str(data.get("user", ""))[:100]
-    keys = (f"ip:{request.remote_addr}", f"user:{name.lower()}")
+    keys = w.login_keys(request.remote_addr, name)
     if w._locked(*keys):
         return jsonify(error="locked", message="Too many failed attempts. Try again in 15 minutes."), 429
     import hmac
-    user_ok = hmac.compare_digest(name, env("DASHBOARD_USER", "admin"))
+    user_ok = hmac.compare_digest(name.encode(), env("DASHBOARD_USER", "admin").encode())
     pw_ok = ss.check_password(conn(), str(data.get("password", "")))
     if not (user_ok and pw_ok):
         w._record_fail(*keys)
@@ -331,6 +331,19 @@ SORTS = {"score": "score DESC NULLS LAST", "newest": "id DESC", "company": "comp
          "updated": "updated_at DESC"}
 
 
+def _int(v, default=0):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _cell(v):
+    """CSV cell that a spreadsheet won't run as a formula (company names come from the web)."""
+    v = "" if v is None else str(v)
+    return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
+
 def _lead_filters(args):
     where, params = ["1=1"], []
     if args.get("q"):
@@ -344,10 +357,10 @@ def _lead_filters(args):
             params += vals
     if args.get("campaign"):
         where.append("campaign_id = ?")
-        params.append(int(args["campaign"]))
+        params.append(_int(args["campaign"]))
     if args.get("min_score"):
         where.append("COALESCE(score,0) >= ?")
-        params.append(int(args["min_score"]))
+        params.append(_int(args["min_score"]))
     if args.get("has_email") == "1":
         where.append("email IS NOT NULL")
     if args.get("audited") == "1":
@@ -359,8 +372,8 @@ def _lead_filters(args):
 @api_login_required
 def leads_list():
     where, params = _lead_filters(request.args)
-    page = max(int(request.args.get("page", 1)), 1)
-    size = min(max(int(request.args.get("page_size", 25)), 1), 200)
+    page = max(_int(request.args.get("page"), 1), 1)
+    size = min(max(_int(request.args.get("page_size"), 25), 1), 200)
     order = SORTS.get(request.args.get("sort", "score"), SORTS["score"])
     total = conn().execute(f"SELECT COUNT(*) FROM leads WHERE {where}", params).fetchone()[0]
     items = rows(conn().execute(
@@ -380,7 +393,7 @@ def leads_export():
     w = csv.writer(buf)
     w.writerow([d[0] for d in cur.description])
     for r in cur:
-        w.writerow(["'" + str(v) if isinstance(v, str) and v[:1] in "=+-@" else v for v in tuple(r)])  # no CSV formula injection
+        w.writerow([_cell(v) if isinstance(v, str) else v for v in tuple(r)])  # no CSV formula injection
     return Response(buf.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=adxlead-leads.csv"})
 
@@ -414,6 +427,8 @@ def lead_update(lead_id):
     lead = db.get_lead(c, lead_id) or abort(404)
     data = body()
     fields = {k: (str(v).strip() or None) for k, v in data.items() if k in EDITABLE}
+    if fields.get("website") and not db._http_url(fields["website"]):
+        return jsonify(error="bad_url", message="The website must be a normal web address (https://...)."), 400
     new_email = None
     if "email" in fields and fields["email"]:
         fields["email"] = fields["email"].lower()
@@ -1497,6 +1512,12 @@ def _clean_mailbox(data, old=None):
         raise ValueError("From address must be an email address.")
     if not m["smtp_host"] or not m["smtp_user"]:
         raise ValueError("SMTP server and login are required.")
+    try:
+        net.check_mail_host(m["smtp_host"], int(m["smtp_port"] or 587), "smtp")
+        if m["imap_host"]:
+            net.check_mail_host(m["imap_host"], int(m["imap_port"] or 993), "imap")
+    except net.BlockedURL as exc:
+        raise ValueError(str(exc))
     pw = str(data.get("smtp_password") or "")
     m["smtp_password"] = crypto.encrypt(pw) if pw else (old["smtp_password"] if old else "")
     if not m["smtp_password"]:

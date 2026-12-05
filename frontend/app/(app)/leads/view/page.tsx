@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ExternalLink, FileText, Pencil, RefreshCcw, Sparkles, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import type { Audit, DealRow, EventRow, Lead, Message } from "@/lib/api";
-import { CATEGORY_LABEL, dateTime, eventLabel, messageLabel, money, SOURCE_LABEL, STATUS_LABEL } from "@/lib/format";
+import { CATEGORY_LABEL, dateTime, eventLabel, messageLabel, money, SOURCE_LABEL, STATUS_LABEL, safeHref } from "@/lib/format";
 import { Badge, Button, Dialog, EmptyState, ErrorState, Field, Input, Panel, ScorePill, Select, SkeletonRows, StatusBadge, Tabs, Textarea, cx } from "@/components/ui";
 import { EmailCard } from "@/components/shared";
 import { HealthRing, IssueBreakdown, ReportActions, health } from "@/components/audit";
@@ -64,7 +64,7 @@ function LeadView() {
             <StatusBadge status={lead.status} />
           </div>
           <p className="mt-1 text-[13px] text-muted">
-            {lead.website ? <a href={lead.website} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-pine">{lead.domain}<ExternalLink className="size-3" /></a> : "No website"}
+            {lead.website ? <a href={safeHref(lead.website)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-pine">{lead.domain}<ExternalLink className="size-3" /></a> : "No website"}
             {" · "}{SOURCE_LABEL[lead.source] || lead.source}{lead.city ? ` · ${lead.city}` : ""}
           </p>
         </div>
@@ -137,7 +137,7 @@ function LeadView() {
             </Panel>
             <Panel title="Why they're a lead">
               <p className="text-[13.5px] leading-relaxed">{lead.signal || lead.fit_reason || "No signal recorded yet. Run the qualifier to get a reason."}</p>
-              {lead.signal_url && <a href={lead.signal_url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-[13px] text-pine hover:underline">Source <ExternalLink className="size-3" /></a>}
+              {lead.signal_url && <a href={safeHref(lead.signal_url)} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-1 text-[13px] text-pine hover:underline">Source <ExternalLink className="size-3" /></a>}
             </Panel>
             <Panel title="Next step">
               <NextStep lead={lead} messages={data.messages} deals={data.deals} />

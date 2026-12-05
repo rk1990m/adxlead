@@ -355,6 +355,11 @@ def get_lead(conn, lead_id):
     return conn.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
 
 
+def _http_url(v):
+    v = str(v or "").strip().lower()
+    return v.startswith(("http://", "https://")) or (bool(v) and ":" not in v.split("/")[0] and "." in v and " " not in v)
+
+
 def existing_lead(conn, campaign_id, company_id=None, email=None):
     """The lead this campaign already has for a company (or an email), if any."""
     if company_id:
@@ -376,6 +381,9 @@ def add_lead(conn, keyword=None, location=None, **fields):
     fields = {k: v for k, v in fields.items() if v not in (None, "")}
     if not fields.get("company"):
         return None
+    for k in ("website", "signal_url"):
+        if k in fields and not _http_url(fields[k]):
+            fields.pop(k)         # javascript:, data: or junk from a scraped page / CSV never gets stored
     if fields.get("domain"):
         fields["domain"] = fields["domain"].lower()
     if not fields.get("campaign_id"):

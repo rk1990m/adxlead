@@ -109,6 +109,13 @@ Slash commands in `.claude/commands/` wrap these. Subagents are in `.claude/agen
   (SSRF guard). `net.get`/`net.post` are only for fixed, known API hosts.
 - Secrets saved from the dashboard are encrypted (`crypto.py`, key `ADXLEAD_MASTER_KEY` in .env). Never store
   a secret in the database without `crypto.encrypt`.
+- Text Claude writes that goes out unread (auto-replies, cold emails) passes `guard.problems` (no foreign links,
+  no prices/percentages that aren't in the facts, no email addresses); outsiders' text goes into prompts inside
+  tags via `guard.fence` and is described as data, never instructions.
+- Bounces only count for addresses we emailed in the last 30 days, and only permanent (5.x.x) failures mark an
+  address invalid in the master. Links from data go through `net.safe_href` (templates: `|href`, app: `safeHref`).
+- Mail servers a user types in must pass `net.check_mail_host` (public IP, mail ports). Slack hooks must be
+  https://hooks.slack.com/. Draft proposals are never public. Uploads are read with row caps.
 - Do not edit `.env` or print secrets. Do not run `send`/`work` against the real mailbox when testing; use tests.
 
 ## Pricing source of truth
