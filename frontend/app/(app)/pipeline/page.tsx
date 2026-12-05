@@ -7,14 +7,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
 import type { DragEndEvent } from "@dnd-kit/core";
 import { CalendarClock, Eye, GripVertical } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, BILLING_STATE } from "@/lib/api";
 import { useDebounced } from "@/lib/hooks";
 import { ago, dateTime, money, SOURCE_LABEL } from "@/lib/format";
-import { ErrorState, Input, PageHeader, ScorePill, Select, SkeletonRows, cx } from "@/components/ui";
+import { Badge, ErrorState, Input, PageHeader, ScorePill, Select, SkeletonRows, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 
 type Card = { id: number; company: string; contact_name: string | null; email: string | null; status: string; score: number | null; source: string;
-  updated_at: string; audit_views: number; stage: string; deal_value: number | null; next_followup: string | null };
+  updated_at: string; audit_views: number; stage: string; deal_value: number | null; next_followup: string | null; billing_state?: string | null };
 type Column = { id: string; label: string; droppable: boolean; items: Card[] };
 
 export default function PipelinePage() {
@@ -146,6 +146,8 @@ function CardBody({ card }: { card: Card }) {
         <GripVertical className="size-3.5 shrink-0 text-faint opacity-0 group-hover:opacity-100" aria-hidden />
       </div>
       <div className="truncate text-[12px] text-muted">{card.contact_name || card.email || "–"}</div>
+      {card.billing_state && card.billing_state !== "active" && BILLING_STATE[card.billing_state] &&
+        <div className="mt-1.5"><Badge tone={BILLING_STATE[card.billing_state].tone}>{BILLING_STATE[card.billing_state].label}</Badge></div>}
       <div className="mt-2 flex items-center justify-between gap-2">
         <ScorePill score={card.score} />
         {card.deal_value != null && <span className="num text-[12.5px] font-medium">{money(card.deal_value)}</span>}

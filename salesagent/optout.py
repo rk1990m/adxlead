@@ -2,10 +2,11 @@
 of that account. Other AdxLead accounts are not affected (the master database never stores who unsubscribed).
 
 Whose emails stop:
-- a shared inbox (info@, contact@, sales@...) opted out -> all of that company's shared inboxes
-- a person (ceo@, rohit@, j.smith@...) opted out -> only that person
-Named people at a company are never blocked because someone else there said no. In the account's other
-campaigns a lead that was using a blocked address moves to a named person if the master knows one.
+- a shared inbox (info@, contact@, sales@, smiledental@...) opted out -> all of that company's shared inboxes
+- a person (ceo@, director@, rohit@, j.smith@...) opted out -> only that person
+Senior or named people are mailed until they opt out themselves. When a shared inbox says no, the leads of
+that account (this campaign too) move to a senior/named person the master knows; otherwise they stop.
+Emails are never made up: only addresses found on the company's website, Google Maps, job boards etc.
 
 Ways to opt out, all with the same effect:
 - the link in every cold email (`/u/<token>`, confirm page, then POST)
@@ -14,6 +15,7 @@ Ways to opt out, all with the same effect:
 """
 import hashlib
 import hmac
+import re
 
 from . import db
 from .config import env
@@ -27,9 +29,35 @@ ROLE = {"info", "contact", "contacts", "hello", "hi", "hey", "sales", "admin", "
         "hr", "jobs", "careers", "noreply", "no-reply", "webmaster", "web", "studio", "clinic", "shop", "store", "orders"}
 
 
+SENIOR = {"ceo", "founder", "cofounder", "owner", "director", "md", "president", "cto", "coo", "cfo", "cmo", "cio",
+          "vp", "head", "partner", "principal", "chairman", "chair", "gm", "managingdirector", "proprietor", "boss"}
+BUSINESS = ("clinic", "dental", "studio", "office", "shop", "store", "group", "agency", "media", "law", "legal", "salon",
+            "spa", "cafe", "restaurant", "hotel", "academy", "school", "care", "health", "realty", "homes", "design",
+            "digital", "solutions", "services", "consult", "tech", "labs", "global", "india", "uk", "usa", "official")
+_ROLE = {r.replace("-", "") for r in ROLE}
+
+
+def kind(email):
+    """'person' (senior post or a person's name: ceo@, director@, rohit@, j.smith@) or 'shared' (info@, sales@,
+    smiledental@). Unknown words count as shared - safer for opt-outs."""
+    local, _, host = (email or "").lower().partition("@")
+    local = local.split("+")[0]
+    tokens = [t for t in re.split(r"[._\-]+", local) if t]
+    flat = "".join(tokens)
+    label = host.split(".")[0] if host else ""
+    if any(t in SENIOR for t in tokens) or flat in SENIOR:
+        return "person"
+    if flat in _ROLE or not flat.isalpha() or (len(label) >= 4 and (label in flat or flat in label)):
+        return "shared"
+    if any(w in flat for w in BUSINESS):
+        return "shared"
+    if len(tokens) == 2 and all(t.isalpha() for t in tokens):
+        return "person"                       # john.smith, j.smith, john_s
+    return "person" if 3 <= len(flat) <= 12 else "shared"   # rohit, priya, jsmith
+
+
 def is_role(email):
-    local = (email or "").lower().split("@")[0].split("+")[0]
-    return local.replace(".", "").replace("_", "").replace("-", "") in {r.replace("-", "") for r in ROLE}
+    return kind(email) == "shared"
 
 
 def _key():
@@ -69,9 +97,18 @@ def other_email(conn, company_id, account):
     return next((e for e in ok if not is_role(e)), None) or (ok[0] if ok else None)
 
 
+def person_email(conn, company_id, account, exclude=()):
+    """A senior/named person at the company this account may still write to."""
+    rows = conn.execute("SELECT email FROM master_emails WHERE company_id=? AND status!='invalid' "
+                        "ORDER BY status='valid' DESC, id", (company_id,)).fetchall() if company_id else []
+    return next((r["email"] for r in rows if r["email"] not in exclude and not is_role(r["email"])
+                 and not db.is_suppressed(conn, r["email"], account)), None)
+
+
 def unsubscribe(conn, lead, how):
     """Stop this account's emails to the address (and, for a shared inbox, the company's other shared inboxes).
-    The lead it came from stops; the account's other campaigns move to a named person or stop. Returns leads stopped."""
+    Leads move to a senior/named person if one is known (the account's other campaigns also to any address that
+    is still allowed), otherwise they stop. Returns leads stopped."""
     account = db.account_of(conn, lead)
     db.suppress(conn, lead["email"], f"unsubscribed ({how})", account_id=account,
                 company_id=lead["company_id"] if is_role(lead["email"]) else None, campaign_id=lead["campaign_id"])
@@ -84,18 +121,22 @@ def unsubscribe(conn, lead, how):
     for row in rows:
         if row["status"] in ("won", "unsubscribed"):
             continue
-        if row["id"] != lead["id"]:
+        if row["id"] == lead["id"]:
+            # this campaign: a shared inbox said no -> a senior/named person may still be written to
+            other = person_email(conn, row["company_id"], account, exclude=((lead["email"] or "").lower(),)) \
+                if is_role(lead["email"]) else None
+        else:
             if not db.is_suppressed(conn, row["email"], account):
                 continue                                   # already writing to someone who didn't opt out
             other = other_email(conn, row["company_id"], account)
-            if other:
-                db.cancel_pending(conn, row["id"])
-                change = {"email": other}
-                if row["status"] == "in_sequence":
-                    change.update(status="ready", seq_step=0)
-                db.update_lead(conn, row["id"], **change)
-                db.log_event(conn, row["id"], "contact_changed", f"{row['email']} opted out; writing to {other}")
-                continue
+        if other:
+            db.cancel_pending(conn, row["id"])
+            change = {"email": other}
+            if row["status"] in ("in_sequence", "nurture"):
+                change.update(status="ready", seq_step=0)
+            db.update_lead(conn, row["id"], **change)
+            db.log_event(conn, row["id"], "contact_changed", f"{row['email']} opted out; writing to {other}")
+            continue
         db.cancel_pending(conn, row["id"])
         db.set_status(conn, row["id"], "unsubscribed", f"opted out ({how}) from campaign #{lead['campaign_id']}")
         n += 1

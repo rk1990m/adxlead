@@ -28,7 +28,17 @@ def test_analyse_old_site_finds_problems():
 
 def test_analyse_good_site_is_clean():
     issues, _, _ = auditor.analyse_html(GOOD_SITE, "https://modern.co/", 0.8, 3.0)
-    assert issues == []
+    assert [i for i in issues if i["code"] in auditor.CHECKS["website"]] == []
+
+
+def test_automation_checks_and_campaign_filter():
+    html = '<html><head><meta name="viewport" content="x"><title>T</title></head><body><h1>x</h1>' \
+           '<script src="https://embed.tawk.to/abc"></script><a href="https://wa.me/123">wa</a></body></html>'
+    issues, facts, _ = auditor.analyse_html(html, "https://a.co/", 0.5, 3.0)
+    codes = {i["code"] for i in issues}
+    assert facts["has_chat"] and facts["has_whatsapp"] and "no_chat" not in codes and "no_online_booking" in codes
+    assert auditor.campaign_checks({"auditor": {"checks": ["no_chat", "bogus"]}}) == {"no_chat"}
+    assert auditor.campaign_checks({}) == set(auditor.CHECKS["website"])
 
 
 def test_email_extraction_and_ranking():

@@ -13,6 +13,7 @@ export type CampaignSettings = {
   qualifier?: { ideal_customer?: string; min_score?: number | null };
   sequence?: { followup_days?: number[] };
   sending?: { daily_limit?: number | null; from_name?: string };
+  auditor?: { checks?: string[] };
 };
 
 export type PriceItem = { id?: string; name: string; price: number | string; billing: string; description: string };
@@ -21,6 +22,7 @@ export type Payment = {
   provider: "" | "razorpay" | "stripe" | "link" | "manual" | "none";
   link_url: string; instructions: string; razorpay_key_id: string;
   razorpay_secret_set: boolean; stripe_secret_set: boolean; effective: string;
+  stripe_webhook_set?: boolean; razorpay_webhook_set?: boolean; webhook_urls?: { stripe: string; razorpay: string };
 };
 
 export type Mailbox = {
@@ -61,6 +63,7 @@ export type CampaignsResponse = {
   ai: boolean;
   currencies: string[];
   billing: Record<string, string>;
+  checks?: { groups: Record<string, string[]>; labels: Record<string, string> };
 };
 
 export const STATUS_TEXT: Record<string, string> = { draft: "Not started", active: "Running", paused: "Paused", stopped: "Stopped" };

@@ -105,7 +105,16 @@ def main(argv=None):
     sub.add_parser("resume", help="Resume automatic sending")
     e = sub.add_parser("export", help="Export leads to CSV")
     e.add_argument("path", nargs="?", default="data/leads.csv")
+    fg = sub.add_parser("forget", help="Delete everything about one email address (right to erasure)")
+    fg.add_argument("email")
+    b = sub.add_parser("backup", help="Copy the database to data/backups (safe while running)")
+    b.add_argument("--tag", default="daily")
+    b.add_argument("--keep", type=int, default=14)
     args = p.parse_args(argv)
+    if args.cmd == "backup":          # before db.connect(): never runs migrations
+        dest = db.backup(tag=args.tag, keep=args.keep)
+        print(f"Backup: {dest}" if dest else "No database yet - nothing to back up.")
+        return 0
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
@@ -171,6 +180,9 @@ def main(argv=None):
     elif args.cmd == "resume":
         db.set_setting(conn, "autopilot_paused", "0")
         out = "Autopilot resumed."
+    elif args.cmd == "forget":
+        from . import master
+        out = f"Deleted this person's data from {master.erase(conn, args.email)} lead(s) and the master database."
     elif args.cmd == "export":
         out = f"Exported {export(conn, args.path)} leads to {args.path}"
     if out is not None:

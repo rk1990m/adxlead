@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% include "_public_head.html" %}
+<title>Privacy · AdxLead</title>
+<style>.card p, .card li { color:var(--ink); } .card ul { padding-left:20px; margin:8px 0; } .card h2 { margin-top:0; }</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><b>AdxLead</b><span>Privacy</span></div>
+  <h1>Privacy</h1>
+  <p class="lede">Last updated {{ updated }}. AdxLead is run by {{ operator }}.</p>
+
+  <div class="card">
+    <h2>If you got an email from one of our customers</h2>
+    <p>Businesses use AdxLead to find other businesses and email them about their services.</p>
+    <ul>
+      <li><b>What we hold:</b> business contact details that the company itself published: its name, website, phone,
+        address and email addresses shown on its website, Google Maps listing or job posts. If we wrote to you,
+        we also keep those emails and any replies.</li>
+      <li><b>Why:</b> to contact businesses about services that may help them (business-to-business outreach).
+        We don't make up email addresses, and we don't buy lists.</li>
+      <li><b>Website check:</b> we may look at your public website (speed, mobile, security) to make the email
+        relevant. We only read what any visitor can see.</li>
+      <li><b>Stop emails:</b> use the unsubscribe link in the email, the Unsubscribe button in Gmail or Yahoo, or reply
+        "unsubscribe". That sender won't email you again.</li>
+      <li><b>Delete your data:</b> email <a href="mailto:{{ contact }}">{{ contact }}</a>. We delete your details
+        everywhere in AdxLead and keep only a one-way code of your address so it isn't added again.</li>
+      <li><b>Questions about what we hold:</b> email the same address and we'll tell you.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>If you use AdxLead or joined the waitlist</h2>
+    <ul>
+      <li>We keep your name, email, company and what you told us you sell, to give you access and contact you about it.</li>
+      <li>Keys you save (email passwords, payment keys) are stored encrypted.</li>
+      <li>We use one cookie to keep you logged in. No advertising or tracking cookies.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Who helps us run it</h2>
+    <ul>
+      <li>Amazon Web Services (servers), the email providers our customers connect, Anthropic (AI that writes and sorts
+        emails), Google (website speed checks), and Stripe or Razorpay when a customer takes payments.</li>
+      <li>We don't sell personal data.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Contact</h2>
+    <p>{{ operator }}{% if address %}, {{ address }}{% endif %}<br>
+    <a href="mailto:{{ contact }}">{{ contact }}</a></p>
+  </div>
+</div>
+</body>
+</html>

@@ -154,6 +154,15 @@ export type DealRow = {
   id: number; lead_id: number; status: string; company: string; email: string | null; contact_name: string | null;
   first_payment: number; package: string; billing: string; seats: number; previous_total: number; url: string; kind?: string; currency?: string;
   views: number; followups_sent: number; payment_url: string | null; created_at: string; sent_at: string | null; paid_at: string | null;
+  billing_state?: string | null; billing_state_at?: string | null; renewals_paid?: number;
+};
+
+export const BILLING_STATE: Record<string, { label: string; tone: string }> = {
+  active: { label: "Paid", tone: "bg-pine-tint text-pine" },
+  renewed: { label: "Renewed", tone: "bg-pine-tint text-pine" },
+  payment_failed: { label: "Payment failed", tone: "bg-danger-tint text-danger" },
+  cancelling: { label: "Cancels at period end", tone: "bg-amber-tint text-amber" },
+  cancelled: { label: "Cancelled", tone: "bg-danger-tint text-danger" },
 };
 
 export type Deal = {

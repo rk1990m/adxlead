@@ -458,3 +458,22 @@ def test_mailbox_health_check_and_resume(a, monkeypatch):
     c.commit()
     box = a.patch(f"/mailboxes/{box['id']}", {"status": "active"}).get_json()["mailbox"]
     assert box["status"] == "active" and box["pause_reason"] == ""
+
+
+def test_add_email_to_bounced_lead_and_erase(a):
+    from salesagent import master
+    c = webapp.conn()
+    lid = seed(c, status="bounced")
+    master.email_event(c, "mike@acme.example", "bounced")
+    assert a.patch(f"/leads/{lid}", {"email": "mike@acme.example"}).status_code == 200      # unchanged: fine
+    r = a.patch(f"/leads/{lid}", {"email": "old@acme.example"})
+    assert r.status_code == 200
+    master.email_event(c, "old@acme.example", "bounced")
+    assert a.patch(f"/leads/{lid}", {"email": "mike@acme.example"}).get_json()["error"] == "bounced"
+    r = a.patch(f"/leads/{lid}", {"email": "Owner@Acme.example"})
+    lead = r.get_json()["lead"]
+    assert lead["email"] == "owner@acme.example" and lead["status"] == "ready"
+    assert c.execute("SELECT origin FROM master_emails WHERE email='owner@acme.example'").fetchone()["origin"] == "manual"
+    assert a.post(f"/leads/{lid}/erase", {}).status_code == 400                         # needs confirm
+    assert a.post(f"/leads/{lid}/erase", {"confirm": True}).get_json()["erased"] == 1
+    assert a.get(f"/leads/{lid}").status_code == 404

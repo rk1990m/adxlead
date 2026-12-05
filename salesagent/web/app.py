@@ -14,7 +14,7 @@ from functools import wraps
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from .. import campaigns, cli, db, deals, mailboxes, optout, payments, pricing
+from .. import campaigns, cli, db, deals, mailboxes, optout, webhooks, payments, pricing
 from .. import settings_store as ss
 from ..config import env, load_config
 
@@ -30,7 +30,7 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 MAX_FAILS, WINDOW = 5, 15 * 60
 _fails = defaultdict(deque)
 
-PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static", "unsubscribe_page"}
+PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static", "unsubscribe_page", "payment_webhook"}
 BOARD = ["in_sequence", "replied", "interested", "meeting_booked", "proposal_sent", "won", "nurture"]
 
 _conn = None
@@ -488,6 +488,21 @@ def audit_page(token):
     lcfg = campaigns.for_lead(conn(), cfg(), row)
     return render_template("audit_public.html", lead=row, audit=db.latest_audit(conn(), row["id"]), offer=lcfg["offer"],
                            cloudesk=campaigns.uses_cloudesk_pricing(lcfg))
+
+
+@app.route("/webhooks/<provider>/<int:campaign_id>", methods=["POST"])
+def payment_webhook(provider, campaign_id):
+    body = request.get_data(cache=False)[:1_000_000]
+    status, msg = webhooks.receive(conn(), cfg(), provider, campaign_id, body, request.headers)
+    return {"ok": status == 200, "result": msg}, status
+
+
+@app.route("/privacy")
+def privacy_page():
+    offer = cfg().get("offer", {})
+    contact = env("PRIVACY_EMAIL") or env("FROM_EMAIL") or env("SMTP_USER") or ""
+    return render_template("privacy.html", operator=offer.get("legal_name") or "AdxLead",
+                           address=offer.get("postal_address", ""), contact=contact, updated="5 December 2026")
 
 
 @app.route("/u/<token>", methods=["GET", "POST"])

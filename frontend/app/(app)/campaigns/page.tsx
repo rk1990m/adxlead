@@ -76,6 +76,7 @@ export default function CampaignsPage() {
                     {c.status !== "active" && <Button size="sm" variant="primary" icon={<Play className="size-3.5" />} loading={busy && status.variables?.status === "active"} onClick={() => act(c, "active")}>{c.status === "draft" ? "Start" : "Resume"}</Button>}
                     {c.status === "active" && <Button size="sm" icon={<Pause className="size-3.5" />} loading={busy && status.variables?.status === "paused"} onClick={() => act(c, "paused")}>Pause</Button>}
                     {(c.status === "active" || c.status === "paused") && <Button size="sm" icon={<Square className="size-3.5" />} loading={busy && status.variables?.status === "stopped"} onClick={() => act(c, "stopped")}>Stop</Button>}
+                    <Link href={`/campaigns/results?id=${c.id}`}><Button size="sm" variant="ghost">Results</Button></Link>
                     <Link href={`/campaigns/edit?id=${c.id}`}><Button size="sm" variant="ghost">Edit</Button></Link>
                   </div>
                 </div>

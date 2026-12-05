@@ -48,7 +48,7 @@ export default function Home() {
             <a href="#how" className="hover:text-ink">How it works</a>
             <a href="#control" className="hover:text-ink">Control</a>
             <a href="#pricing" className="hover:text-ink">Pricing</a>
-            <a href="#faq" className="hover:text-ink">FAQ</a>
+            <a href="#faq" className="hover:text-ink">FAQ</a><a href="/privacy" className="hover:text-ink">Privacy</a>
           </nav>
           <NavActions />
         </div>
@@ -137,7 +137,7 @@ export default function Home() {
       <footer className="border-t border-line">
         <div className="mx-auto flex max-w-6xl flex-col gap-3 px-5 py-8 text-[13.5px] text-muted sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <span className="flex items-center gap-2"><Logo className="size-5" /> AdxLead</span>
-          <span className="flex gap-5"><Link href="/login" className="hover:text-ink">Log in</Link><a href="#faq" className="hover:text-ink">FAQ</a><span>© {new Date().getFullYear()} AdxLead</span></span>
+          <span className="flex gap-5"><Link href="/login" className="hover:text-ink">Log in</Link><a href="#faq" className="hover:text-ink">FAQ</a><a href="/privacy" className="hover:text-ink">Privacy</a><span>© {new Date().getFullYear()} AdxLead</span></span>
         </div>
       </footer>
     </div>

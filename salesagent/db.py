@@ -208,6 +208,20 @@ CREATE TABLE IF NOT EXISTS master_searches (   -- when a source last scraped a k
     found INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (source, keyword, location)
 );
+CREATE TABLE IF NOT EXISTS webhook_events (   -- each Stripe/Razorpay event handled once
+    provider TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    campaign_id INTEGER,
+    deal_id INTEGER,
+    type TEXT,
+    result TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (provider, event_id)
+);
+CREATE TABLE IF NOT EXISTS erased (           -- people who asked for their data to be deleted (GDPR):
+    email_hash TEXT PRIMARY KEY,               -- sha256 of the address only, so it is never stored or found again
+    created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS ix_master_name ON master_companies(name_key);
 CREATE INDEX IF NOT EXISTS ix_master_kw ON master_keywords(keyword, location);
 CREATE INDEX IF NOT EXISTS ix_master_email_co ON master_emails(company_id);
@@ -236,6 +250,29 @@ def connect(path=None):
     conn.executescript(SCHEMA)
     _migrate(conn)
     return conn
+
+
+def db_path(path=None):
+    path = path or env("SALESAGENT_DB") or "data/sales.db"
+    p = Path(path)
+    return p if p.is_absolute() else ROOT / p
+
+
+def backup(path=None, keep=14, tag="daily"):
+    """Copy the database safely while it's in use (SQLite online backup) to data/backups/. Keeps the newest
+    `keep` copies per tag. Does not open the app's migrations, so it's safe to run right before an update."""
+    src = db_path(path)
+    if not src.exists():
+        return None
+    folder = src.parent / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / f"sales-{tag}-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.db"
+    with sqlite3.connect(str(src)) as a, sqlite3.connect(str(dest)) as b:
+        a.backup(b)
+    dest.chmod(0o600)
+    for old in sorted(folder.glob(f"sales-{tag}-*.db"))[:-keep]:
+        old.unlink()
+    return dest
 
 
 def _add_column(conn, table, col, decl):
@@ -349,8 +386,8 @@ def add_lead(conn, keyword=None, location=None, **fields):
         fields["company_id"] = master.upsert_company(conn, fields, source=fields.get("source"),
                                                      keyword=keyword or fields.get("niche"),
                                                      location=location if location is not None else fields.get("city"))
-    if fields.get("email") and master.email_status(conn, fields["email"]) == "invalid":
-        fields.pop("email")          # bounced for someone before: the auditor looks for another one
+    if fields.get("email") and (master.email_status(conn, fields["email"]) == "invalid" or master.is_erased(conn, fields["email"])):
+        fields.pop("email")          # bounced for someone before, or asked to be forgotten
     if not fields.get("email") and fields.get("company_id"):
         best = master.best_email(conn, fields["company_id"])
         if best:

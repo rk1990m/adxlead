@@ -40,6 +40,7 @@ function LeadView() {
   const { data: meta } = useMeta();
   const move = useMutation({ mutationFn: (cid: string) => api.patch(`/leads/${id}`, { campaign_id: Number(cid) }), onSuccess: () => { refresh(); toast.success("Moved to the other campaign."); }, onError: toast.error });
   const del = useMutation({ mutationFn: () => api.del(`/leads/${id}`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["leads"] }); toast.success("Lead deleted."); router.push("/leads"); }, onError: toast.error });
+  const erase = useMutation({ mutationFn: () => api.post(`/leads/${id}/erase`, { confirm: true }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["leads"] }); toast.success("This person's data was deleted everywhere."); router.push("/leads"); }, onError: toast.error });
 
   if (!id) return <EmptyState title="No lead selected" action={<Link href="/leads"><Button>Back to leads</Button></Link>} />;
   if (error) return <ErrorState error={error} retry={refetch} />;
@@ -83,10 +84,19 @@ function LeadView() {
             {["ready", "interested", "meeting_booked", "won", "nurture", "lost", "disqualified", "unsubscribed"].filter((s) => s !== lead.status)
               .map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
           </Select>
+          {lead.email && <Button variant="ghost" className="text-danger"
+            onClick={async () => { if (await confirm({ title: `Delete ${lead.email}'s data?`, body: "Use this when the person asks for their data to be deleted. The address is removed from every campaign and from the shared company database, and it can never be added again. This can't be undone.", confirm: "Delete their data", danger: true })) erase.mutate(); }}>Data request</Button>}
           <Button variant="ghost" aria-label="Delete lead" className="text-danger" icon={<Trash2 className="size-4" />}
             onClick={async () => { if (await confirm({ title: `Delete ${lead.company}?`, body: "The audit, emails, notes and proposals for this lead are deleted. This can't be undone.", confirm: "Delete", danger: true })) del.mutate(); }} />
         </div>
       </div>
+
+      {(lead.status === "bounced" || (!lead.email && ["audited", "ready", "new"].includes(lead.status))) && (
+        <div role="status" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-panel)] border border-line bg-surface px-4 py-3 text-[13.5px]">
+          <span>{lead.status === "bounced" ? "Emails to this company bounced and no other address is known." : "No email address found for this company yet."} If you find a real one (their website, LinkedIn), add it and emailing starts again.</span>
+          <Button size="sm" variant="primary" onClick={() => setEditing(true)}>Add email</Button>
+        </div>
+      )}
 
       {stageIdx >= 0 && (
         <ol className="mb-5 flex overflow-x-auto rounded-[var(--radius-panel)] border border-line bg-surface text-[12px]" aria-label="Sales stage">

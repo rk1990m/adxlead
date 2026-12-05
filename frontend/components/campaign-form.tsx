@@ -21,10 +21,10 @@ type Form = {
   website: string; company: string; one_liner: string; pitch: string; proof_points: string; sender_name: string; sender_title: string;
   booking_link: string; postal_address: string; call_to_action: string; banned_phrases: string;
   price_list: PriceItem[];
-  provider: string; link_url: string; instructions: string; razorpay_key_id: string; razorpay_key_secret: string; stripe_secret: string;
+  provider: string; link_url: string; instructions: string; razorpay_key_id: string; razorpay_key_secret: string; stripe_secret: string; stripe_webhook_secret: string; razorpay_webhook_secret: string;
   markets: string; niches: string; cities: string; search_terms: string; countries: string; hiring_keywords: string; funding: boolean; agency_reviews: boolean;
   ideal_customer: string; min_score: string; d1: string; d2: string; d3: string;
-  mailbox_ids: number[]; from_name: string;
+  mailbox_ids: number[]; from_name: string; checks: string[];
 };
 
 function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
@@ -37,13 +37,13 @@ function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
     call_to_action: o.call_to_action || "", banned_phrases: lines(o.banned_phrases),
     price_list: (c?.price_list || []).map((i) => ({ ...i })),
     provider: p?.provider || "", link_url: p?.link_url || "", instructions: p?.instructions || "", razorpay_key_id: p?.razorpay_key_id || "",
-    razorpay_key_secret: "", stripe_secret: "",
+    razorpay_key_secret: "", stripe_secret: "", stripe_webhook_secret: "", razorpay_webhook_secret: "",
     markets: "", niches: lines(h.maps?.niches), cities: lines(h.maps?.cities), search_terms: lines(h.job_boards?.search_terms),
     countries: (h.job_boards?.countries || []).join(", "), hiring_keywords: lines(h.hiring?.keywords), funding: !!h.funding?.enabled,
     agency_reviews: !!h.agency_reviews?.enabled, ideal_customer: s.qualifier?.ideal_customer || "",
     min_score: s.qualifier?.min_score != null ? String(s.qualifier.min_score) : "",
     d1: d[0] ? String(d[0]) : "", d2: d[1] ? String(d[1]) : "", d3: d[2] ? String(d[2]) : "",
-    mailbox_ids: c?.mailbox_ids || [], from_name: s.sending?.from_name || "",
+    mailbox_ids: c?.mailbox_ids || [], from_name: s.sending?.from_name || "", checks: s.auditor?.checks || [],
   };
 }
 
@@ -52,7 +52,8 @@ function toPayload(f: Form) {
     name: f.name, pricing: f.pricing, mode: f.mode, currency: f.currency, mailbox_ids: f.mailbox_ids,
     price_list: f.pricing === "list" ? f.price_list.filter((i) => i.name.trim()) : f.price_list.filter((i) => i.name.trim() && i.price !== ""),
     payment: { provider: f.pricing === "none" ? "" : f.provider, link_url: f.link_url, instructions: f.instructions,
-      razorpay_key_id: f.razorpay_key_id, razorpay_key_secret: f.razorpay_key_secret, stripe_secret: f.stripe_secret },
+      razorpay_key_id: f.razorpay_key_id, razorpay_key_secret: f.razorpay_key_secret, stripe_secret: f.stripe_secret,
+      stripe_webhook_secret: f.stripe_webhook_secret, razorpay_webhook_secret: f.razorpay_webhook_secret },
     settings: {
       offer: { company: f.company, website: f.website, one_liner: f.one_liner, pitch: f.pitch, proof_points: byLine(f.proof_points),
         sender_name: f.sender_name, sender_title: f.sender_title, booking_link: f.booking_link, postal_address: f.postal_address,
@@ -62,6 +63,7 @@ function toPayload(f: Form) {
       qualifier: { ideal_customer: f.ideal_customer, min_score: f.min_score },
       sequence: { followup_days: f.d1 && f.d2 && f.d3 ? [f.d1, f.d2, f.d3] : [] },
       sending: { from_name: f.from_name },
+      auditor: { checks: f.checks },
     },
   };
 }
@@ -194,7 +196,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
       : api.post<{ campaign: Campaign }>("/campaigns", { ...toPayload(f), status: start ? "active" : undefined }),
     onSuccess: (r, start) => {
       refresh();
-      setF((x) => ({ ...x, razorpay_key_secret: "", stripe_secret: "" }));
+      setF((x) => ({ ...x, razorpay_key_secret: "", stripe_secret: "", stripe_webhook_secret: "", razorpay_webhook_secret: "" }));
       if (campaign) { toast.success("Campaign saved."); return; }
       toast.success(start ? `${r.campaign.name} is running.` : `${r.campaign.name} created. Start it from the list when you're ready.`);
       router.replace("/campaigns");
@@ -384,6 +386,9 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
                   <PasswordInput id="p-ss" autoComplete="new-password" value={f.stripe_secret} onChange={set("stripe_secret")} placeholder="sk_live_..." /></Field>}
                 {f.provider === "link" && <Field label="Payment page" htmlFor="p-link"><Input id="p-link" inputMode="url" value={f.link_url} onChange={set("link_url")} placeholder="https://paypal.me/yourbusiness" /></Field>}
                 {f.provider === "manual" && <Field label="How to pay" htmlFor="p-ins" hint="Shown on the proposal and in the email."><Textarea id="p-ins" value={f.instructions} onChange={set("instructions")} className="min-h-24" placeholder={"Bank: ...\nAccount name: ...\nIBAN / account number: ..."} /></Field>}
+                {(f.provider === "stripe" || f.provider === "razorpay") && <WebhookSetup provider={f.provider} campaign={campaign}
+                  value={f.provider === "stripe" ? f.stripe_webhook_secret : f.razorpay_webhook_secret}
+                  onChange={(v) => setF((x) => (f.provider === "stripe" ? { ...x, stripe_webhook_secret: v } : { ...x, razorpay_webhook_secret: v }))} />}
                 {campaign && ["razorpay", "stripe"].includes(f.provider) && (campaign.payment.provider === f.provider) &&
                   <Button type="button" size="sm" loading={testPay.isPending} onClick={() => testPay.mutate()}>Test saved keys</Button>}
               </div>
@@ -415,6 +420,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
               <Textarea id="c-ideal" value={f.ideal_customer} onChange={set("ideal_customer")} placeholder={isDefault ? "From Settings" : "Independent clinics with 1-3 locations. Not hospital groups."} className="min-h-20" />
             </Row>
           </div>
+          {data.checks && <AuditChecks checks={data.checks} value={f.checks} onChange={(v) => setF((x) => ({ ...x, checks: v }))} />}
           <More label="More sources: job boards, hiring posts, funding news">
             <Row label="Job boards" hint="Companies posting these jobs. Countries as codes: US, GB, AU.">
               <div className="grid gap-2 sm:grid-cols-[1fr_140px]">
@@ -503,5 +509,63 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
         </>}
       </div>
     </form>
+  );
+}
+
+
+const CHECK_GROUPS: { id: string; title: string; body: string }[] = [
+  { id: "website", title: "Website problems", body: "For selling websites, redesigns, SEO. Speed, mobile, security, old code." },
+  { id: "automation", title: "Missing automation", body: "For AI agents and chatbots. No chat, no online booking, no WhatsApp." },
+  { id: "marketing", title: "Marketing gaps", body: "For ads and social media. No visitor tracking, no social links." },
+];
+
+function AuditChecks({ checks, value, onChange }: { checks: { groups: Record<string, string[]>; labels: Record<string, string> }; value: string[]; onChange: (v: string[]) => void }) {
+  const on = value.length ? value : checks.groups.website;
+  const toggle = (code: string) => onChange(on.includes(code) ? on.filter((c) => c !== code) : [...on, code]);
+  const pick = (g: string) => onChange(Array.from(new Set(checks.groups[g])));
+  const all = Array.from(new Set(Object.values(checks.groups).flat()));
+  return (
+    <div className="border-t border-line py-4">
+      <p className="text-[13.5px] font-medium">What to look for on their website</p>
+      <p className="mb-3 text-[12.5px] text-muted">The audit and the first email mention only these. Pick a starting set, then adjust.</p>
+      <div className="mb-3 grid gap-2 sm:grid-cols-3">
+        {CHECK_GROUPS.map((g) => {
+          const active = checks.groups[g.id].every((c) => on.includes(c)) && on.length === checks.groups[g.id].length;
+          return (
+            <button key={g.id} type="button" onClick={() => pick(g.id)} aria-pressed={active}
+              className={cx("rounded-[var(--radius-control)] border px-3 py-2 text-left text-[12.5px] focus-visible:outline-2 focus-visible:outline-pine",
+                active ? "border-pine bg-pine-tint" : "border-line hover:border-pine")}>
+              <b className="block text-[13px] font-medium text-ink">{g.title}</b><span className="text-muted">{g.body}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="grid gap-1.5 sm:grid-cols-2">
+        {all.map((code) => <Checkbox key={code} label={checks.labels[code] || code} checked={on.includes(code)} onChange={() => toggle(code)} />)}
+      </div>
+    </div>
+  );
+}
+
+
+function WebhookSetup({ provider, campaign, value, onChange }: { provider: "stripe" | "razorpay"; campaign?: Campaign; value: string; onChange: (v: string) => void }) {
+  const url = campaign?.payment.webhook_urls?.[provider];
+  const saved = provider === "stripe" ? campaign?.payment.stripe_webhook_set : campaign?.payment.razorpay_webhook_set;
+  const events = provider === "stripe"
+    ? "checkout.session.completed, invoice.paid, invoice.payment_failed, customer.subscription.updated, customer.subscription.deleted"
+    : "payment_link.paid, subscription.charged, subscription.pending, subscription.halted, subscription.cancelled";
+  return (
+    <div className="rounded-[var(--radius-control)] border border-line p-3 text-[13px]">
+      <p className="font-medium">Instant payment updates (optional)</p>
+      <p className="mt-1 text-muted">Without this, payments are checked every 15 minutes. With it, renewals, failed payments and cancellations show in your pipeline at once.</p>
+      {url ? <>
+        <p className="mt-2 text-muted">In {provider === "stripe" ? "Stripe: Developers, Webhooks, Add endpoint" : "Razorpay: Settings, Webhooks, Add new webhook"}, paste this address and choose these events:</p>
+        <code className="mt-1 block break-all rounded bg-sunken px-2 py-1 text-[12px]">{url}</code>
+        <p className="mt-1 text-[12px] text-muted">{events}</p>
+        <div className="mt-2"><Field label={provider === "stripe" ? "Signing secret" : "Webhook secret"} htmlFor={`wh-${provider}`}
+          hint={saved ? "Saved. Leave empty to keep it." : provider === "stripe" ? "Starts with whsec_. Shown after you add the endpoint." : "The secret you typed in Razorpay."}>
+          <PasswordInput id={`wh-${provider}`} autoComplete="new-password" value={value} onChange={(e) => onChange(e.target.value)} /></Field></div>
+      </> : <p className="mt-2 text-muted">Save the campaign first to get its webhook address.</p>}
+    </div>
   );
 }

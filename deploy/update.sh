@@ -21,6 +21,20 @@ build_frontend() {
 }
 build_frontend || echo "App build failed - the previous build (if any) is kept. See the output above." >&2
 
+# Back up the database BEFORE the new code is copied in (new code may upgrade the tables on its first run;
+# cron could start it any minute). Plain Python sqlite backup, so it doesn't depend on either code version.
+if [ -f "$APP/data/sales.db" ]; then
+  mkdir -p "$APP/data/backups"
+  "$APP"/venv/bin/python - "$APP/data/sales.db" "$APP/data/backups/sales-pre-update-$(date -u +%Y%m%d-%H%M%S).db" <<'PY' || {
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as a, sqlite3.connect(sys.argv[2]) as b:
+    a.backup(b)
+print("Database backed up to", sys.argv[2])
+PY
+    echo "Backup failed - update stopped, nothing changed." >&2; exit 1; }
+  ls -1t "$APP"/data/backups/sales-pre-update-*.db 2>/dev/null | tail -n +11 | xargs -r rm -f
+fi
+
 rsync -a --delete --exclude .git --exclude data --exclude venv --exclude .env --exclude config.yaml \
   --exclude frontend/node_modules --exclude frontend/.next "$SRC"/ "$APP"/
 "$APP"/venv/bin/pip install -q -r "$APP"/requirements.txt

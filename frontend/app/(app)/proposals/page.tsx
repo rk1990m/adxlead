@@ -3,10 +3,10 @@ import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileText } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, BILLING_STATE } from "@/lib/api";
 import type { DealRow } from "@/lib/api";
 import { dateTime, money } from "@/lib/format";
-import { EmptyState, ErrorState, PageHeader, Panel, SkeletonRows, StatusBadge, Tabs } from "@/components/ui";
+import { Badge, EmptyState, ErrorState, PageHeader, Panel, SkeletonRows, StatusBadge, Tabs } from "@/components/ui";
 
 export default function ProposalsPage() {
   const [tab, setTab] = useState("all");
@@ -36,7 +36,9 @@ export default function ProposalsPage() {
                   <td className="px-4 py-2.5"><Link href={`/proposals/edit?id=${d.id}`} className="font-medium hover:text-pine">{d.company}</Link><div className="text-[12px] text-muted">{d.contact_name || d.email}</div></td>
                   <td className="px-3 py-2.5 text-muted">{d.kind === "list" ? `${d.seats} item${d.seats === 1 ? "" : "s"} · ${d.billing}` : `${d.package} · ${d.billing} · ${d.seats} seat${d.seats === 1 ? "" : "s"}`}</td>
                   <td className="num px-3 py-2.5 font-medium">{d.currency && d.currency !== "USD" ? `${d.currency} ${d.first_payment.toLocaleString("en-US")}` : money(d.first_payment)}</td>
-                  <td className="px-3 py-2.5"><StatusBadge status={d.status} label={{ draft: "Draft", sent: "Waiting for payment", paid: "Paid" }[d.status]} /></td>
+                  <td className="px-3 py-2.5">{d.billing_state && BILLING_STATE[d.billing_state] && d.billing_state !== "active"
+                    ? <span title={d.billing_state_at ? `Updated ${dateTime(d.billing_state_at)}` : undefined}><Badge tone={BILLING_STATE[d.billing_state].tone}>{BILLING_STATE[d.billing_state].label}{d.billing_state === "renewed" && d.renewals_paid ? ` ×${d.renewals_paid}` : ""}</Badge></span>
+                    : <StatusBadge status={d.status} label={{ draft: "Draft", sent: "Waiting for payment", paid: "Paid" }[d.status]} />}</td>
                   <td className="num px-3 py-2.5 text-muted">{d.views}×</td>
                   <td className="num px-3 py-2.5 text-muted">{d.followups_sent}</td>
                   <td className="px-3 py-2.5 text-muted">{dateTime(d.paid_at || d.sent_at || d.created_at)}</td>

@@ -10,6 +10,7 @@ keyword + place, companies already in the master come straight in, and only what
 - Who replied, who unsubscribed, prices, notes: that's each user's private data and never stored here.
 - A website audit is reused for AUDIT_DAYS so the same site isn't fetched again for every user.
 """
+import hashlib
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -78,9 +79,42 @@ def upsert_company(conn, row, source=None, keyword=None, location=None, ref=None
     return cid
 
 
-def add_email(conn, company_id, email, origin=None):
+def _hash(email):
+    return hashlib.sha256((email or "").strip().lower().encode()).hexdigest()
+
+
+def is_erased(conn, email):
+    return bool(email) and conn.execute("SELECT 1 FROM erased WHERE email_hash=?", (_hash(email),)).fetchone() is not None
+
+
+def erase(conn, email):
+    """Right to erasure: delete everything about this person, in the master and in every account's leads.
+    Only a hash stays, so no search or import can add the address again. A lead with a paid deal keeps the
+    company and the invoice record but loses the person's details. Returns the number of leads changed."""
     email = (email or "").strip().lower()
     if "@" not in email:
+        return 0
+    n = 0
+    for lead in conn.execute("SELECT * FROM leads WHERE lower(email)=?", (email,)).fetchall():
+        paid = conn.execute("SELECT 1 FROM deals WHERE lead_id=? AND status='paid'", (lead["id"],)).fetchone()
+        if paid:
+            conn.execute("UPDATE leads SET email=NULL, contact_name=NULL, contact_role=NULL, phone=NULL WHERE id=?", (lead["id"],))
+            conn.execute("DELETE FROM messages WHERE lead_id=? AND kind IN ('inbound','reply','first','followup','nurture')", (lead["id"],))
+        else:
+            for t in ("messages", "audits", "deals", "events", "notes"):
+                conn.execute(f"DELETE FROM {t} WHERE lead_id=?", (lead["id"],))
+            conn.execute("DELETE FROM leads WHERE id=?", (lead["id"],))
+        n += 1
+    conn.execute("DELETE FROM master_emails WHERE email=?", (email,))
+    conn.execute("DELETE FROM suppression WHERE email=?", (email,))
+    conn.execute("INSERT OR IGNORE INTO erased (email_hash, created_at) VALUES (?,?)", (_hash(email), _now()))
+    conn.commit()
+    return n
+
+
+def add_email(conn, company_id, email, origin=None):
+    email = (email or "").strip().lower()
+    if "@" not in email or is_erased(conn, email):
         return
     conn.execute("INSERT OR IGNORE INTO master_emails (company_id, email, status, origin, first_seen) VALUES (?,?, 'unknown', ?, ?)",
                  (company_id, email, origin, _now()))
@@ -95,7 +129,7 @@ def email_status(conn, email):
 def email_event(conn, email, event):
     """delivered | replied | bounced, learned from any user's sending."""
     email = (email or "").strip().lower()
-    if "@" not in email:
+    if "@" not in email or is_erased(conn, email):
         return
     col = {"delivered": "delivered", "replied": "replied", "bounced": "bounced"}[event]
     status = {"bounced": "invalid", "replied": "valid"}.get(event)

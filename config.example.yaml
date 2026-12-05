@@ -20,6 +20,7 @@ offer:
   call_to_action: Open to a quick 15-minute call this week?
   booking_link: https://calendly.com/your-link/15min   # REPLACE with your Calendly link
   postal_address: "New Tech Solution, India"           # required in cold emails (CAN-SPAM)
+  legal_name: "New Tech Solution"                      # company that runs AdxLead, shown on /privacy
   # The Writer, Closer and Deal agent may never use these words/claims.
   # Add any private phrases here in your own config.yaml on the server (config.yaml is never committed).
   banned_phrases:

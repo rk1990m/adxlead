@@ -105,12 +105,12 @@ def test_cloudflare_email_decoding():
 
 def test_mx_check_drops_dead_domains(conn, cfg, monkeypatch):
     import responses
-    monkeypatch.setattr(auditor, "has_mx", lambda d: d != "dead.com")
+    monkeypatch.setattr(auditor, "has_mx", lambda d: d != "old.shop.com")
     with responses.RequestsMock() as rsps:
-        rsps.get("https://shop.com/", body='<html><title>x</title><a href="mailto:a@dead.com">a</a>'
+        rsps.get("https://shop.com/", body='<html><title>x</title><a href="mailto:a@old.shop.com">a</a>'
                                             '<a href="mailto:b@shop.com">b</a></html>')
         lid = db.add_lead(conn, source="maps", company="Shop", website="https://shop.com/", domain="shop.com")
         auditor.audit_lead(conn, conn.execute("SELECT * FROM leads WHERE id=?", (lid,)).fetchone(), cfg)
     row = conn.execute("SELECT email FROM leads WHERE id=?", (lid,)).fetchone()
     assert row["email"] == "b@shop.com"
-    assert db.latest_audit(conn, lid)["facts"]["emails_rejected_no_mx"] == ["a@dead.com"]
+    assert db.latest_audit(conn, lid)["facts"]["emails_rejected_no_mx"] == ["a@old.shop.com"]

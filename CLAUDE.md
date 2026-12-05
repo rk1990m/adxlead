@@ -59,10 +59,24 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 - Unsubscribe (`optout.py`): per account (`campaigns.account_id`, 1 = owner until SaaS accounts). Link `/u/<token>`
   (HMAC token, GET = confirm page, POST = unsubscribe, also RFC 8058 one-click from Gmail/Yahoo), reply
   "unsubscribe", or owner marking it - all stop every campaign of that account for that address. A shared inbox
-  (info@, contact@... `optout.is_role`) also stops the company's other shared inboxes; named people (ceo@, rohit@)
-  are only stopped by their own opt-out, and the account's other campaigns move to them. Other accounts keep going. `db.is_suppressed(conn, email, account_id)` also blocks master-invalid addresses.
+  (info@, contact@, smiledental@... `optout.kind` = shared) also stops the company's other shared inboxes; senior
+  or named people (ceo@, director@, rohit@, j.smith@) are mailed until they opt out themselves, and the leads of
+  that account (same campaign too) move to them. Other accounts keep going. Emails are never made up: only
+  addresses found on the company's site / Maps / job boards, own domain or a free mailbox (`auditor.clean_emails`). `db.is_suppressed(conn, email, account_id)` also blocks master-invalid addresses.
   If someone at that company writes back themselves (e.g. CEO after info@ opted out), only that address is
   allowed again (`db.allow`) and the reply always waits for the owner; the rest of the company stays blocked.
+- Data requests: `master.erase(email)` (API `POST /leads/<id>/erase {confirm:true}`, CLI `forget`) deletes the
+  person everywhere; only a sha256 stays in `erased` so nothing re-adds it. Public `/privacy` page.
+- Audit checks per campaign (`settings.auditor.checks`, catalog `auditor.CHECKS`: website / automation /
+  marketing). The base audit is shared through the master; each campaign keeps only its checks in its report.
+- Payment webhooks (`webhooks.py`): `/webhooks/stripe|razorpay/<campaign_id>`, HMAC-verified with the campaign's
+  webhook secret (encrypted), each event once (`webhook_events`), only that campaign's deals. Sets
+  `payment_meta.billing_state` (active / renewed / payment_failed / cancelling / cancelled) shown on proposals and
+  pipeline cards; failures and cancellations email the owner. `deals.tick` polling stays as a fallback.
+- Campaign results: `GET /campaigns/<id>/results` (sent, replied, following up, no reply, unsubscribed, bounced,
+  recovered, waiting) and the page `/campaigns/results?id=`.
+- Backups: `python -m salesagent backup` (no migrations), nightly in cron, and `deploy/update.sh` copies the DB
+  before new code is installed.
 - `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,
   pages fetched with `net.fetch_page`); AI target suggestions; price file parsing. Nothing is saved there.
 
@@ -72,7 +86,7 @@ python -m salesagent find            # Hunter + Auditor + Qualifier (cron: daily
 python -m salesagent work            # inbox + deals + sequence + send (cron: every 15 min)
 python -m salesagent audit acme.com  # audit one domain
 python -m salesagent propose 42 --role full-stack-developer:2 --package growth --billing monthly --notes "..." [--send]
-python -m salesagent stats | report | pause | resume | export leads.csv
+python -m salesagent stats | report | pause | resume | export leads.csv | backup | forget a@b.com
 python -m pytest -q                  # tests (all network calls are mocked)
 ```
 SaaS plan: `docs/SAAS_ARCHITECTURE.md`, `docs/SAAS_ROADMAP.md` (M0 security done).

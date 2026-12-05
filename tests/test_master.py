@@ -259,7 +259,8 @@ def test_named_people_are_not_blocked_by_info(conn, cfg):
     co = db.get_lead(conn, leads["a1"])["company_id"]
     master.add_email(conn, co, "ceo@cust-a.example")
     optout.unsubscribe(conn, db.get_lead(conn, leads["a1"]), "link")       # info@ says stop
-    assert db.get_lead(conn, leads["a1"])["status"] == "unsubscribed"     # that lead stops
+    same = db.get_lead(conn, leads["a1"])                                  # same campaign: the CEO may still be written to
+    assert same["email"] == "ceo@cust-a.example" and same["status"] == "ready"
     other = db.get_lead(conn, leads["a2"])                                 # same account, other offer
     assert other["email"] == "ceo@cust-a.example" and other["status"] == "ready"
     assert db.get_lead(conn, leads["b1"])["email"] == "info@cust-a.example"   # other account untouched
@@ -276,3 +277,70 @@ def test_person_opt_out_blocks_only_that_person(conn, cfg):
     assert not db.is_suppressed(conn, "info@cust-b.example", 1)
     assert not db.is_suppressed(conn, "priya@cust-b.example", 1)
     assert optout.is_role("Info@x.com") and optout.is_role("customer-service@x.com") and not optout.is_role("ceo@x.com")
+
+
+def test_email_kinds():
+    k = optout.kind
+    assert [k(e) for e in ("ceo@a.com", "director.sales@a.com", "rohit@a.com", "j.smith@a.com", "priya_k@a.com")] == ["person"] * 5
+    assert [k(e) for e in ("info@a.com", "contact@a.com", "smiledental@smiledental.com", "leedsdentalclinic@x.com",
+                           "office2@a.com", "customer-service@a.com")] == ["shared"] * 6
+
+
+def test_footer_emails_of_other_companies_are_dropped():
+    assert auditor.clean_emails(["web@designagency.com", "hi@shop.com", "shopowner@gmail.com"], "shop.com") == \
+        ["hi@shop.com", "shopowner@gmail.com"]
+
+
+def test_backup_copies_without_migrating(tmp_path, monkeypatch):
+    path = tmp_path / "sales.db"
+    raw = sqlite3.connect(path)
+    raw.execute("CREATE TABLE leads (id INTEGER PRIMARY KEY, UNIQUE(id))")
+    raw.commit()
+    raw.close()
+    dest = db.backup(str(path), keep=2, tag="t")
+    assert dest.exists() and "master_companies" not in str(sqlite3.connect(dest).execute("SELECT sql FROM sqlite_master").fetchall())
+    for _ in range(3):
+        db.backup(str(path), keep=2, tag="t")
+    assert len(list((tmp_path / "backups").glob("sales-t-*.db"))) <= 2
+
+
+def test_erase_removes_person_everywhere_and_blocks_re_adding(conn, cfg):
+    leads = two_accounts(conn, cfg)
+    n = master.erase(conn, "INFO@cust-a.example")
+    assert n == 3 and conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM master_emails WHERE email='info@cust-a.example'").fetchone()[0] == 0
+    assert "info@" not in str(conn.execute("SELECT * FROM erased").fetchall())   # only a hash is kept
+    c = campaigns.default_id(conn)
+    lid = db.add_lead(conn, source="maps", company="Customer A", domain="cust-a.example", email="info@cust-a.example", campaign_id=c)
+    assert db.get_lead(conn, lid)["email"] is None
+    assert conn.execute("SELECT COUNT(*) FROM master_companies").fetchone()[0] == 1       # the company itself stays
+
+
+def test_privacy_page_is_public(tmp_path, monkeypatch):
+    from salesagent.web import app as webapp
+    webapp._conn = None
+    webapp.app.config.update(TESTING=True, DB_PATH=str(tmp_path / "p.db"))
+    r = webapp.app.test_client().get("/privacy")
+    assert r.status_code == 200 and b"Delete your data" in r.data
+    webapp._conn = None
+
+
+def test_campaign_results_buckets(conn, cfg):
+    from salesagent.web.api import campaign_results
+    c = campaigns.ensure_default(conn, cfg)
+    ids = [db.add_lead(conn, source="maps", company=f"Co{i}", domain=f"co{i}.example", email=f"x@co{i}.example", campaign_id=c)
+           for i in range(6)]
+    for lid in ids[:5]:
+        db.add_message(conn, lid, "first", "hi", "b", status="sent", step=1)
+    db.update_lead(conn, ids[0], status="in_sequence")
+    db.update_lead(conn, ids[1], status="replied")
+    db.add_message(conn, ids[1], "inbound", "Re", "yes", status="received")
+    db.update_lead(conn, ids[2], status="unsubscribed")
+    db.update_lead(conn, ids[3], status="bounced")
+    db.update_lead(conn, ids[4], status="ready")
+    db.log_event(conn, ids[4], "bounce_recovered", "x")
+    db.update_lead(conn, ids[5], status="audited")
+    r = {k: [d["id"] for d in v] for k, v in campaign_results(conn, c).items()}
+    assert len(r["sent"]) == 5 and set(r["following_up"]) == {ids[0], ids[4]} and r["replied"] == [ids[1]]   # ids[4] restarted
+    assert r["unsubscribed"] == [ids[2]] and r["bounced"] == [ids[3]] and r["recovered"] == [ids[4]]
+    assert r["waiting"] == [ids[5]]

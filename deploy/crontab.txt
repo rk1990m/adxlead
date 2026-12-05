@@ -12,5 +12,5 @@ APP=/opt/cloudesk-sales-agent
 # Daily report to OWNER_EMAIL at 21:07 IST
 7 21 * * *  cd $APP && venv/bin/python -m salesagent report >> data/cron.log 2>&1
 
-# Nightly backup (keeps 7 days)
-45 3 * * *  cd $APP && sqlite3 data/sales.db ".backup data/backup-$(date +\%a).db"
+# Nightly database backup to data/backups (keeps 14). Copy data/backups and .env off the server now and then.
+45 3 * * *  cd $APP && venv/bin/python -m salesagent backup --tag daily --keep 14 >> data/cron.log 2>&1

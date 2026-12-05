@@ -32,14 +32,54 @@ WEIGHTS = {
     "no_title": 6, "no_meta_description": 6, "no_h1": 4, "old_jquery": 8, "flash": 15,
     "no_contact_form": 6, "images_no_alt": 4, "mixed_content": 6, "low_pagespeed": 12,
     "site_builder": 6, "no_website": 20,
+    "no_chat": 10, "no_online_booking": 10, "no_whatsapp": 5, "no_analytics": 6, "no_social_links": 4,
 }
+
+# What each campaign can look for on a prospect's website. A campaign picks the ones that fit its offer
+# (settings.auditor.checks); none picked = the website checks (the original behaviour).
+CHECKS = {
+    "website": ["no_https", "not_mobile", "slow", "low_pagespeed", "outdated_copyright", "no_title", "no_meta_description",
+                "no_h1", "old_jquery", "flash", "site_builder", "images_no_alt", "mixed_content", "no_contact_form"],
+    "automation": ["no_chat", "no_online_booking", "no_whatsapp", "no_contact_form"],
+    "marketing": ["no_analytics", "no_social_links", "no_meta_description", "no_title", "slow", "not_mobile"],
+}
+CHECK_LABELS = {
+    "no_https": "No HTTPS", "not_mobile": "Not mobile friendly", "slow": "Slow homepage", "low_pagespeed": "Low PageSpeed score",
+    "outdated_copyright": "Old copyright year", "no_title": "No page title", "no_meta_description": "No meta description",
+    "no_h1": "No main heading", "old_jquery": "Old jQuery", "flash": "Uses Flash", "site_builder": "Basic site builder",
+    "images_no_alt": "Images without alt text", "mixed_content": "Insecure files on HTTPS", "no_contact_form": "No contact form",
+    "no_chat": "No live chat or chatbot", "no_online_booking": "No online booking", "no_whatsapp": "No WhatsApp link",
+    "no_analytics": "No visitor tracking", "no_social_links": "No social media links",
+}
+ALWAYS = ("unreachable", "no_website")
+ALL_CHECKS = sorted({c for group in CHECKS.values() for c in group})
+CHAT_RE = re.compile(r"tawk\.to|intercom|drift\.com|crisp\.chat|tidio|livechatinc|zopim|zendesk.*(?:widget|chat)|"
+                     r"hs-scripts|js\.hs-|freshchat|olark|chatbase|botpress|manychat|landbot|smartsupp|chatra", re.I)
+BOOKING_RE = re.compile(r"calendly\.com|acuityscheduling|setmore|simplybook|booksy|zocdoc|opentable|resy\.com|fresha|"
+                        r"squareup\.com/appointments|vagaro|mindbodyonline|youcanbook|cal\.com/|appointy|"
+                        r"book (?:an |your )?(?:appointment|online|now)", re.I)
+ANALYTICS_RE = re.compile(r"googletagmanager|google-analytics|gtag\(|fbq\(|connect\.facebook\.net|plausible\.io|"
+                          r"clarity\.ms|hotjar|segment\.com|matomo", re.I)
+SOCIAL_RE = re.compile(r"(?:facebook|instagram|linkedin|twitter|x|youtube|tiktok)\.com/[A-Za-z0-9_.-]+", re.I)
+
+
+def campaign_checks(cfg):
+    """The check codes this campaign wants (see CHECKS)."""
+    picked = [c for c in (cfg.get("auditor", {}).get("checks") or []) if c in ALL_CHECKS]
+    return set(picked or CHECKS["website"])
 
 
 def clean_emails(found, domain=None):
+    """Emails that belong to the company: its own domain, or a free mailbox (small shops use gmail). Another
+    company's address on the page (e.g. the web designer in the footer) is dropped. Nothing is ever made up."""
+    from .deliverability import FREE
     out = []
     for e in found:
         e = e.lower().strip(".")
         if any(j in e for j in JUNK_EMAIL) or len(e) > 80:
+            continue
+        host = e.partition("@")[2]
+        if domain and not (host == domain or host.endswith("." + domain) or host in FREE):
             continue
         if e not in out:
             out.append(e)
@@ -163,6 +203,23 @@ def analyse_html(html_text, final_url, elapsed, slow_after):
         add("images_no_alt", f"{len(no_alt)} of {len(imgs)} images have no alt text (SEO and accessibility).")
     if final_url.startswith("https://") and re.search(r'(?:src|href)="http://[^"]+\.(?:js|css|png|jpg)', html_text):
         add("mixed_content", "Some files load over insecure HTTP on the HTTPS page (mixed content).")
+
+    facts["has_chat"] = bool(CHAT_RE.search(html_text))
+    if not facts["has_chat"]:
+        add("no_chat", "There is no live chat or chatbot, so visitors after hours can't get answers.")
+    facts["has_booking"] = bool(BOOKING_RE.search(html_text))
+    if not facts["has_booking"]:
+        add("no_online_booking", "Visitors can't book online; they have to call or email.")
+    facts["has_whatsapp"] = bool(re.search(r"wa\.me/|api\.whatsapp\.com|whatsapp://", html_text, re.I))
+    if not facts["has_whatsapp"]:
+        add("no_whatsapp", "There is no WhatsApp link for quick questions.")
+    facts["has_analytics"] = bool(ANALYTICS_RE.search(html_text))
+    if not facts["has_analytics"]:
+        add("no_analytics", "We found no visitor tracking (like Google Analytics), so the site's traffic isn't measured.")
+    facts["has_social"] = bool(SOCIAL_RE.search(html_text))
+    if not facts["has_social"]:
+        add("no_social_links", "The homepage doesn't link to any social media pages.")
+    facts["checks_run"] = ALL_CHECKS
     return issues, facts, soup
 
 
@@ -204,6 +261,8 @@ def score_lead(source, issues):
 
 
 def audit_lead(conn, lead, cfg):
+    from . import campaigns
+    cfg = campaigns.for_lead(conn, cfg, lead)
     acfg = cfg.get("auditor", {})
     timeout = acfg.get("timeout_seconds", 15)
     slow_after = acfg.get("slow_page_seconds", 3.0)
@@ -222,7 +281,10 @@ def audit_lead(conn, lead, cfg):
             db.update_lead(conn, lead["id"], website=website, domain=domain)
 
     emails = []
+    wanted = campaign_checks(cfg)
     cached = master.cached_audit(conn, lead["company_id"]) if lead["company_id"] and website else None
+    if cached and not wanted <= set(cached["facts"].get("checks_run") or CHECKS["website"]):
+        cached = None      # saved before this kind of check existed: look at the site again
     if cached:
         # another search (maybe another user's) checked this website recently: reuse it, don't fetch again
         issues, facts = cached["issues"], dict(cached["facts"], from_cache=cached["audited_at"])
@@ -280,6 +342,7 @@ def audit_lead(conn, lead, cfg):
         if website and not cached and not facts.get("error"):
             master.save_audit(conn, lead["company_id"], issues, facts)
     facts["emails_found"] = emails[:5]
+    issues = [i for i in issues if i["code"] in wanted or i["code"] in ALWAYS]   # only what this campaign sells
     score = score_lead(lead["source"], issues)
     db.save_audit(conn, lead["id"], score, issues, facts)
     update = {"status": "audited", "score": score, "email": emails[0] if emails else None}

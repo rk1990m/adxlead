@@ -117,6 +117,9 @@ def merged(base, camp):
         out.setdefault("sending", {})["daily_limit"] = int(snd["daily_limit"])
     if snd.get("from_name"):
         out.setdefault("sending", {})["from_name"] = snd["from_name"]
+    checks = (s.get("auditor") or {}).get("checks") or []
+    if checks:
+        out.setdefault("auditor", {})["checks"] = list(checks)
     mode = camp["mode"] if "mode" in camp.keys() else "settings"
     if mode in ("auto", "manual"):
         out["autopilot"] = mode == "auto"

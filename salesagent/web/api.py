@@ -289,6 +289,9 @@ def _deal_rows(where="1=1", params=(), limit=50):
                             f"WHERE {where} ORDER BY d.id DESC LIMIT ?", (*params, limit)):
         d = dict(r)
         q = json.loads(d.pop("quote"))
+        meta = json.loads(d.pop("payment_meta", None) or "{}")
+        d.update(billing_state=meta.get("billing_state"), billing_state_at=meta.get("billing_state_at"),
+                 renewals_paid=meta.get("renewals_paid", 0))
         d.update(first_payment=q["first_payment"], package=q["package_name"], billing=q["billing"], seats=q["seats"],
                  kind=q.get("kind", "cloudesk"), currency=q.get("currency", "USD"),
                  previous_total=q["previous_total"], url=f"{env('PUBLIC_BASE_URL').rstrip('/')}/proposal/{d['token']}")
@@ -411,12 +414,32 @@ def lead_update(lead_id):
     lead = db.get_lead(c, lead_id) or abort(404)
     data = body()
     fields = {k: (str(v).strip() or None) for k, v in data.items() if k in EDITABLE}
+    new_email = None
     if "email" in fields and fields["email"]:
         fields["email"] = fields["email"].lower()
+        if fields["email"] != (lead["email"] or "").lower():
+            e = fields["email"]
+            if "@" not in e or len(e) > 120:
+                return jsonify(error="bad_email", message="That doesn't look like an email address."), 400
+            if master.is_erased(c, e):
+                return jsonify(error="erased", message="This person asked for their data to be deleted. It can't be added."), 400
+            if master.email_status(c, e) == "invalid":
+                return jsonify(error="bounced", message="This address bounced before. Try another one."), 400
+            if db.is_suppressed(c, e, db.account_of(c, lead)):
+                return jsonify(error="unsubscribed", message="This address unsubscribed from your emails."), 400
+            new_email = e
     if "website" in fields:
         fields["domain"] = net.domain_of(fields["website"])
     if fields:
         db.update_lead(c, lead_id, **fields)
+    if new_email:
+        # a found address the owner typed in: it goes to the master too, and a bounced lead starts again
+        if lead["company_id"]:
+            master.add_email(c, lead["company_id"], new_email, "manual")
+            c.commit()
+        if lead["status"] == "bounced":
+            db.update_lead(c, lead_id, seq_step=0)
+            db.set_status(c, lead_id, "ready", f"new email added: {new_email}")
     if data.get("campaign_id") and int(data["campaign_id"]) != lead["campaign_id"]:
         target = campaigns.get(c, int(data["campaign_id"]))
         if not target:
@@ -431,6 +454,22 @@ def lead_update(lead_id):
             return jsonify(error="bad_status"), 400
         _set_status(c, lead, status, "changed in app")
     return jsonify(lead=dict(db.get_lead(c, lead_id)))
+
+
+@bp.post("/leads/<int:lead_id>/erase")
+@api_login_required
+def lead_erase(lead_id):
+    """Someone asked for their data to be deleted: remove this person everywhere (needs confirm:true)."""
+    c = conn()
+    lead = db.get_lead(c, lead_id) or abort(404)
+    if body().get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm to delete this person's data everywhere."), 400
+    if not lead["email"]:
+        _delete_lead(c, lead_id)
+        return jsonify(erased=1)
+    n = master.erase(c, lead["email"])
+    log.info("Erased a person's data on request (%d leads)", n)
+    return jsonify(erased=n)
 
 
 def _set_status(c, lead, status, why):
@@ -906,8 +945,10 @@ def run_now(what):
 def pipeline():
     c = conn()
     draft_leads = {r[0] for r in c.execute("SELECT lead_id FROM deals WHERE status='draft'")}
-    values = {r["lead_id"]: json.loads(r["quote"])["first_payment"]
-              for r in c.execute("SELECT lead_id, quote FROM deals WHERE id IN (SELECT MAX(id) FROM deals GROUP BY lead_id)")}
+    values, billing = {}, {}
+    for r in c.execute("SELECT lead_id, quote, payment_meta FROM deals WHERE id IN (SELECT MAX(id) FROM deals GROUP BY lead_id)"):
+        values[r["lead_id"]] = json.loads(r["quote"])["first_payment"]
+        billing[r["lead_id"]] = json.loads(r["payment_meta"] or "{}").get("billing_state")
     nxt = {r[0]: r[1] for r in c.execute("SELECT lead_id, MIN(scheduled_at) FROM messages WHERE status='approved' GROUP BY lead_id")}
     cols = {s: [] for s, _, _ in STAGES}
     status_to_stage = {st: s for s, _, sts in STAGES for st in sts}
@@ -923,7 +964,7 @@ def pipeline():
             else status_to_stage.get(d["status"])
         if not stage:
             continue
-        d.update(stage=stage, deal_value=values.get(d["id"]), next_followup=nxt.get(d["id"]))
+        d.update(stage=stage, deal_value=values.get(d["id"]), next_followup=nxt.get(d["id"]), billing_state=billing.get(d["id"]))
         if len(cols[stage]) < 200:
             cols[stage].append(d)
     return jsonify(columns=[{"id": s, "label": l, "droppable": s in DROP_TARGETS, "items": cols[s]} for s, l, _ in STAGES])
@@ -1144,7 +1185,8 @@ def _clean_settings(data):
     return {"offer": offer, "hunter": hunter,
             "qualifier": {"ideal_customer": str(q.get("ideal_customer") or "").strip()[:1500], "min_score": _num(q.get("min_score"), 0, 100)},
             "sequence": {"followup_days": days if len(days) == 3 else []},
-            "sending": {"daily_limit": _num(snd.get("daily_limit"), 1, 500), "from_name": str(snd.get("from_name") or "").strip()[:100]}}
+            "sending": {"daily_limit": _num(snd.get("daily_limit"), 1, 500), "from_name": str(snd.get("from_name") or "").strip()[:100]},
+            "auditor": {"checks": [x for x in ((data.get("auditor") or {}).get("checks") or []) if x in auditor.ALL_CHECKS]}}
 
 
 def _clean_payment(data, old):
@@ -1158,7 +1200,7 @@ def _clean_payment(data, old):
         raise ValueError("The payment link must start with https://")
     if provider == "manual" and not out["instructions"]:
         raise ValueError("Write how the client should pay (bank details or other instructions).")
-    for k in ("razorpay_key_secret", "stripe_secret"):
+    for k in ("razorpay_key_secret", "stripe_secret", "razorpay_webhook_secret", "stripe_webhook_secret"):
         new = str(data.get(k) or "").strip()
         out[k] = crypto.encrypt(new) if new else ("" if data.get(f"clear_{k}") else old.get(k, ""))
     if provider == "stripe" and not out["stripe_secret"]:
@@ -1198,6 +1240,8 @@ def _campaign_out(camp, with_stats=False):
            "payment": {"provider": pay.get("provider", ""), "link_url": pay.get("link_url", ""), "instructions": pay.get("instructions", ""),
                        "razorpay_key_id": pay.get("razorpay_key_id", ""), "razorpay_secret_set": bool(pay.get("razorpay_key_secret")),
                        "stripe_secret_set": bool(pay.get("stripe_secret")),
+                       "stripe_webhook_set": bool(pay.get("stripe_webhook_secret")), "razorpay_webhook_set": bool(pay.get("razorpay_webhook_secret")),
+                       "webhook_urls": {p_: f"{env('PUBLIC_BASE_URL').rstrip('/')}/webhooks/{p_}/{camp['id']}" for p_ in ("stripe", "razorpay")},
                        "effective": payments.settings_for(cfg(), camp)["provider"]}}
     if with_stats:
         one = lambda sql: c.execute(sql, (camp["id"],)).fetchone()[0]
@@ -1229,7 +1273,8 @@ def campaigns_list():
                    main={k: (cfg().get("offer", {}).get(k) or "") for k in campaigns.OFFER_KEYS if k != "proof_points"},
                    mailboxes=[_mailbox_out(m) for m in mailboxes.all_mailboxes(c)],
                    autopilot=cfg().get("autopilot", True), max_extra_discount=cfg().get("deals", {}).get("max_extra_discount", 0),
-                   ai=llm.available(), currencies=list(pricing.CURRENCIES), billing=pricing.BILLING)
+                   ai=llm.available(), currencies=list(pricing.CURRENCIES), billing=pricing.BILLING,
+                   checks={"groups": auditor.CHECKS, "labels": auditor.CHECK_LABELS})
 
 
 @bp.get("/campaigns/<int:cid>")
@@ -1304,6 +1349,62 @@ def campaign_update(cid):
     except (ValueError, TypeError) as exc:
         return jsonify(error="bad_request", message=str(exc)), 400
     return jsonify(campaign=_campaign_out(camp, True))
+
+
+RESULT_BUCKETS = {
+    "sent": "First email sent",
+    "replied": "Replied",
+    "following_up": "No reply yet, follow-ups running",
+    "no_reply": "No reply after all emails",
+    "unsubscribed": "Unsubscribed",
+    "bounced": "Bounced, no other email",
+    "recovered": "Bounced, moved to another email",
+    "waiting": "Found, not emailed yet",
+}
+
+
+def campaign_results(c, cid):
+    """Where every lead of a campaign stands after its first email. Returns {bucket: [lead rows]}."""
+    sent = {r[0] for r in c.execute("SELECT DISTINCT m.lead_id FROM messages m JOIN leads l ON l.id=m.lead_id "
+                                     "WHERE l.campaign_id=? AND m.kind='first' AND m.status='sent'", (cid,))}
+    replied = {r[0] for r in c.execute("SELECT DISTINCT m.lead_id FROM messages m JOIN leads l ON l.id=m.lead_id "
+                                        "WHERE l.campaign_id=? AND m.kind='inbound'", (cid,))}
+    recovered = {r[0] for r in c.execute("SELECT DISTINCT e.lead_id FROM events e JOIN leads l ON l.id=e.lead_id "
+                                          "WHERE l.campaign_id=? AND e.type IN ('bounce_recovered','contact_changed')", (cid,))}
+    last = {r[0]: r[1] for r in c.execute("SELECT m.lead_id, MAX(m.sent_at) FROM messages m JOIN leads l ON l.id=m.lead_id "
+                                           "WHERE l.campaign_id=? AND m.status='sent' GROUP BY m.lead_id", (cid,))}
+    out = {k: [] for k in RESULT_BUCKETS}
+    for r in c.execute("SELECT id, company, email, contact_name, status, seq_step, updated_at FROM leads WHERE campaign_id=? "
+                       "ORDER BY updated_at DESC", (cid,)):
+        d = dict(r, last_email_at=last.get(r["id"]))
+        lid, st = r["id"], r["status"]
+        if lid in recovered:
+            out["recovered"].append(d)
+        if st == "unsubscribed":
+            out["unsubscribed"].append(d)
+        elif st == "bounced":
+            out["bounced"].append(d)
+        elif lid in replied:
+            out["replied"].append(d)
+        elif lid in sent and st in ("in_sequence", "ready"):     # ready again = restarted on a new email
+            out["following_up"].append(d)
+        elif lid in sent:
+            out["no_reply"].append(d)
+        elif st in ("new", "audited", "ready"):
+            out["waiting"].append(d)
+        if lid in sent:
+            out["sent"].append(d)
+    return out
+
+
+@bp.get("/campaigns/<int:cid>/results")
+@api_login_required
+def campaign_results_get(cid):
+    camp = campaigns.get(conn(), cid) or abort(404)
+    res = campaign_results(conn(), cid)
+    return jsonify(campaign={"id": camp["id"], "name": camp["name"], "status": camp["status"]},
+                   counts={k: len(v) for k, v in res.items()}, labels=RESULT_BUCKETS,
+                   lists={k: v[:300] for k, v in res.items()})
 
 
 @bp.post("/campaigns/<int:cid>/status")
