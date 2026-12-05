@@ -48,6 +48,11 @@ def work(conn, cfg, send=True):
     except Exception as exc:
         log.warning("Mailbox checks failed: %s", exc)
     out["paid"], out["proposal_followups"] = deals.tick(conn, cfg)
+    try:   # new clients to the user's Mailchimp / Brevo list, when turned on
+        from . import bulk
+        out["bulk_added"] = bulk.sync_clients(conn)
+    except Exception as exc:
+        log.warning("Bulk email sync failed: %s", exc)
     out["queued"] = sequencer.tick(conn, cfg)
     if send:
         out["sent"] = mailer.send_due(conn, cfg)

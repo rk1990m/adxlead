@@ -42,6 +42,12 @@ ENV_FIELDS = [
     ("RAZORPAY_KEY_SECRET", "Razorpay Key Secret", "Never regenerate it in Razorpay - that breaks the Cloudesk Work checkout", True, "Payments"),
     ("PUBLIC_BASE_URL", "Public address", "Your own link address, e.g. https://link.yourbusiness.com. Unsubscribe, report, proposal and payment links in your emails use it. Point it to this app in your DNS first, or the links break.", False, "Website"),
     ("DASHBOARD_URL", "Dashboard address (optional)", "Optional. Where you open this dashboard. Links in alert emails to you use it. Empty: the public address.", False, "Website"),
+    ("BULK_PROVIDER", "Bulk email service", "mailchimp or brevo", False, "Bulk email"),
+    ("MAILCHIMP_API_KEY", "Mailchimp API key", "Mailchimp: Profile, Extras, API keys, Create A Key. Ends with -us21 or similar.", True, "Bulk email"),
+    ("MAILCHIMP_LIST_ID", "Mailchimp audience", "Picked from your audiences after the key is saved", False, "Bulk email"),
+    ("BREVO_API_KEY", "Brevo API key", "Brevo: your name (top right), SMTP & API, API keys, Generate a new API key", True, "Bulk email"),
+    ("BREVO_LIST_ID", "Brevo list", "Picked from your lists after the key is saved", False, "Bulk email"),
+    ("BULK_SYNC_CLIENTS", "Add new clients automatically", "on = every won client is added to the list", False, "Bulk email"),
     ("GOOGLE_PLACES_API_KEY", "Google Places API key (optional)", "Only used if the free Google Maps scraper is unavailable", True, "Optional"),
     ("PAGESPEED_API_KEY", "PageSpeed API key (optional)", "Adds Google speed scores to audits", True, "Optional"),
 ]

@@ -40,6 +40,9 @@ function LeadView() {
   const { data: meta } = useMeta();
   const move = useMutation({ mutationFn: (cid: string) => api.patch(`/leads/${id}`, { campaign_id: Number(cid) }), onSuccess: () => { refresh(); toast.success("Moved to the other campaign."); }, onError: toast.error });
   const del = useMutation({ mutationFn: () => api.del(`/leads/${id}`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["leads"] }); toast.success("Lead deleted."); router.push("/leads"); }, onError: toast.error });
+  const bulkQ = useQuery({ queryKey: ["bulk"], queryFn: () => api.get<{ ready: boolean; provider: string }>("/bulk") });
+  const toBulk = useMutation({ mutationFn: () => api.post<{ message: string }>(`/leads/${id}/bulk`, { confirm: true }),
+    onSuccess: (r) => { toast.success(r.message); qc.invalidateQueries({ queryKey: ["bulk"] }); refetch(); }, onError: toast.error });
   const erase = useMutation({ mutationFn: () => api.post(`/leads/${id}/erase`, { confirm: true }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["leads"] }); toast.success("This person's data was deleted everywhere."); router.push("/leads"); }, onError: toast.error });
 
   if (!id) return <EmptyState title="No lead selected" action={<Link href="/leads"><Button>Back to leads</Button></Link>} />;
@@ -84,6 +87,11 @@ function LeadView() {
             {["ready", "interested", "meeting_booked", "won", "nurture", "lost", "disqualified", "unsubscribed"].filter((s) => s !== lead.status)
               .map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
           </Select>
+          {lead.email && bulkQ.data?.ready && ["replied", "interested", "meeting_booked", "proposal_sent", "won"].includes(lead.status) &&
+            <Button loading={toBulk.isPending} onClick={async () => {
+              const svc = bulkQ.data?.provider === "brevo" ? "Brevo" : "Mailchimp";
+              if (await confirm({ title: `Add ${lead.email} to your ${svc} list?`, body: `Only if this person agreed to get your newsletters or offers, for example they asked for it or replied yes. They can unsubscribe in ${svc} at any time.`, confirm: "They agreed, add them" })) toBulk.mutate();
+            }}>Add to bulk email list</Button>}
           {lead.email && <Button variant="ghost" className="text-danger"
             onClick={async () => { if (await confirm({ title: `Delete ${lead.email}'s data?`, body: "Use this when the person asks for their data to be deleted. The address is removed from every campaign and from the shared company database, and it can never be added again. This can't be undone.", confirm: "Delete their data", danger: true })) erase.mutate(); }}>Data request</Button>}
           <Button variant="ghost" aria-label="Delete lead" className="text-danger" icon={<Trash2 className="size-4" />}

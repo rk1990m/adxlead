@@ -94,6 +94,12 @@ def erase(conn, email):
     email = (email or "").strip().lower()
     if "@" not in email:
         return 0
+    try:      # also delete them from the user's Mailchimp / Brevo list
+        from . import bulk
+        bulk.remove(conn, email, erase=True)
+    except Exception:
+        pass
+    conn.execute("DELETE FROM bulk_contacts WHERE email=?", (email,))
     n = 0
     for lead in conn.execute("SELECT * FROM leads WHERE lower(email)=?", (email,)).fetchall():
         paid = conn.execute("SELECT 1 FROM deals WHERE lead_id=? AND status='paid'", (lead["id"],)).fetchone()

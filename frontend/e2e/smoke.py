@@ -207,6 +207,18 @@ with sync_playwright() as p:
     expect(page.get_by_role("heading", name="Add this to your website's DNS")).to_be_visible()
     page.get_by_role("heading", name="Add this to your website's DNS").scroll_into_view_if_needed()
     page.screenshot(path=str(OUT / "desktop-link-dns.png"), full_page=True)
+    expect(page.get_by_text("Bulk email").filter(visible=True)).to_have_count(1)   # only the tab, no Integrations card
+
+    # bulk email: its own tab, step-by-step, cold emails never go through it
+    page.goto(BASE + "/settings?tab=bulk")
+    expect(page.get_by_text("Not set up").first).to_be_visible()
+    page.get_by_text("Mailchimp", exact=True).click()
+    expect(page.get_by_text("Saved.")).to_be_visible()
+    expect(page.get_by_text("Open Extras, then API keys.")).to_be_visible()
+    expect(page.get_by_label("Mailchimp API key")).to_be_visible()
+    page.get_by_text("Brevo", exact=True).click()
+    expect(page.get_by_text("Open the API keys tab", exact=False)).to_be_visible()
+    page.screenshot(path=str(OUT / "desktop-bulk-email.png"), full_page=True)
 
     page.goto(BASE + "/leads")
     page.get_by_role("combobox", name="Campaign").select_option(label="Test SEO Studio")

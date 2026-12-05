@@ -15,9 +15,12 @@ Ways to opt out, all with the same effect:
 """
 import hashlib
 import hmac
+import logging
 import re
 
 from . import db
+
+log = logging.getLogger(__name__)
 from .config import env
 
 PURPOSE = b"adxlead-unsubscribe:"
@@ -110,6 +113,11 @@ def unsubscribe(conn, lead, how):
     Leads move to a senior/named person if one is known (the account's other campaigns also to any address that
     is still allowed), otherwise they stop. Returns leads stopped."""
     account = db.account_of(conn, lead)
+    try:      # newsletters too: unsubscribe them in the user's Mailchimp / Brevo list
+        from . import bulk
+        bulk.remove(conn, lead["email"])
+    except Exception as exc:
+        log.warning("bulk unsubscribe failed: %s", exc)
     db.suppress(conn, lead["email"], f"unsubscribed ({how})", account_id=account,
                 company_id=lead["company_id"] if is_role(lead["email"]) else None, campaign_id=lead["campaign_id"])
     camps = [r["id"] for r in conn.execute("SELECT id FROM campaigns WHERE account_id=?", (account,))]

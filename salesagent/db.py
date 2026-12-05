@@ -131,6 +131,20 @@ CREATE TABLE IF NOT EXISTS campaigns (   -- one per website/offer the owner sell
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bulk_contacts (   -- people handed to the user's Mailchimp / Brevo list (bulk.py)
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL DEFAULT 1,
+    email TEXT NOT NULL,
+    lead_id INTEGER,
+    provider TEXT NOT NULL,                  -- mailchimp | brevo
+    list_id TEXT NOT NULL,
+    reason TEXT,                             -- client (deal won) | agreed (the user confirmed consent)
+    status TEXT NOT NULL,                    -- added | removed | failed
+    error TEXT,
+    created_at TEXT, updated_at TEXT,
+    UNIQUE(account_id, email, provider, list_id)
+);
+
 CREATE TABLE IF NOT EXISTS mailboxes (   -- every sending address; #1 is the main mailbox from Settings
     id INTEGER PRIMARY KEY,
     is_main INTEGER NOT NULL DEFAULT 0,      -- main = credentials come from Settings / .env

@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import auditor, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import
+from .. import auditor, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -1801,6 +1801,49 @@ def _ips(host):
         return []
 
 
+@bp.get("/bulk")
+@api_login_required
+def bulk_status():
+    return jsonify(bulk.status(conn()))
+
+
+@bp.post("/bulk/lists")
+@api_login_required
+def bulk_lists():
+    p = (body().get("provider") or bulk.provider() or "").lower()
+    if p not in bulk.PROVIDERS:
+        return jsonify(error="bad_request", message="Pick Mailchimp or Brevo first."), 400
+    try:
+        return jsonify(items=bulk.lists(p))
+    except bulk.BulkError as exc:
+        return jsonify(error="bulk", message=str(exc)), 400
+    except Exception:
+        return jsonify(error="bulk", message=f"Couldn't reach {bulk.LABEL[p]}. Try again in a minute."), 502
+
+
+@bp.post("/bulk/sync")
+@api_login_required
+def bulk_sync():
+    if not bulk.ready():
+        return jsonify(error="bulk", message="Finish the setup first: service, API key and list."), 400
+    n = bulk.sync_clients(conn(), force=True)
+    return jsonify(added=n, status=bulk.status(conn()))
+
+
+@bp.post("/leads/<int:lead_id>/bulk")
+@api_login_required
+def lead_to_bulk(lead_id):
+    c = conn()
+    lead = db.get_lead(c, lead_id) or abort(404)
+    if body().get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm that this person agreed to get your emails."), 400
+    try:
+        bulk.add_lead(c, lead, "client" if lead["status"] == "won" else "agreed")
+    except bulk.BulkError as exc:
+        return jsonify(error="bulk", message=str(exc)), 400
+    return jsonify(ok=True, message=f"{lead['email']} added to your {bulk.LABEL[bulk.provider()]} list.")
+
+
 @bp.get("/settings/link-dns")
 @api_login_required
 def link_dns():
@@ -1842,6 +1885,10 @@ def settings_keys():
         val = str(data[name] or "").strip()
         if secret and not val:
             continue
+        if name == "BULK_PROVIDER" and val not in ("",) + bulk.PROVIDERS:
+            return jsonify(error="bad_request", message="Bulk email service must be Mailchimp or Brevo."), 400
+        if name == "BULK_SYNC_CLIENTS" and val not in ("", "on"):
+            return jsonify(error="bad_request", message="Turn automatic adding on or off."), 400
         ss.set_env_value(c, name, val)
         changed += 1
     for name in data.get("clear", []):

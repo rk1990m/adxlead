@@ -9,6 +9,7 @@ import { useConfirm, useToast } from "@/components/ui/feedback";
 import { useAuth } from "@/components/providers";
 import { IntegrationGroup, type KeyField } from "@/components/integration-group";
 import Link from "next/link";
+import { BulkEmailTab } from "@/components/bulk-email";
 
 type BizField = { path: string; label: string; help: string; kind: "text" | "int" | "bool" | "csv" | "lines"; value: unknown };
 type SettingsData = { keys: KeyField[]; business: BizField[]; first_login: boolean; autopilot_paused: boolean };
@@ -18,6 +19,7 @@ const TABS = [
   { id: "sending", label: "Sending" },
   { id: "hunter", label: "Lead sources" },
   { id: "integrations", label: "Integrations" },
+  { id: "bulk", label: "Bulk email" },
   { id: "security", label: "Security" },
 ];
 const BIZ_TAB: Record<string, string[]> = {
@@ -120,7 +122,7 @@ function SettingsInner() {
     }
     return out;
   }, [data]);
-  const setupCount = groups.filter(([g, f]) => g !== "Optional" && g !== "Email" && f.some((x) => x.is_set)).length;
+  const setupCount = groups.filter(([g, f]) => g !== "Optional" && g !== "Email" && g !== "Bulk email" && f.some((x) => x.is_set)).length;
 
   return (
     <>
@@ -129,10 +131,11 @@ function SettingsInner() {
       <div className="mt-5">
         {error ? <ErrorState error={error} retry={refetch} /> : isLoading || !data ? <SkeletonRows rows={8} /> : (
           tab === "security" ? <SecurityTab first={first || data.first_login} />
+          : tab === "bulk" ? <BulkEmailTab keys={data.keys.filter((k) => k.group === "Bulk email")} />
           : tab === "integrations" ? (
             <div className="space-y-4">
-              <p className="flex items-center gap-2 text-[13px] text-muted"><PlugZap className="size-4" /> {setupCount} of {groups.filter(([g]) => g !== "Optional" && g !== "Email").length} required groups set up. Secrets are encrypted and never shown again after saving.</p>
-              {groups.filter(([g]) => g !== "Email").map(([g, f]) => <IntegrationGroup key={g} group={g} fields={f} />)}
+              <p className="flex items-center gap-2 text-[13px] text-muted"><PlugZap className="size-4" /> {setupCount} of {groups.filter(([g]) => g !== "Optional" && g !== "Email" && g !== "Bulk email").length} required groups set up. Secrets are encrypted and never shown again after saving.</p>
+              {groups.filter(([g]) => g !== "Email" && g !== "Bulk email").map(([g, f]) => <IntegrationGroup key={g} group={g} fields={f} />)}
               <p className="text-[13px] text-muted">Email accounts are set up in <Link href="/mailboxes" className="font-medium text-pine underline underline-offset-2">Mailboxes</Link>.</p>
             </div>
           ) : <BusinessForm key={tab} fields={BIZ_TAB[tab].map((p) => data.business.find((b) => b.path === p)).filter((b): b is BizField => !!b)} />

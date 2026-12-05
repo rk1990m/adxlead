@@ -86,6 +86,12 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   server; Settings, Integrations, Website shows the record and checks it via `GET /settings/link-dns`).
   `deploy/add-link-domain.sh <domain>` installs `deploy/nginx-links.conf` (only /audit, /proposal, /pay, /u,
   /webhooks, /privacy - never the dashboard) + certbot. Owner alert links use `DASHBOARD_URL`.
+- Bulk email (`bulk.py`, Settings tab "Bulk email", `components/bulk-email.tsx`): connects the user's own Mailchimp
+  or Brevo (keys encrypted via settings_store, group "Bulk email"; only <dc>.api.mailchimp.com and api.brevo.com).
+  AdxLead never sends bulk email - it adds people to the chosen list: won clients (auto when `BULK_SYNC_CLIENTS`
+  is on, run from `work`, or "Add clients now") and leads the user confirms agreed (`POST /leads/<id>/bulk
+  {confirm:true}`). Cold leads, unsubscribed, bounced and erased addresses are never added; unsubscribing here
+  unsubscribes there, erase deletes there. Table `bulk_contacts`.
 - Backups: `python -m salesagent backup` (no migrations), nightly in cron, and `deploy/update.sh` copies the DB
   before new code is installed.
 - AI providers (`llm.py`): Claude, OpenAI, Gemini, OpenRouter. Order from Settings `AI_PROVIDERS`; a provider
