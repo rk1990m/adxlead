@@ -37,10 +37,10 @@ export function SiteHeader() {
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 sm:px-8">
         <Link href="/" className="flex items-center gap-2" aria-label="AdxLead home"><Logo color="var(--color-post)" /><span className="text-[17px] font-semibold tracking-[-0.01em]">AdxLead</span></Link>
         <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
-          <Link href="/features" className={cx("rounded-md px-3 py-2 text-[15px] hover:text-post", active("/features") ? "text-post" : "text-ink")}>Product</Link>
+          <Link href="/features" className={cx("rounded-md px-3 py-2 text-[15px] hover:text-lav-ink", active("/features") ? "text-lav-ink" : "text-ink")}>Product</Link>
           <div ref={solRef} className="relative">
             <button type="button" aria-expanded={sol} aria-controls="solutions-menu" onClick={() => setSol((v) => !v)}
-              className={cx("flex items-center gap-1 rounded-md px-3 py-2 text-[15px] hover:text-post", active("/solutions") ? "text-post" : "text-ink")}>
+              className={cx("flex items-center gap-1 rounded-md px-3 py-2 text-[15px] hover:text-lav-ink", active("/solutions") ? "text-lav-ink" : "text-ink")}>
               Who it&apos;s for <ChevronDown className={cx("size-4 transition-transform duration-150", sol && "rotate-180")} />
             </button>
             {sol && (
@@ -54,11 +54,11 @@ export function SiteHeader() {
             )}
           </div>
           {NAV.slice(1).map((n) => (
-            <Link key={n.href} href={n.href} className={cx("rounded-md px-3 py-2 text-[15px] hover:text-post", active(n.href) ? "text-post" : "text-ink")}>{n.label}</Link>
+            <Link key={n.href} href={n.href} className={cx("rounded-md px-3 py-2 text-[15px] hover:text-lav-ink", active(n.href) ? "text-lav-ink" : "text-ink")}>{n.label}</Link>
           ))}
         </nav>
         <div className="ml-auto hidden items-center gap-2 sm:flex">
-          <a href="/login" className="rounded-md px-3 py-2 text-[15px] hover:text-post">Log in</a>
+          <a href="/login" className="rounded-md px-3 py-2 text-[15px] hover:text-lav-ink">Log in</a>
           <Link href="/contact" className="inline-flex h-10 items-center rounded-lg bg-post px-4 text-[15px] font-medium text-white transition-colors duration-150 hover:bg-post-deep">Request access</Link>
         </div>
         <button type="button" className="ml-auto rounded-md p-2 lg:hidden sm:ml-0" aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} onClick={() => setOpen((v) => !v)}>

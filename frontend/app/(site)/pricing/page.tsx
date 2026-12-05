@@ -37,7 +37,7 @@ export default function Pricing() {
         <div className="mx-auto grid max-w-6xl gap-10 px-5 py-16 sm:px-8 lg:grid-cols-[1fr_1.6fr]">
           <div>
             <h2 className="text-[1.75rem]">Pricing questions</h2>
-            <p className="mt-3 text-[16px] text-muted">Something else? <Link href="/contact" className="text-post underline underline-offset-4">Ask us</Link>.</p>
+            <p className="mt-3 text-[16px] text-muted">Something else? <Link href="/contact" className="text-lav-ink underline underline-offset-4">Ask us</Link>.</p>
           </div>
           <dl className="divide-y divide-line border-y border-line">
             {FAQ.map(([q, a]) => (

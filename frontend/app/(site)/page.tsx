@@ -55,7 +55,7 @@ export default function Home() {
           <ol className="mt-12 grid gap-px overflow-hidden rounded-lg border border-line bg-line md:grid-cols-5">
             {WEEK.map(([when, what], i) => (
               <li key={when} className="bg-white p-6">
-                <p className="num text-[14px] text-post">{i + 1}. {when}</p>
+                <p className="num text-[14px] text-lav-ink">{i + 1}. {when}</p>
                 <p className="mt-3 text-[15px]">{what}</p>
               </li>
             ))}
@@ -73,7 +73,7 @@ export default function Home() {
             {SOLUTIONS.map((s) => (
               <li key={s.slug}>
                 <Link href={`/solutions/${s.slug}`} className="group grid gap-1 py-5 sm:grid-cols-[14rem_1fr] sm:gap-6">
-                  <span className="text-[17px] font-medium group-hover:text-post">{s.menu}</span>
+                  <span className="text-[17px] font-medium group-hover:text-lav-ink">{s.menu}</span>
                   <span className="text-[15px] text-muted">{s.headline}</span>
                 </Link>
               </li>
@@ -86,7 +86,7 @@ export default function Home() {
         <div className="mx-auto grid max-w-6xl gap-12 px-5 py-20 sm:px-8 lg:grid-cols-[1fr_1.4fr]">
           <div>
             <h2 className="max-w-[16ch] text-[2.25rem]">It works on its own. It doesn&apos;t act behind your back.</h2>
-            <Link href="/safety" className="mt-6 inline-block text-[16px] text-post underline underline-offset-4">Read how it stays safe</Link>
+            <Link href="/safety" className="mt-6 inline-block text-[16px] text-lav-ink underline underline-offset-4">Read how it stays safe</Link>
           </div>
           <dl className="grid gap-x-10 gap-y-8 sm:grid-cols-2">
             {RULES.map(([t, d]) => (
@@ -114,7 +114,7 @@ export default function Home() {
         <div className="mx-auto max-w-6xl px-5 py-20 sm:px-8">
           <div className="mb-10 flex flex-wrap items-end justify-between gap-4">
             <h2 className="text-[2.25rem]">Pricing</h2>
-            <Link href="/pricing" className="text-[16px] text-post underline underline-offset-4">Compare plans in detail</Link>
+            <Link href="/pricing" className="text-[16px] text-lav-ink underline underline-offset-4">Compare plans in detail</Link>
           </div>
           <PricingTable compact />
         </div>

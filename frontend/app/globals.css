@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import "@fontsource-variable/instrument-sans";
-@import "@fontsource-variable/schibsted-grotesk";
-@import "@fontsource-variable/source-serif-4";
+@import "@fontsource-variable/sora";
+@import "@fontsource/spectral/400.css";
 
 /* AdxLead design tokens */
 @theme {
@@ -23,15 +23,17 @@
   --color-danger-tint: #fdecea;
   --color-sky: #1d5fa8;
   --color-sky-tint: #e7effa;
-  /* public website (adxlead.com): light, airmail blue + postmark red, letters set in a serif */
-  --font-display: "Schibsted Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-letter: "Source Serif 4 Variable", ui-serif, Georgia, serif;
-  --color-paper: #f5f6f8;
-  --color-post: #2448c8;
-  --color-post-deep: #1a369e;
-  --color-post-tint: #e9eefc;
-  --color-stamp: #c2412d;
-  --color-paid: #1e7a4c;
+  /* public website (adxlead.com): light slate + lavender; Sora for UI, Spectral for letters (Google Fonts, self-hosted) */
+  --font-display: "Sora Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-letter: "Spectral", ui-serif, Georgia, serif;
+  --color-paper: #f5f5fa;
+  --color-post: #2f3a4a;          /* slate: buttons, logo */
+  --color-post-deep: #1d2430;
+  --color-post-tint: #eeeaff;     /* lavender wash */
+  --color-lav: #b9a7ff;           /* lavender: marks, the letter's edge */
+  --color-lav-ink: #5b44c4;       /* lavender text: links, stamps (AA on paper and white) */
+  --color-stamp: #b9a7ff;
+  --color-paid: #5b44c4;
   --radius-control: 6px;
   --radius-panel: 10px;
 }
@@ -62,11 +64,13 @@ html { scroll-padding-top: 72px; }
 }
 
 /* ---------- public website ---------- */
-.site { background: var(--color-paper); font-family: var(--font-display); font-size: 16px; line-height: 1.55; }
-.site h1, .site h2, .site h3 { font-weight: 600; line-height: 1.15; letter-spacing: -0.015em; }
+.site { background: var(--color-paper); color: #1d2430; font-family: var(--font-display); font-size: 16px; line-height: 1.6; }
+.site h1, .site h2, .site h3 { font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; }
+.site ::selection { background: var(--color-post-tint); }
+.site :focus-visible { outline-color: var(--color-lav-ink); }
 .site .letter { font-family: var(--font-letter); }
 /* the airmail edge: used once, on the hero letter */
-.airmail { background: repeating-linear-gradient(135deg, var(--color-stamp) 0 10px, transparent 10px 20px, var(--color-post) 20px 30px, transparent 30px 40px); }
+.airmail { background: repeating-linear-gradient(135deg, var(--color-lav) 0 10px, transparent 10px 20px, var(--color-post) 20px 30px, transparent 30px 40px); }
 .stamp { border: 1.5px solid currentColor; border-radius: 3px; transform: rotate(-4deg); }
 @keyframes write { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: none } }
 @keyframes press { from { opacity: 0; transform: rotate(-4deg) scale(1.15) } to { opacity: 1; transform: rotate(-4deg) scale(1) } }
@@ -79,5 +83,5 @@ html { scroll-padding-top: 72px; }
 .prose-site ul, .prose-site ol { margin: 0.8em 0; padding-left: 1.3em; }
 .prose-site ul { list-style: disc; } .prose-site ol { list-style: decimal; }
 .prose-site li { margin: 0.3em 0; }
-.prose-site a { color: var(--color-post); text-decoration: underline; text-underline-offset: 3px; }
+.prose-site a { color: var(--color-lav-ink); text-decoration: underline; text-underline-offset: 3px; }
 .prose-site code { font-size: 0.9em; background: #eceef2; padding: 0.1em 0.35em; border-radius: 4px; }

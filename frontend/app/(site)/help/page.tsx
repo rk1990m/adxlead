@@ -21,7 +21,7 @@ export default function Help() {
                 <Link href={`/help/${g.slug}`} className="group grid gap-1 py-6 sm:grid-cols-[3rem_1fr_7rem] sm:items-baseline">
                   <span className="num text-[15px] text-muted">{i + 1}</span>
                   <span>
-                    <span className="block text-[18px] font-medium group-hover:text-post">{g.title}</span>
+                    <span className="block text-[18px] font-medium group-hover:text-lav-ink">{g.title}</span>
                     <span className="mt-1 block text-[15px] text-muted">{g.summary}</span>
                   </span>
                   <span className="text-[14px] text-muted sm:text-right">{g.minutes} min read</span>
@@ -29,7 +29,7 @@ export default function Help() {
               </li>
             ))}
           </ol>
-          <p className="mt-8 text-[16px] text-muted">Stuck on something? <Link href="/contact" className="text-post underline underline-offset-4">Write to us</Link>.</p>
+          <p className="mt-8 text-[16px] text-muted">Stuck on something? <Link href="/contact" className="text-lav-ink underline underline-offset-4">Write to us</Link>.</p>
         </div>
       </section>
     </>

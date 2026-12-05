@@ -25,7 +25,7 @@ export default function Contact() {
                 <li>Your account, mailbox and first campaign, set up together.</li>
               </ol>
             </div>
-            <div><h2 className="text-[18px]">Already have an account?</h2><p className="mt-2 text-muted"><a href="/login" className="text-post underline underline-offset-4">Log in</a></p></div>
+            <div><h2 className="text-[18px]">Already have an account?</h2><p className="mt-2 text-muted"><a href="/login" className="text-lav-ink underline underline-offset-4">Log in</a></p></div>
           </div>
         </div>
       </section>

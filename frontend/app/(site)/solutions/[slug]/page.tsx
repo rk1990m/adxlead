@@ -74,7 +74,7 @@ export default async function SolutionPage({ params }: { params: Promise<{ slug:
         <div className="mx-auto max-w-6xl px-5 py-12 sm:px-8">
           <h2 className="text-[15px] text-muted">Also built for</h2>
           <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-[16px]">
-            {SOLUTIONS.filter((x) => x.slug !== s.slug).map((x) => <li key={x.slug}><Link href={`/solutions/${x.slug}`} className="text-post underline underline-offset-4">{x.menu}</Link></li>)}
+            {SOLUTIONS.filter((x) => x.slug !== s.slug).map((x) => <li key={x.slug}><Link href={`/solutions/${x.slug}`} className="text-lav-ink underline underline-offset-4">{x.menu}</Link></li>)}
           </ul>
         </div>
       </section>

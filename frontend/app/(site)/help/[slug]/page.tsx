@@ -27,8 +27,8 @@ export default async function Guide({ params }: { params: Promise<{ slug: string
       <p className="mt-3 text-[18px] text-muted">{g.summary} <span className="text-[15px]">({g.minutes} min read)</span></p>
       <div className="prose-site mt-8 border-t border-line pt-4 text-[17px]"><Md text={g.body} /></div>
       <div className="mt-12 flex flex-wrap justify-between gap-4 border-t border-line pt-6 text-[16px]">
-        <Link href="/help" className="text-post underline underline-offset-4">All guides</Link>
-        {nextG && <Link href={`/help/${nextG.slug}`} className="text-post underline underline-offset-4">Next: {nextG.title}</Link>}
+        <Link href="/help" className="text-lav-ink underline underline-offset-4">All guides</Link>
+        {nextG && <Link href={`/help/${nextG.slug}`} className="text-lav-ink underline underline-offset-4">Next: {nextG.title}</Link>}
       </div>
     </article>
   );

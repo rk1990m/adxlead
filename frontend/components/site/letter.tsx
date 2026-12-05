@@ -31,10 +31,10 @@ export function HeroLetter() {
       <div className="seq ml-8 mt-4 rounded-[3px] border border-line bg-white px-5 py-4 sm:ml-16" style={next(700)}>
         <p className="text-[13px] text-muted">Reply, 2 days later</p>
         <p className="letter mt-1 text-[16px]">Yes, that form has been a problem for months. What would it cost?</p>
-        <p className="mt-2 text-[13px] text-post">Sorted as interested. Your proposal is ready to send.</p>
+        <p className="mt-2 text-[13px] text-lav-ink">Sorted as interested. Your proposal is ready to send.</p>
       </div>
 
-      <span className="seq-stamp stamp absolute -right-2 bottom-6 bg-white px-3 py-1 text-[15px] font-semibold text-paid sm:-right-6" style={next(700)}>Paid</span>
+      <span className="seq-stamp stamp absolute -right-2 bottom-6 bg-post-tint px-3 py-1 text-[15px] font-semibold text-paid sm:-right-6" style={next(700)}>Paid</span>
       <figcaption className="mt-4 text-[13px] text-muted">An example. Names and details change for every lead.</figcaption>
     </figure>
   );

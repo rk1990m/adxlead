@@ -6,7 +6,7 @@ import { cx } from "@/components/ui";
 import { btn } from "./chrome";
 import { usePlans } from "./pricing";
 
-const input = "mt-1.5 w-full rounded-lg border border-line-strong bg-white px-3.5 py-2.5 text-[16px] outline-none transition-colors duration-150 focus:border-post";
+const input = "mt-1.5 w-full rounded-lg border border-line-strong bg-white px-3.5 py-2.5 text-[16px] outline-none transition-colors duration-150 focus:border-lav-ink";
 
 /** Early-access request (sign-up isn't open yet). Same endpoint as before: rate-limited, honeypot, CSRF. */
 export function AccessForm() {

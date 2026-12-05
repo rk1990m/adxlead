@@ -34,7 +34,7 @@ export function usePlans() {
 export function PricingTable({ compact = false }: { compact?: boolean }) {
   const q = usePlans();
   const [cur, setCur] = useCurrency();
-  if (q.error) return <p className="text-[16px] text-muted">Prices couldn&apos;t load. Reload the page, or <Link href="/contact" className="text-post underline">ask us</Link> and we&apos;ll send them.</p>;
+  if (q.error) return <p className="text-[16px] text-muted">Prices couldn&apos;t load. Reload the page, or <Link href="/contact" className="text-lav-ink underline">ask us</Link> and we&apos;ll send them.</p>;
   return (
     <div>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -54,13 +54,13 @@ export function PricingTable({ compact = false }: { compact?: boolean }) {
             {!p ? <div className="h-64 animate-pulse rounded bg-paper" /> : <>
               <div className="flex items-baseline justify-between gap-2">
                 <h3 className="text-[19px]">{p.name}</h3>
-                {p.featured && <span className="text-[13px] text-post">Where most teams start</span>}
+                {p.featured && <span className="text-[13px] text-lav-ink">Where most teams start</span>}
               </div>
               <p className="mt-4"><span className="text-[2.75rem] font-semibold leading-none tracking-[-0.02em]">{price(p, cur)}</span><span className="text-[15px] text-muted"> a month</span></p>
               <p className="mt-3 text-[15px] text-muted">{p.for}</p>
               {!compact && (
                 <ul className="mt-5 space-y-2 text-[15px]">
-                  {p.features.map((f) => <li key={f} className="flex gap-2.5"><Check className="mt-1 size-4 shrink-0 text-post" aria-hidden />{f}</li>)}
+                  {p.features.map((f) => <li key={f} className="flex gap-2.5"><Check className="mt-1 size-4 shrink-0 text-lav-ink" aria-hidden />{f}</li>)}
                 </ul>
               )}
               <div className="mt-auto pt-7">

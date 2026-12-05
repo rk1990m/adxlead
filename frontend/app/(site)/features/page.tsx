@@ -25,12 +25,12 @@ export default function Features() {
         <section key={f.id} id={f.id} className="scroll-mt-32 border-b border-line">
           <div className="mx-auto grid max-w-6xl gap-10 px-5 py-16 sm:px-8 lg:grid-cols-[1fr_1fr]">
             <div>
-              <p className="num text-[15px] text-post">Step {i + 1}</p>
+              <p className="num text-[15px] text-lav-ink">Step {i + 1}</p>
               <h2 className="mt-2 text-[2rem]">{f.title}</h2>
               <p className="mt-4 max-w-[52ch] text-[17px] text-muted">{f.text}</p>
             </div>
-            <ul className="space-y-3 self-center border-l-2 border-post-tint pl-6 text-[16px]">
-              {f.points.map((p) => <li key={p} className="flex gap-3"><Check className="mt-1 size-4 shrink-0 text-post" aria-hidden />{p}</li>)}
+            <ul className="space-y-3 self-center border-l-2 border-lav pl-6 text-[16px]">
+              {f.points.map((p) => <li key={p} className="flex gap-3"><Check className="mt-1 size-4 shrink-0 text-lav-ink" aria-hidden />{p}</li>)}
             </ul>
           </div>
         </section>
