@@ -42,6 +42,7 @@ CHECKS = {
                 "no_h1", "old_jquery", "flash", "site_builder", "images_no_alt", "mixed_content", "no_contact_form"],
     "automation": ["no_chat", "no_online_booking", "no_whatsapp", "no_contact_form"],
     "marketing": ["no_analytics", "no_social_links", "no_meta_description", "no_title", "slow", "not_mobile"],
+    "hiring": ["hiring_brief"],        # not a website problem: roles they hire for + their tech (developer offers)
 }
 CHECK_LABELS = {
     "no_https": "No HTTPS", "not_mobile": "Not mobile friendly", "slow": "Slow homepage", "low_pagespeed": "Low PageSpeed score",
@@ -50,7 +51,49 @@ CHECK_LABELS = {
     "images_no_alt": "Images without alt text", "mixed_content": "Insecure files on HTTPS", "no_contact_form": "No contact form",
     "no_chat": "No live chat or chatbot", "no_online_booking": "No online booking", "no_whatsapp": "No WhatsApp link",
     "no_analytics": "No visitor tracking", "no_social_links": "No social media links",
+    "hiring_brief": "Roles they are hiring for and their tech stack",
 }
+WEBSITE_CODES = set(CHECKS["website"]) | set(CHECKS["automation"]) | set(CHECKS["marketing"])
+TECH = [("React", r"react|__next|_next/static|data-reactroot"), ("Next.js", r"__next|_next/static"), ("Vue", r"vue(\.min)?\.js|data-v-"),
+        ("Angular", r"ng-version|angular"), ("WordPress", r"wp-content|wordpress"), ("Shopify", r"cdn\.shopify|shopify"),
+        ("Wix", r"wix\.com|wixstatic"), ("Webflow", r"webflow"), ("Squarespace", r"squarespace"), ("Laravel", r"laravel"),
+        ("Django", r"csrfmiddlewaretoken|django"), ("Ruby on Rails", r"rails|csrf-param"), ("HubSpot", r"hs-scripts|hubspot"),
+        ("Stripe", r"js\.stripe\.com")]
+ROLE_WORDS = [("React", r"\breact\b"), ("Node.js", r"\bnode(\.js)?\b"), ("Python", r"\bpython|django|flask|fastapi\b"),
+              ("Full stack", r"full[- ]?stack"), ("Frontend", r"front[- ]?end"), ("Backend", r"back[- ]?end"),
+              ("Mobile", r"\b(ios|android|flutter|react native|mobile)\b"), ("AI / LLM", r"\b(ai|llm|machine learning|ml engineer|gen ?ai)\b"),
+              ("DevOps", r"devops|sre|kubernetes|aws"), ("Shopify", r"shopify"), ("WordPress", r"wordpress"),
+              ("QA", r"\bqa\b|test engineer|quality assurance"), ("Data", r"data (engineer|analyst|scientist)"), ("UI/UX", r"ui/ux|ux|product design")]
+
+
+def detect_tech(html_text):
+    t = (html_text or "")[:400000]
+    return [name for name, pat in TECH if re.search(pat, t, re.I)][:8]
+
+
+def hiring_brief(lead, facts):
+    """What a developer-supply offer needs to know: which roles, which tech, how fresh the signal is."""
+    text = f"{lead['signal'] or ''} {lead['niche'] or ''}"
+    roles = [name for name, pat in ROLE_WORDS if re.search(pat, text, re.I)]
+    return {"roles": roles[:6], "tech": facts.get("tech", []), "signal": (lead["signal"] or "")[:300],
+            "source": lead["source"], "found": lead["created_at"]}
+
+
+NEED_BASE = {"job_boards": 60, "hiring": 60, "funding": 55, "agency_reviews": 45, "import": 40, "manual": 50, "maps": 30}
+
+
+def score_need(lead, facts, emails):
+    """Score for offers that aren't about the website: how strong and fresh the buying signal is, and whether
+    we can reach a person. Website problems don't count here."""
+    s = NEED_BASE.get(lead["source"], 35)
+    brief = facts.get("hiring") or {}
+    s += 10 if brief.get("roles") else 0
+    s += 10 if emails else -20
+    if emails:
+        from .optout import kind
+        s += 10 if kind(emails[0]) == "person" else 0
+    s += 5 if lead["contact_name"] else 0
+    return max(0, min(100, s))
 ALWAYS = ("unreachable", "no_website")
 ALL_CHECKS = sorted({c for group in CHECKS.values() for c in group})
 CHAT_RE = re.compile(r"tawk\.to|intercom|drift\.com|crisp\.chat|tidio|livechatinc|zopim|zendesk.*(?:widget|chat)|"
@@ -302,6 +345,7 @@ def audit_lead(conn, lead, cfg):
                 issues.append({"code": "unreachable", "text": f"The website returns an error (HTTP {r.status_code})."})
             else:
                 found, facts_html, soup = analyse_html(r.text, r.url, elapsed, slow_after)
+                facts_html["tech"] = detect_tech(r.text)
                 issues += found
                 facts.update(facts_html)
                 emails += extract_emails(r.text, soup)
@@ -343,7 +387,12 @@ def audit_lead(conn, lead, cfg):
             master.save_audit(conn, lead["company_id"], issues, facts)
     facts["emails_found"] = emails[:5]
     issues = [i for i in issues if i["code"] in wanted or i["code"] in ALWAYS]   # only what this campaign sells
-    score = score_lead(lead["source"], issues)
+    if "hiring_brief" in wanted:
+        facts["hiring"] = hiring_brief(lead, facts)
+    if wanted & WEBSITE_CODES:
+        score = score_lead(lead["source"], issues)
+    else:
+        score = score_need(lead, facts, emails)      # offers like developers: signal strength, not website flaws
     db.save_audit(conn, lead["id"], score, issues, facts)
     update = {"status": "audited", "score": score, "email": emails[0] if emails else None}
     if not lead["audit_token"]:

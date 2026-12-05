@@ -126,7 +126,7 @@ with sync_playwright() as p:
     name = f"E2E Campaign {int(time.time())}"
     page.get_by_label("Campaign name").fill(name)
     page.get_by_label("Offer in one or two lines").fill("Bookkeeping for small dental practices.")
-    page.get_by_role("button", name="Next: Prices and customers").click()
+    page.get_by_role("button", name="Next: Prices and who buys").click()
     page.get_by_role("button", name="My price list").click()
     page.get_by_role("button", name="Add item").click()
     page.get_by_label("Item 1 name").fill("Monthly bookkeeping")

@@ -50,9 +50,21 @@ export type Campaign = CampaignInfo & {
   sources_on?: string[];
   autopilot?: boolean;
   mailboxes?: { id: number; label: string; is_main: boolean }[];
+  playbook?: Playbook | null;
+  profile?: BusinessProfile | null;
   stats?: { leads: number; in_sequence: number; sent: number; replies: number; interested: number; won: number; revenue: number;
     sent_today: number; cap_today: number };
 };
+
+export type Playbook = { type: string; buyer?: string; signals?: string[]; contact_roles: string[]; angle: string; report: boolean; from?: Record<string, string> };
+export type BusinessProfile = { id?: number; name?: string; website?: string; what_you_sell?: string; customers?: string; deal_size?: string;
+  regions?: string; buyers?: string; not_fit?: string; when_needed?: string };
+export type PlaybookType = { label: string; buyer: string; signals: string[]; contact_roles: string[]; angle: string; report: boolean;
+  sources: Record<string, boolean>; checks: string[] };
+export type ProfileResponse = { profile: BusinessProfile | null; questions: { id: string; question: string }[]; types: Record<string, PlaybookType>; order: string[] };
+export type PlaybookDraft = { playbook: Playbook; sources: Record<string, boolean>; checks: string[]; ideal_customer: string;
+  targets: { niches: string[]; cities: string[]; job_terms: string[]; hiring_keywords: string[] }; known: Record<string, string>;
+  questions: { id: string; question: string }[] };
 
 export type CampaignsResponse = {
   items: Campaign[];

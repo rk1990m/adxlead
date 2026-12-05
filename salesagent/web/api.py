@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import auditor, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, pricing, qualifier, report, site_import
+from .. import auditor, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -1251,6 +1251,7 @@ def _campaign_out(camp, with_stats=False):
     c = conn()
     pay = campaigns.payment(camp)
     out = {**campaigns.info(camp), "settings": campaigns._json(camp["settings"]), "created_at": camp["created_at"],
+           "playbook": campaigns.merged(cfg(), camp).get("playbook"), "profile": _profile(c, camp["profile_id"]),
            "mailbox_ids": json.loads(camp["mailbox_ids"] or "[]"), "price_list": campaigns.price_list(camp),
            "payment": {"provider": pay.get("provider", ""), "link_url": pay.get("link_url", ""), "instructions": pay.get("instructions", ""),
                        "razorpay_key_id": pay.get("razorpay_key_id", ""), "razorpay_secret_set": bool(pay.get("razorpay_key_secret")),
@@ -1299,6 +1300,30 @@ def campaign_get(cid):
     return jsonify(campaign=_campaign_out(camp, True))
 
 
+def _profile(c, pid=None, account_id=1):
+    row = c.execute("SELECT * FROM business_profiles WHERE id=? AND account_id=?", (pid, account_id)).fetchone() if pid else None
+    row = row or c.execute("SELECT * FROM business_profiles WHERE account_id=? ORDER BY id LIMIT 1", (account_id,)).fetchone()
+    if not row:
+        return None
+    return {"id": row["id"], "name": row["name"], "website": row["website"] or "", **playbook.clean_profile(json.loads(row["data"] or "{}"))}
+
+
+def _save_profile(c, data, pid=None, name="", account_id=1):
+    """One business profile per business; every campaign of it reuses the answers."""
+    data = data or {}
+    clean = playbook.clean_profile(data)
+    website = str(data.get("website") or "").strip()[:300]
+    existing = _profile(c, pid or data.get("id"), account_id)
+    if existing:
+        merged = {**{k: existing.get(k, "") for k in playbook.PROFILE_KEYS}, **{k: v for k, v in clean.items() if v}}
+        c.execute("UPDATE business_profiles SET website=COALESCE(NULLIF(?, ''), website), data=?, updated_at=? WHERE id=?",
+                  (website, json.dumps(merged), db.now(), existing["id"]))
+        return existing["id"]
+    plans.check(c, "business_profiles", account_id)
+    return c.execute("INSERT INTO business_profiles (account_id, name, website, data, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                     (account_id, str(data.get("name") or name or "My business")[:120], website, json.dumps(clean), db.now(), db.now())).lastrowid
+
+
 def _save_campaign(camp, data):
     c = conn()
     name = str(data.get("name", camp["name"] if camp else "")).strip()[:80]
@@ -1327,14 +1352,18 @@ def _save_campaign(camp, data):
         box_ids = json.dumps(sorted(set(ids)))
     else:
         box_ids = camp["mailbox_ids"] if camp else "[]"
+    pb = json.dumps(playbook.clean(data["playbook"])) if data.get("playbook") else (camp["playbook"] if camp else None)
+    profile_id = _save_profile(c, data["profile"], camp["profile_id"] if camp else None, name) if "profile" in data \
+        else (camp["profile_id"] if camp else None)
     if camp:
-        c.execute("UPDATE campaigns SET name=?, pricing=?, mode=?, currency=?, settings=?, price_list=?, payment=?, mailbox_ids=?, updated_at=? WHERE id=?",
-                  (name, pricing_, mode, currency, settings, plist, pay, box_ids, db.now(), camp["id"]))
+        c.execute("UPDATE campaigns SET name=?, pricing=?, mode=?, currency=?, settings=?, price_list=?, payment=?, mailbox_ids=?, "
+                  "playbook=?, profile_id=?, updated_at=? WHERE id=?",
+                  (name, pricing_, mode, currency, settings, plist, pay, box_ids, pb, profile_id, db.now(), camp["id"]))
         cid = camp["id"]
     else:
         cid = c.execute("INSERT INTO campaigns (name, status, is_default, pricing, mode, currency, settings, price_list, payment, mailbox_ids, mailbox, "
-                        "created_at, updated_at) VALUES (?, 'draft', 0, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?)",
-                        (name, pricing_, mode, currency, settings, plist, pay, box_ids, db.now(), db.now())).lastrowid
+                        "playbook, profile_id, created_at, updated_at) VALUES (?, 'draft', 0, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?)",
+                        (name, pricing_, mode, currency, settings, plist, pay, box_ids, pb, profile_id, db.now(), db.now())).lastrowid
     c.commit()
     db.log_event(c, None, "campaign_saved", name)
     camp = campaigns.get(c, cid)
@@ -1468,6 +1497,33 @@ def campaign_import_website():
         return jsonify(site_import.extract(url, cfg()))
     except site_import.ImportError_ as exc:
         return jsonify(error="import_failed", message=str(exc)), 400
+
+
+@bp.get("/profile")
+@api_login_required
+def profile_get():
+    return jsonify(profile=_profile(conn()), questions=[{"id": k, "question": q} for k, q in playbook.QUESTIONS],
+                   order=list(playbook.TYPES),
+                   types={k: {"label": v["label"], **{x: v[x] for x in ("buyer", "signals", "contact_roles", "angle", "report", "sources", "checks")}}
+                          for k, v in playbook.TYPES.items()})
+
+
+@bp.post("/campaigns/playbook-draft")
+@api_login_required
+def campaign_playbook_draft():
+    """Who buys from you: AI drafts the playbook from the business profile + website. Only unanswered
+    questions come back. Nothing is saved here."""
+    d = body()
+    prof = playbook.clean_profile({**(_profile(conn()) or {}), **{k: v for k, v in (d.get("profile") or {}).items() if v}})
+    site_text = ""
+    url = str(d.get("website") or "").strip()
+    if url:
+        try:
+            site_text = "\n".join(f"{pg['title']}. {pg['description']} {pg['text']}" for pg in site_import.read_site(url, max_pages=3))[:8000]
+        except Exception as exc:
+            log.info("Playbook draft: could not read %s: %s", url[:80], exc)
+    offer = {"one_liner": str(d.get("one_liner") or "")[:1500]}
+    return jsonify(playbook.draft(prof, offer, site_text, cfg()))
 
 
 @bp.post("/campaigns/suggest-targets")

@@ -158,7 +158,9 @@ def test_audit_and_qualify_lead(a):
         responses.get("https://acme.example" + p, status=404)
     lid = seed(webapp.conn(), status="new")
     r = a.post(f"/leads/{lid}/audit").get_json()
-    assert r["audit"]["issues"] and r["report_url"].startswith("https://adxlead.test/audit/")
+    # Cloudesk Work sells developers: the audit is a hiring brief, not a list of website problems
+    assert r["audit"]["issues"] == [] and "hiring" in r["audit"]["facts"]
+    assert r["report_url"].startswith("https://adxlead.test/audit/")
     q = a.post(f"/leads/{lid}/qualify").get_json()
     assert q["lead"]["status"] in ("ready", "disqualified")
 

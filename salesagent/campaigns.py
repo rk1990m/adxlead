@@ -118,6 +118,14 @@ def merged(base, camp):
     if snd.get("from_name"):
         out.setdefault("sending", {})["from_name"] = snd["from_name"]
     checks = (s.get("auditor") or {}).get("checks") or []
+    from . import playbook as _pb
+    pb = _pb.for_campaign(camp)
+    if pb is None and camp["is_default"] and (camp["pricing"] if "pricing" in camp.keys() else "") == "cloudesk":
+        pb = _pb.clean({**_pb.preset("developers"), "type": "developers"})    # Cloudesk Work sells developers
+    out["playbook"] = pb
+    if not checks and pb:
+        from .auditor import CHECKS
+        checks = [c for g in _pb.preset(pb["type"])["checks"] for c in CHECKS.get(g, [])]
     if checks:
         out.setdefault("auditor", {})["checks"] = list(checks)
     mode = camp["mode"] if "mode" in camp.keys() else "settings"

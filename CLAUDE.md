@@ -82,6 +82,15 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 - Quality (`quality.py`): rules on every email + a second AI (`llm.review_provider`, a different provider when
   possible) score 0-100, saved in `messages.quality`. Weak cold drafts are rewritten once then templated, weak
   replies wait for the owner, and the first `quality.approve_first` cold emails of each campaign wait for approval.
+- Playbook (`playbook.py`): per campaign `type` (developers | web_agency | ai_automation | marketing | custom),
+  contact roles, email angle, whether the first email links a website report. It fills the campaign's own fields
+  (sources, checks, ideal customer) - not a second form. AI drafts it (`POST /campaigns/playbook-draft`) from the
+  website + the business profile; only unanswered questions are asked. Business profile (`business_profiles`,
+  `GET /profile`) is filled once per business and reused by its campaigns. Cloudesk Work (default campaign,
+  pricing cloudesk) = developers: the audit is a hiring brief (roles + tech stack), score is signal strength +
+  reachability (`auditor.score_need`), no website report or website criticism in emails.
+- Plans (`plans.py`, docs/PLANS.md): Starter/Growth/Agency limits on campaigns, mailboxes, business profiles and
+  new leads contacted per month; owner account (id 1, table `accounts`) unlimited.
 - `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,
   pages fetched with `net.fetch_page`); AI target suggestions; price file parsing. Nothing is saved there.
 

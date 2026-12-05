@@ -63,8 +63,8 @@ Lead: {lead['company']} | source: {lead['source']} | signal: {lead['signal'] or 
 Website text:
 {text[:5000]}
 
-Decide if this company is a good fit and who the decision maker is (owner, founder, CEO, CTO,
-managing director). Only name a person if their name appears in the text.
+Decide if this company is a good fit and who the decision maker is. Look for: {', '.join((cfg.get('playbook') or {}).get('contact_roles') or ['owner', 'founder', 'CEO', 'CTO', 'managing director'])}.
+Only name a person if their name appears in the text.
 Return {{"fit": true/false, "reason": "one short sentence", "contact_name": "Full Name or null",
 "contact_role": "role or null"}}"""
     return llm.ask_json(prompt, model=cfg.get("model", "claude-haiku-5-5"), max_tokens=250)

@@ -2,10 +2,10 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, ChevronDown, Circle, Globe, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { api } from "@/lib/api";
-import type { Campaign, CampaignsResponse, PriceItem } from "@/lib/campaigns";
+import type { BusinessProfile, Campaign, CampaignsResponse, PlaybookDraft, PriceItem, ProfileResponse } from "@/lib/campaigns";
 import { Badge, Button, Checkbox, Field, Input, Panel, PasswordInput, Select, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { MailboxDialog } from "@/components/mailbox-dialog";
@@ -25,7 +25,9 @@ type Form = {
   markets: string; niches: string; cities: string; search_terms: string; countries: string; hiring_keywords: string; funding: boolean; agency_reviews: boolean;
   ideal_customer: string; min_score: string; d1: string; d2: string; d3: string;
   mailbox_ids: number[]; from_name: string; checks: string[];
+  pb_type: string; contact_roles: string; angle: string; report: boolean; answers: BusinessProfile;
 };
+const ANSWER_KEYS = ["customers", "deal_size", "regions", "buyers", "not_fit", "when_needed"] as const;
 
 function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
   const s = c?.settings || {}, o = s.offer || {}, h = s.hunter || {}, p = c?.payment;
@@ -44,6 +46,8 @@ function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
     min_score: s.qualifier?.min_score != null ? String(s.qualifier.min_score) : "",
     d1: d[0] ? String(d[0]) : "", d2: d[1] ? String(d[1]) : "", d3: d[2] ? String(d[2]) : "",
     mailbox_ids: c?.mailbox_ids || [], from_name: s.sending?.from_name || "", checks: s.auditor?.checks || [],
+    pb_type: c?.playbook?.type || "", contact_roles: lines(c?.playbook?.contact_roles), angle: c?.playbook?.angle || "",
+    report: c?.playbook ? !!c.playbook.report : false, answers: { ...(c?.profile || {}) },
   };
 }
 
@@ -65,6 +69,8 @@ function toPayload(f: Form) {
       sending: { from_name: f.from_name },
       auditor: { checks: f.checks },
     },
+    ...(f.pb_type ? { playbook: { type: f.pb_type, contact_roles: byLine(f.contact_roles), angle: f.angle, report: f.report, buyer: f.ideal_customer } } : {}),
+    profile: { what_you_sell: f.one_liner, website: f.website, ...Object.fromEntries(ANSWER_KEYS.map((k) => [k, f.answers[k] || ""])) },
   };
 }
 
@@ -133,7 +139,7 @@ function TagInput({ value, onChange, label, placeholder, commas = true }: { valu
 
 const STEPS = [
   { id: "business", label: "Your business" },
-  { id: "customers", label: "Prices and customers" },
+  { id: "customers", label: "Prices and who buys" },
   { id: "sending", label: "Sending" },
 ];
 
@@ -156,6 +162,38 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
   const ph = (k: string, fallback = "") => (isDefault && main[k] ? `From Settings: ${main[k]}` : fallback);
   const refresh = () => { qc.invalidateQueries({ queryKey: ["campaigns"] }); qc.invalidateQueries({ queryKey: ["meta"] }); };
 
+  const prof = useQuery({ queryKey: ["profile"], queryFn: () => api.get<ProfileResponse>("/profile") });
+  useEffect(() => {   // answers given for an earlier campaign are reused, never asked again
+    const p = prof.data?.profile;
+    if (p) setF((x) => ({ ...x, answers: { ...p, ...Object.fromEntries(Object.entries(x.answers).filter(([, v]) => v)) } }));
+  }, [prof.data]);
+  const [questions, setQuestions] = useState<{ id: string; question: string }[] | null>(null);
+  const draft = useMutation({
+    mutationFn: () => api.post<PlaybookDraft>("/campaigns/playbook-draft", { website: f.website, one_liner: f.one_liner || main.one_liner, profile: f.answers }),
+    onSuccess: (r) => {
+      const groupChecks = (data.checks?.groups && r.checks.flatMap((g) => data.checks!.groups[g] || [])) || [];
+      setF((x) => ({ ...x, pb_type: r.playbook.type, contact_roles: r.playbook.contact_roles.join("\n"), angle: r.playbook.angle,
+        report: r.playbook.report, ideal_customer: r.ideal_customer || x.ideal_customer, checks: groupChecks.length ? groupChecks : x.checks,
+        niches: r.sources.maps && r.targets.niches.length ? r.targets.niches.join("\n") : r.sources.maps ? x.niches : "",
+        cities: r.targets.cities.length ? r.targets.cities.join("\n") : x.cities,
+        search_terms: r.sources.job_boards && r.targets.job_terms.length ? r.targets.job_terms.join("\n") : r.sources.job_boards ? x.search_terms : "",
+        hiring_keywords: r.sources.hiring && r.targets.hiring_keywords.length ? r.targets.hiring_keywords.join(", ") : r.sources.hiring ? x.hiring_keywords : "",
+        funding: !!r.sources.funding, agency_reviews: !!r.sources.agency_reviews,
+        answers: { ...x.answers, ...Object.fromEntries(Object.entries(r.known).filter(([k]) => !x.answers[k as keyof BusinessProfile])) } }));
+      setQuestions(r.questions);
+      toast.success(r.questions.length ? "Draft ready. Answer the questions below to make it sharper." : "Draft ready. Check it and change anything that doesn't fit.");
+    },
+    onError: toast.error,
+  });
+  const pickType = (t: string) => {
+    const pt = prof.data?.types[t];
+    if (!pt) return;
+    const groupChecks = data.checks ? pt.checks.flatMap((g) => data.checks!.groups[g] || []) : [];
+    setF((x) => ({ ...x, pb_type: t, contact_roles: x.contact_roles || pt.contact_roles.join("\n"), angle: x.angle || pt.angle, report: pt.report,
+      ideal_customer: x.ideal_customer || pt.buyer, checks: groupChecks.length ? groupChecks : x.checks,
+      funding: pt.sources.funding ? true : x.funding, agency_reviews: pt.sources.agency_reviews ? true : x.agency_reviews }));
+  };
+
   const importSite = useMutation({
     mutationFn: () => api.post<{ company: string; website: string; one_liner: string; proof_points: string[]; call_to_action: string; ideal_customer: string;
       currency: string; price_list: PriceItem[]; targets: { niches?: string[]; job_terms?: string[] }; source: string[]; used_ai: boolean; warning?: string }>(
@@ -172,16 +210,6 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
       toast.success(r.warning || (r.used_ai
         ? `Read ${r.source.length} page${r.source.length === 1 ? "" : "s"}${r.price_list.length ? ` and found ${r.price_list.length} prices` : ""}. Check everything before saving.`
         : "Filled in the name and description. AI reading of offers and prices is not available right now, so add those yourself."));
-    },
-    onError: toast.error,
-  });
-  const suggest = useMutation({
-    mutationFn: () => api.post<{ niches: string[]; cities: string[]; job_terms: string[]; hiring_keywords: string[]; ideal_customer: string }>(
-      "/campaigns/suggest-targets", { one_liner: f.one_liner || main.one_liner, ideal_customer: f.ideal_customer, markets: f.markets }),
-    onSuccess: (r) => {
-      setF((x) => ({ ...x, niches: r.niches.join("\n"), cities: r.cities.join("\n"), search_terms: r.job_terms.join("\n"),
-        hiring_keywords: r.hiring_keywords.join(", "), ideal_customer: x.ideal_customer || r.ideal_customer }));
-      toast.success("Suggestions filled in. Remove anything that doesn't fit.");
     },
     onError: toast.error,
   });
@@ -237,7 +265,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
     { label: "Offer", value: f.one_liner || (isDefault ? "From Settings" : "Not written yet"), done: !!f.one_liner.trim() || isDefault, step: 0 },
     { label: "Prices", value: f.pricing === "list" ? `${items} item${items === 1 ? "" : "s"} in ${f.currency}` : f.pricing === "cloudesk" ? "Cloudesk Work price list" : "No price list", done: f.pricing !== "list" || items > 0, step: 1 },
     { label: "Payment", value: f.pricing === "none" ? "Not needed" : ({ razorpay: "Razorpay", stripe: "Stripe", link: "Payment link", manual: "Bank transfer", none: "No payment step", "": isDefault ? "As in Settings" : "Not chosen" } as Record<string, string>)[f.provider], done: f.pricing === "none" || !!f.provider || isDefault, step: 1 },
-    { label: "Who to find", value: noTargets ? "Nothing yet" : [plural(split(f.niches).length, "business type", "business types"), plural(byLine(f.cities).length, "city", "cities"), plural(split(f.search_terms).length, "job title", "job titles")].filter(Boolean).join(", ") || "Set up", done: !noTargets, step: 1 },
+    { label: "Who buys", value: f.pb_type && prof.data?.types[f.pb_type] ? prof.data.types[f.pb_type].label.split(" (")[0] + (noTargets ? ", no sources yet" : "") : noTargets ? "Nothing yet" : [plural(split(f.niches).length, "business type", "business types"), plural(byLine(f.cities).length, "city", "cities"), plural(split(f.search_terms).length, "job title", "job titles")].filter(Boolean).join(", ") || "Set up", done: !noTargets, step: 1 },
     { label: "Mailboxes", value: chosenBoxes.map((b) => b.label).join(", ") || "None", done: chosenBoxes.length > 0, step: 2 },
     { label: "Mode", value: f.mode === "auto" ? "Autopilot" : f.mode === "manual" ? "Manual approval" : "As in Settings", done: true, step: 2 },
   ];
@@ -396,17 +424,32 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
           )}
         </Panel>}
 
-        {show(1) && <Panel title="Who to find">
-          {data.ai && (
-            <div className="mb-5 rounded-[var(--radius-control)] border border-line bg-canvas p-3">
-              <label htmlFor="c-markets" className="text-[13px] font-medium">Get suggestions</label>
-              <p className="text-[12.5px] text-muted">Claude suggests business types, cities and job titles from your offer. Say where you sell.</p>
-              <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-                <div className="min-w-0 flex-1"><Input id="c-markets" value={f.markets} onChange={set("markets")} placeholder="e.g. UK and US, mid-size cities" /></div>
-                <Button type="button" icon={<Sparkles className="size-4" />} loading={suggest.isPending} onClick={() => suggest.mutate()}>Suggest who to find</Button>
-              </div>
+        {show(1) && <Panel title="Who buys from you">
+          <div className="mb-5 rounded-[var(--radius-control)] border border-line bg-canvas p-3">
+            <p className="text-[13px] font-medium">Let AI set this up from your website</p>
+            <p className="text-[12.5px] text-muted">It reads your site and your answers, then fills in who buys, how to spot them, where to find them and who to write to. You check and change it.</p>
+            <div className="mt-2"><Button type="button" icon={<Sparkles className="size-4" />} loading={draft.isPending} onClick={() => draft.mutate()} disabled={!(f.one_liner || main.one_liner)}>Draft who buys from you</Button></div>
+          </div>
+          {prof.data && <div className="mb-4">
+            <p className="mb-2 text-[13px] font-medium">What you sell</p>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {(prof.data.order || Object.keys(prof.data.types)).map((id) => [id, prof.data!.types[id]] as const).filter(([, t]) => t).map(([id, t]) => (
+                <button key={id} type="button" onClick={() => pickType(id)} aria-pressed={f.pb_type === id}
+                  className={cx("rounded-[var(--radius-control)] border px-3 py-2 text-left text-[13px] focus-visible:outline-2 focus-visible:outline-pine",
+                    f.pb_type === id ? "border-pine bg-pine-tint" : "border-line hover:border-pine")}>{t.label}</button>
+              ))}
             </div>
-          )}
+          </div>}
+          <AnswerBox questions={questions || prof.data?.questions || []} answers={f.answers} onChange={(a) => setF((x) => ({ ...x, answers: a }))} />
+          <div className="divide-y divide-line">
+            <Row label="Who to write to" hint="Job titles of the person who decides. Press Enter after each.">
+              <TagInput label="Who to write to" commas={false} value={f.contact_roles} onChange={(v) => setF((x) => ({ ...x, contact_roles: v }))} placeholder="e.g. Founder" />
+            </Row>
+            <Row label="First line of the email" htmlFor="c-angle" hint="What the email opens with. Best: the reason they need you now.">
+              <Textarea id="c-angle" value={f.angle} onChange={set("angle")} placeholder="e.g. Open with the developer role they are hiring for." className="min-h-16" />
+            </Row>
+            <Row label="Website report"><Checkbox label="Link a free report about their website in the first email" checked={f.report} onChange={(e) => setF((x) => ({ ...x, report: e.target.checked }))} /></Row>
+          </div>
           {noTargets && <p className="mb-4 rounded-[var(--radius-control)] bg-amber-tint px-3 py-2 text-[13px] text-amber">Nothing set up yet, so the Lead Hunter won&apos;t search for this campaign. You can still add or import leads by hand.</p>}
           {isDefault && <p className="mb-4 text-[13px] text-muted">Empty fields use the lead sources in Settings.</p>}
           <div className="divide-y divide-line">
@@ -566,6 +609,33 @@ function WebhookSetup({ provider, campaign, value, onChange }: { provider: "stri
           hint={saved ? "Saved. Leave empty to keep it." : provider === "stripe" ? "Starts with whsec_. Shown after you add the endpoint." : "The secret you typed in Razorpay."}>
           <PasswordInput id={`wh-${provider}`} autoComplete="new-password" value={value} onChange={(e) => onChange(e.target.value)} /></Field></div>
       </> : <p className="mt-2 text-muted">Save the campaign first to get its webhook address.</p>}
+    </div>
+  );
+}
+
+
+function AnswerBox({ questions, answers, onChange }: { questions: { id: string; question: string }[]; answers: BusinessProfile; onChange: (a: BusinessProfile) => void }) {
+  const open = questions.filter((q) => !answers[q.id as keyof BusinessProfile]);
+  const [show, setShow] = useState(false);
+  if (!questions.length) return null;
+  return (
+    <div className="mb-5 rounded-[var(--radius-control)] border border-line">
+      <button type="button" onClick={() => setShow((s) => !s)} aria-expanded={show}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-[13px] focus-visible:outline-2 focus-visible:outline-pine">
+        <span><b className="font-medium">About your customers</b> <span className="text-muted">{open.length ? `${open.length} question${open.length === 1 ? "" : "s"} left. Answers are saved for all your campaigns.` : "All answered. Saved for all your campaigns."}</span></span>
+        <ChevronDown className={cx("size-4 shrink-0 transition-transform", show && "rotate-180")} aria-hidden />
+      </button>
+      {show && <div className="space-y-3 border-t border-line px-3 py-3">
+        {questions.map((q) => (
+          <Field key={q.id} label={q.question} htmlFor={`ans-${q.id}`}>
+            {q.id === "customers" || q.id === "when_needed" || q.id === "not_fit"
+              ? <Textarea id={`ans-${q.id}`} rows={q.id === "customers" ? 4 : 2} value={answers[q.id as keyof BusinessProfile] as string || ""}
+                  onChange={(e) => onChange({ ...answers, [q.id]: e.target.value })} />
+              : <Input id={`ans-${q.id}`} value={answers[q.id as keyof BusinessProfile] as string || ""}
+                  onChange={(e) => onChange({ ...answers, [q.id]: e.target.value })} />}
+          </Field>
+        ))}
+      </div>}
     </div>
   );
 }
