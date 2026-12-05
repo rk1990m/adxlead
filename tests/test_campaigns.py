@@ -222,18 +222,83 @@ def test_own_price_list_proposal_with_bank_transfer(conn, cfg):
 
 
 @responses.activate
-def test_stripe_payment_link_and_paid_check(conn, cfg):
+def test_stripe_checkout_with_subscription_items_and_discount(conn, cfg, monkeypatch):
+    from urllib.parse import parse_qs
+    cfg["deals"]["max_extra_discount"] = 10
     campaigns.ensure_default(conn, cfg)
-    cid = add_campaign(conn, pricing="list", price_list=PRICES, payment={"provider": "stripe", "stripe_secret": crypto.encrypt("sk_test_1")})
+    cid = add_campaign(conn, pricing="list", price_list=PRICES, currency="GBP",
+                       payment={"provider": "stripe", "stripe_secret": crypto.encrypt("sk_test_1")})
     lid = make_lead(conn, status="interested", campaign_id=cid)
-    did = deals.create_proposal(conn, lid, [], cfg, items=[{"id": "setup"}])
-    responses.post("https://api.stripe.com/v1/prices", json={"id": "price_1"})
-    responses.post("https://api.stripe.com/v1/payment_links", json={"id": "plink_1", "url": "https://buy.stripe.com/x"})
-    assert deals.send_proposal(conn, did, cfg) == "https://buy.stripe.com/x"
-    assert "unit_amount=50000" in responses.calls[0].request.body
-    responses.get("https://api.stripe.com/v1/checkout/sessions", json={"data": [{"id": "cs_1"}]})
+    did = deals.create_proposal(conn, lid, [], cfg, items=[{"id": "setup"}, {"id": "monthly", "qty": 2}], extra_discount_percent=10)
+    url = deals.send_proposal(conn, did, cfg)
+    deal = deals.get_deal(conn, did)
+    assert url == f"https://leads.example.com/pay/{deal['token']}" and deal["payment_meta"]["checkout"]
+    assert "charged automatically" in conn.execute("SELECT body FROM messages WHERE kind='proposal'").fetchone()[0]
+    responses.post("https://api.stripe.com/v1/coupons", json={"id": "co_1"})
+    responses.post("https://api.stripe.com/v1/checkout/sessions", json={"id": "cs_1", "url": "https://checkout.stripe.com/c/cs_1"})
+    lead = db.get_lead(conn, lid)
+    sid, curl, coupon = payments.stripe_checkout(deal, lead, campaigns.for_lead(conn, cfg, lead), campaigns.get(conn, cid))
+    assert (sid, coupon) == ("cs_1", "co_1")
+    assert parse_qs(responses.calls[0].request.body)["duration"] == ["once"]
+    body = parse_qs(responses.calls[1].request.body)
+    assert body["mode"] == ["subscription"] and body["discounts[0][coupon]"] == ["co_1"]
+    assert body["line_items[0][price_data][unit_amount]"] == ["50000"] and "line_items[0][price_data][recurring][interval]" not in body
+    assert body["line_items[1][price_data][recurring][interval]"] == ["month"] and body["line_items[1][quantity]"] == ["2"]
+    assert body["line_items[1][price_data][currency]"] == ["gbp"]
+    deals.save_meta(conn, did, {**deal["payment_meta"], "stripe_sessions": ["cs_1"]})
+    responses.get("https://api.stripe.com/v1/checkout/sessions/cs_1", json={"status": "complete", "payment_status": "paid", "subscription": "sub_9"})
     assert deals.tick(conn, cfg)[0] == 1
-    assert db.get_lead(conn, lid)["status"] == "won"
+    assert db.get_lead(conn, lid)["status"] == "won" and deals.get_deal(conn, did)["payment_meta"]["subscription_id"] == "sub_9"
+
+
+@responses.activate
+def test_razorpay_subscription_with_one_time_addon(conn, cfg):
+    import json as _json
+    cfg["deals"]["max_extra_discount"] = 10
+    campaigns.ensure_default(conn, cfg)
+    cid = add_campaign(conn, pricing="list", price_list=PRICES, currency="INR",
+                       payment={"provider": "razorpay", "razorpay_key_id": "rzp_test_k", "razorpay_key_secret": crypto.encrypt("s")})
+    lid = make_lead(conn, status="interested", campaign_id=cid)
+    did = deals.create_proposal(conn, lid, [], cfg, items=[{"id": "setup"}, {"id": "monthly"}], extra_discount_percent=10)
+    responses.post("https://api.razorpay.com/v1/plans", json={"id": "plan_1"})
+    responses.post("https://api.razorpay.com/v1/subscriptions", json={"id": "sub_1", "short_url": "https://rzp.io/i/sub"})
+    assert deals.send_proposal(conn, did, cfg) == "https://rzp.io/i/sub"
+    plan = _json.loads(responses.calls[0].request.body)
+    sub = _json.loads(responses.calls[1].request.body)
+    assert plan["period"] == "monthly" and plan["item"]["amount"] == 30000 and plan["item"]["currency"] == "INR"
+    assert sub["plan_id"] == "plan_1" and sub["addons"][0]["item"]["amount"] == 42000   # 500 one-time - 80 discount
+    responses.get("https://api.razorpay.com/v1/subscriptions/sub_1", json={"status": "active"})
+    assert deals.tick(conn, cfg)[0] == 1 and db.get_lead(conn, lid)["status"] == "won"
+
+
+def test_monthly_and_yearly_cant_share_a_subscription(conn, cfg):
+    campaigns.ensure_default(conn, cfg)
+    plist = PRICES + [{"id": "yearly", "name": "Hosting", "price": 100, "billing": "yearly", "description": ""}]
+    cid = add_campaign(conn, pricing="list", price_list=plist, payment={"provider": "stripe", "stripe_secret": crypto.encrypt("sk")})
+    lid = make_lead(conn, status="interested", campaign_id=cid)
+    did = deals.create_proposal(conn, lid, [], cfg, items=[{"id": "monthly"}, {"id": "yearly"}])
+    assert deals.get_deal(conn, did)["quote"]["warning"]
+    with pytest.raises(RuntimeError, match="separate proposals"):
+        deals.send_proposal(conn, did, cfg)
+
+
+def test_bank_transfer_subscription_gets_renewal_reminders(conn, cfg):
+    from datetime import timedelta
+    campaigns.ensure_default(conn, cfg)
+    cid = add_campaign(conn, pricing="list", price_list=PRICES, payment={"provider": "manual", "instructions": "Bank: Example Bank"}, mode="auto")
+    lid = make_lead(conn, status="interested", campaign_id=cid)
+    did = deals.create_proposal(conn, lid, [], cfg, items=[{"id": "monthly"}])
+    deals.send_proposal(conn, did, cfg)
+    assert "send a reminder" in conn.execute("SELECT body FROM messages WHERE kind='proposal'").fetchone()[0]
+    deals.mark_won(conn, deals.get_deal(conn, did), cfg, "Bank transfer", now=TUE_9AM_CHICAGO)
+    due = deals.get_deal(conn, did)["payment_meta"]["renewals"]["monthly"]
+    from salesagent.schedule import parse
+    assert 28 <= (parse(due) - TUE_9AM_CHICAGO).days <= 31                         # same day next month
+    assert deals.renewals(conn, cfg, TUE_9AM_CHICAGO + timedelta(days=10)) == 0
+    assert deals.renewals(conn, cfg, TUE_9AM_CHICAGO + timedelta(days=32)) == 1
+    msg = conn.execute("SELECT status, body FROM messages WHERE kind='renewal'").fetchone()
+    assert msg["status"] == "approved" and "monthly payment" in msg["body"] and "Bank: Example Bank" in msg["body"]
+    assert deals.renewals(conn, cfg, TUE_9AM_CHICAGO + timedelta(days=33)) == 0     # next one is a month later
 
 
 def test_price_file_import_xlsx_and_csv(tmp_path):

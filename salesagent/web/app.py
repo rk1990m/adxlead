@@ -1,5 +1,6 @@
 """Dashboard + public audit/proposal pages.
 Run: gunicorn -w 1 --threads 4 -b 127.0.0.1:43140 salesagent.web.app:app"""
+import logging
 import hashlib
 import hmac
 import os
@@ -18,6 +19,7 @@ from .. import settings_store as ss
 from ..config import env, load_config
 
 app = Flask(__name__)
+log = logging.getLogger(__name__)
 app.secret_key = secrets.token_hex(32)  # replaced by the saved secret on first request
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   PERMANENT_SESSION_LIFETIME=timedelta(hours=12))
@@ -498,7 +500,34 @@ def proposal_page(token):
     pay = payments.settings_for(lcfg, camp) if d.get("payment_provider") == "manual" else {}
     return render_template("proposal_public.html", deal=d, q=d["quote"], lead=lead, offer=lcfg["offer"],
                            money=lambda a: deals._money_c(a, d["quote"].get("currency", "USD")),
-                           pay_instructions=pay.get("instructions", ""))
+                           pay_instructions=pay.get("instructions", ""), auto=d.get("payment_provider") in ("stripe", "razorpay"),
+                           just_paid=request.args.get("paid") == "1", pay_error=request.args.get("pay_error") == "1")
+
+
+@app.get("/pay/<token>")
+def pay_page(token):
+    """Opens a fresh Stripe Checkout for a sent proposal (sessions expire, this address doesn't)."""
+    c = conn()
+    row = c.execute("SELECT id FROM deals WHERE token=?", (token,)).fetchone() or abort(404)
+    d = deals.get_deal(c, row["id"])
+    back = url_for("proposal_page", token=token)
+    if d["status"] != "sent" or d.get("payment_provider") != "stripe" or not d["payment_meta"].get("checkout"):
+        return redirect(back)
+    lead = db.get_lead(c, d["lead_id"])
+    camp = campaigns.get(c, lead["campaign_id"] or campaigns.default_id(c))
+    meta = d["payment_meta"]
+    if len(meta.get("stripe_sessions", [])) >= 50:
+        return redirect(back + "?pay_error=1")
+    try:
+        sid, url, coupon = payments.stripe_checkout(d, lead, campaigns.for_lead(c, cfg(), lead), camp)
+    except Exception as exc:
+        log.warning("Stripe checkout failed for deal %s: %s", d["id"], exc)
+        return redirect(back + "?pay_error=1")
+    meta["stripe_sessions"] = (meta.get("stripe_sessions") or []) + [sid]
+    if coupon:
+        meta["stripe_coupon"] = coupon
+    deals.save_meta(c, d["id"], meta)
+    return redirect(url, code=303)
 
 
 from .api import bp as api_bp  # noqa: E402  (registered last: it imports helpers from this module)

@@ -18,6 +18,18 @@ from .config import env
 log = logging.getLogger(__name__)
 
 PROVIDERS = ("razorpay", "stripe", "link", "manual", "none")
+INTERVAL = {"weekly": "week", "monthly": "month", "yearly": "year"}
+RZP_PERIOD = {"weekly": "weekly", "monthly": "monthly", "yearly": "yearly"}
+RZP_CYCLES = {"weekly": 260, "monthly": 120, "yearly": 10}   # Razorpay needs an end; about 5-10 years
+
+
+def is_subscription(q):
+    return q.get("kind") == "list" and bool(q.get("recurring"))
+
+
+def _one_interval(q):
+    if len(q.get("recurring") or []) > 1:
+        raise RuntimeError("Weekly, monthly and yearly items can't be in one subscription. Send them as separate proposals.")
 RAZORPAY_API = "https://api.razorpay.com/v1"
 STRIPE_API = "https://api.stripe.com/v1"
 ZERO_DECIMAL = {"JPY", "KRW", "VND", "CLP"}
@@ -52,12 +64,23 @@ def _minor(amount, currency):
 
 
 def create_link(deal, lead, cfg, camp, http_post=None):
-    """Returns (provider, link_id, url). link_id is set only when paid status can be checked automatically."""
+    """Returns (provider, link_id, url, meta). link_id/meta are set when paid status can be checked automatically.
+
+    Price-list proposals on Stripe get our /pay/<token> address: each click opens a fresh Stripe Checkout with
+    every item on its own line, recurring items as a subscription and the discount on the first payment only.
+    On Razorpay, recurring items become a Razorpay Subscription with the one-time items as an add-on."""
     s = settings_for(cfg, camp)
     q = deal["quote"]
     currency = (q.get("currency") or cfg.get("deals", {}).get("currency", "USD")).upper()
     what = f"{cfg['offer'].get('company', '')} - proposal for {lead['company']}"[:250]
     post = http_post or net.post
+    if s["provider"] == "stripe" and q.get("kind") == "list":
+        if not s.get("secret"):
+            raise RuntimeError("The Stripe secret key is missing for this campaign.")
+        _one_interval(q)
+        return "stripe", None, f"{env('PUBLIC_BASE_URL').rstrip('/')}/pay/{deal['token']}", {"checkout": True}
+    if s["provider"] == "razorpay" and is_subscription(q):
+        return (*_razorpay_subscription(deal, lead, q, currency, what, s, post), )
     if s["provider"] == "razorpay":
         if not s.get("key_id") or not s.get("key_secret"):
             raise RuntimeError("Razorpay keys are missing for this campaign.")
@@ -71,7 +94,7 @@ def create_link(deal, lead, cfg, camp, http_post=None):
         if r.status_code >= 300:
             raise RuntimeError(f"Razorpay error {r.status_code}: {r.text[:300]}")
         data = r.json()
-        return "razorpay", data["id"], data["short_url"]
+        return "razorpay", data["id"], data["short_url"], {}
     if s["provider"] == "stripe":
         if not s.get("secret"):
             raise RuntimeError("The Stripe secret key is missing for this campaign.")
@@ -86,29 +109,112 @@ def create_link(deal, lead, cfg, camp, http_post=None):
         if r.status_code >= 300:
             raise RuntimeError(f"Stripe error {r.status_code}: {r.text[:300]}")
         data = r.json()
-        return "stripe", data["id"], data["url"]
+        return "stripe", data["id"], data["url"], {}
     if s["provider"] == "link":
-        return "link", None, s.get("link_url") or None
-    return s["provider"], None, None
+        return "link", None, s.get("link_url") or None, {}
+    return s["provider"], None, None, {}
+
+
+def _razorpay_subscription(deal, lead, q, currency, what, s, post):
+    if not s.get("key_id") or not s.get("key_secret"):
+        raise RuntimeError("Razorpay keys are missing for this campaign.")
+    _one_interval(q)
+    rec = q["recurring"][0]
+    auth = (s["key_id"], s["key_secret"])
+    one_time = sum(l["total"] for l in q["lines"] if l["billing"] not in INTERVAL)
+    addon = round(one_time - sum(d["amount"] for d in q["discounts"]), 2)
+    if addon < 0:
+        raise RuntimeError("With a Razorpay subscription the discount can't be more than the one-time items. Lower the discount, or use Stripe.")
+    r = post(f"{RAZORPAY_API}/plans", json={"period": RZP_PERIOD[rec["billing"]], "interval": 1,
+             "item": {"name": what[:100], "amount": _minor(rec["amount"], currency), "currency": currency}}, auth=auth, timeout=30)
+    if r.status_code >= 300:
+        raise RuntimeError(f"Razorpay error {r.status_code}: {r.text[:300]}. Subscriptions must be enabled on your Razorpay account.")
+    body = {"plan_id": r.json()["id"], "total_count": RZP_CYCLES[rec["billing"]], "quantity": 1, "customer_notify": 1,
+            "notes": {"deal_id": str(deal["id"]), "company": lead["company"][:250]}}
+    if addon > 0:
+        body["addons"] = [{"item": {"name": "One-time items", "amount": _minor(addon, currency), "currency": currency}}]
+    r = post(f"{RAZORPAY_API}/subscriptions", json=body, auth=auth, timeout=30)
+    if r.status_code >= 300:
+        raise RuntimeError(f"Razorpay error {r.status_code}: {r.text[:300]}")
+    data = r.json()
+    return "razorpay", data["id"], data["short_url"], {"razorpay_subscription": data["id"]}
+
+
+def stripe_checkout(deal, lead, cfg, camp, http_post=None):
+    """A fresh Stripe Checkout Session for this proposal. Returns (session_id, url, coupon_id)."""
+    s = settings_for(cfg, camp)
+    if s["provider"] != "stripe" or not s.get("secret"):
+        raise RuntimeError("Stripe isn't set up for this campaign.")
+    q = deal["quote"]
+    _one_interval(q)
+    cur = (q.get("currency") or "USD").lower()
+    auth = (s["secret"], "")
+    post = http_post or net.post
+    page = f"{env('PUBLIC_BASE_URL').rstrip('/')}/proposal/{deal['token']}"
+    sub = is_subscription(q)
+    data = {"mode": "subscription" if sub else "payment", "success_url": page + "?paid=1", "cancel_url": page,
+            "client_reference_id": f"deal-{deal['id']}", "metadata[deal_id]": str(deal["id"])}
+    if lead["email"]:
+        data["customer_email"] = lead["email"]
+    for i, l in enumerate(q["lines"]):
+        whole = float(l["qty"]).is_integer()
+        k = f"line_items[{i}]"
+        data[f"{k}[price_data][currency]"] = cur
+        data[f"{k}[price_data][unit_amount]"] = _minor(l["unit_price"] if whole else l["total"], cur.upper())
+        data[f"{k}[price_data][product_data][name]"] = (l["name"] if whole else f"{l['name']} ({l['qty']:g})")[:250]
+        if l.get("description"):
+            data[f"{k}[price_data][product_data][description]"] = l["description"][:300]
+        if l["billing"] in INTERVAL:
+            data[f"{k}[price_data][recurring][interval]"] = INTERVAL[l["billing"]]
+        data[f"{k}[quantity]"] = int(l["qty"]) if whole else 1
+    if sub:
+        data["subscription_data[metadata][deal_id]"] = str(deal["id"])
+    coupon = (deal.get("payment_meta") or {}).get("stripe_coupon")
+    pct = sum(d["percent"] for d in q.get("discounts", []))
+    if pct and not coupon:
+        r = post(f"{STRIPE_API}/coupons", data={"percent_off": pct, "duration": "once", "name": "Discount"[:40]}, auth=auth, timeout=30)
+        if r.status_code >= 300:
+            raise RuntimeError(f"Stripe error {r.status_code}: {r.text[:300]}")
+        coupon = r.json()["id"]
+    if coupon:
+        data["discounts[0][coupon]"] = coupon
+    r = post(f"{STRIPE_API}/checkout/sessions", data=data, auth=auth, timeout=30)
+    if r.status_code >= 300:
+        raise RuntimeError(f"Stripe error {r.status_code}: {r.text[:300]}")
+    out = r.json()
+    return out["id"], out["url"], coupon
 
 
 def is_paid(deal, cfg, camp, http_get=None):
-    """True/False when the provider can tell, None when only the owner can (link, manual, none)."""
+    """A dict (truthy, may hold subscription_id) when paid, False when not yet, None when only the owner can tell."""
     s = settings_for(cfg, camp)
     provider = deal.get("payment_provider") or s["provider"]
+    meta = deal.get("payment_meta") or {}
+    get = http_get or net.get
+    if provider == "stripe" and meta.get("checkout"):
+        for sid in (meta.get("stripe_sessions") or [])[-10:]:
+            r = get(f"{STRIPE_API}/checkout/sessions/{sid}", auth=(s.get("secret", ""), ""), timeout=30)
+            r.raise_for_status()
+            d = r.json()
+            if d.get("status") == "complete" and d.get("payment_status") in ("paid", "no_payment_required"):
+                return {"paid": True, "subscription_id": d.get("subscription") or ""}
+        return False
+    if provider == "razorpay" and meta.get("razorpay_subscription"):
+        r = get(f"{RAZORPAY_API}/subscriptions/{meta['razorpay_subscription']}", auth=(s["key_id"], s["key_secret"]), timeout=30)
+        r.raise_for_status()
+        return {"paid": True, "subscription_id": meta["razorpay_subscription"]} if r.json().get("status") in ("active", "completed") else False
     link_id = deal.get("payment_link_id")
     if not link_id:
         return None
-    get = http_get or net.get
     if provider == "razorpay" and s.get("key_id"):
         r = get(f"{RAZORPAY_API}/payment_links/{link_id}", auth=(s["key_id"], s["key_secret"]), timeout=30)
         r.raise_for_status()
-        return r.json().get("status") == "paid"
+        return {"paid": True} if r.json().get("status") == "paid" else False
     if provider == "stripe" and s.get("secret"):
         r = get(f"{STRIPE_API}/checkout/sessions", params={"payment_link": link_id, "status": "complete", "limit": 1},
                 auth=(s["secret"], ""), timeout=30)
         r.raise_for_status()
-        return bool(r.json().get("data"))
+        return {"paid": True} if r.json().get("data") else False
     return None
 
 

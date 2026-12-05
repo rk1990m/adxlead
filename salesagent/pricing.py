@@ -235,6 +235,8 @@ def list_quote(price_list, chosen, currency="USD", extra_discount_percent=0, max
     return {
         "kind": "list", "currency": currency, "lines": lines, "subtotal": subtotal, "discounts": discounts,
         "first_payment": first, "recurring": [{"billing": b, "label": BILLING[b], "amount": a} for b, a in recurring.items()],
+        "subscription": bool(recurring),
+        "warning": "Weekly, monthly and yearly items can't be in one subscription. Send them as separate proposals." if len(recurring) > 1 else "",
         "total_saving_first_payment": _money(subtotal - first),
         # fields the lists and emails already show for every proposal
         "package_name": "Custom", "billing": " + ".join(BILLING[k] for k in kinds), "period": "payment",

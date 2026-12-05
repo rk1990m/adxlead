@@ -38,6 +38,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   Campaigns other than Cloudesk Work never get Cloudesk Work wording (`writer.GENERIC_*`).
 - Payments per campaign (`payments.py`): razorpay | stripe (auto paid-check) | link | manual (owner marks paid) |
   none. Keys via `crypto.encrypt`; only api.razorpay.com / api.stripe.com are called.
+  Subscriptions (price-list items billed weekly/monthly/yearly): Stripe = `/pay/<token>` opens a fresh Checkout
+  (each item a line, recurring items = subscription, discount = coupon once); Razorpay = plan + subscription with
+  one-time items as an add-on; link/manual = `deals.renewals` emails the client before each period. One billing
+  interval per subscription (`quote.warning`). Deal extras live in `deals.payment_meta`.
 - Mailboxes (`mailboxes.py`): #1 main = Settings; more are shared by all campaigns. A campaign uses one or more;
   cold emails rotate within each mailbox's daily limit and warm-up; a lead keeps the mailbox that first wrote
   to it (`leads.mailbox_id`). Closer reads every active mailbox.

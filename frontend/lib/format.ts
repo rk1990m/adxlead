@@ -50,7 +50,7 @@ export const CATEGORY_LABEL: Record<string, string> = {
 
 export const KIND_LABEL: Record<string, string> = {
   first: "Email 1", followup: "Follow-up", nurture: "Check-in", reply: "Reply", proposal: "Proposal",
-  welcome: "Welcome", inbound: "Their reply",
+  welcome: "Welcome", renewal: "Payment reminder", inbound: "Their reply",
 };
 
 export function messageLabel(m: { kind: string; step: number }) {

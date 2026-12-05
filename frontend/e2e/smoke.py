@@ -177,7 +177,7 @@ with sync_playwright() as p:
     page.get_by_label("Include SEO setup").check()
     page.get_by_label("Include Monthly SEO").check()
     expect(page.locator("section[aria-label='Proposal preview']")).to_contain_text("£800.00")
-    expect(page.locator("section[aria-label='Proposal preview']")).to_contain_text("Then £300.00 per month")
+    expect(page.locator("section[aria-label='Proposal preview']")).to_contain_text("Then £300.00 per month, with a reminder email before each payment")
     page.get_by_role("button", name="Save draft").click()
     expect(page.get_by_text("Draft saved.")).to_be_visible()
     page.wait_for_url(lambda u: "id=" in u)

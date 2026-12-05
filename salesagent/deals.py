@@ -120,7 +120,16 @@ def get_deal(conn, deal_id):
         return None
     d = dict(row)
     d["quote"] = json.loads(d["quote"])
+    try:
+        d["payment_meta"] = json.loads(d.get("payment_meta") or "{}")
+    except ValueError:
+        d["payment_meta"] = {}
     return d
+
+
+def save_meta(conn, deal_id, meta):
+    conn.execute("UPDATE deals SET payment_meta=? WHERE id=?", (json.dumps(meta), deal_id))
+    conn.commit()
 
 
 def create_payment_link(deal, lead, cfg, http_post=None):
@@ -153,13 +162,14 @@ def _money_c(amount, currency="USD"):
     return f"{sym}{amount:,.2f}"
 
 
-def _list_proposal_email(deal, lead, cfg, url, how_to_pay):
+def _list_proposal_email(deal, lead, cfg, url, how_to_pay, auto=False):
     q = deal["quote"]
     cur = q.get("currency", "USD")
     first = (lead["contact_name"] or "").split()
     items = "\n".join(f"- {l['qty']:g} x {l['name']} ({l['billing_label']}): {_money_c(l['total'], cur)}" for l in q["lines"])
     disc = "\n".join(f"- {d['label']}: -{d['percent']:g}% ({_money_c(d['amount'], cur)})" for d in q["discounts"])
-    rec = "\n".join(f"Then {_money_c(r['amount'], cur)} {r['label']}." for r in q.get("recurring", []))
+    rec = "\n".join(f"Then {_money_c(r['amount'], cur)} {r['label']}" + (", charged automatically." if auto else ". We'll send a reminder before each payment.")
+                    for r in q.get("recurring", []))
     body = f"""{'Hi ' + first[0] + ',' if first else 'Hi,'}
 
 Thanks for your time. Here is your proposal:
@@ -177,9 +187,11 @@ This offer is valid until {q['valid_until']}. Happy to answer any questions."""
     return f"Your {cfg['offer'].get('company', '')} proposal", body + short_signature(cfg["offer"])
 
 
-def proposal_email(deal, lead, cfg, url, how_to_pay=None):
+def proposal_email(deal, lead, cfg, url, how_to_pay=None, auto=False):
     if deal["quote"].get("kind") == "list":
-        return _list_proposal_email(deal, lead, cfg, url, how_to_pay or (f"You can pay here: {url}" if url else "Payment details are on the proposal page."))
+        sub = deal["quote"].get("subscription")
+        pay = (f"Start here: {url}" if sub and auto else f"You can pay here: {url}") if url else "Payment details are on the proposal page."
+        return _list_proposal_email(deal, lead, cfg, url, how_to_pay or pay, auto)
     q = deal["quote"]
     first = (lead["contact_name"] or "").split()
     hi = f"Hi {first[0]}," if first else "Hi,"
@@ -209,18 +221,20 @@ def send_proposal(conn, deal_id, cfg, http_post=None):
     lead = db.get_lead(conn, deal["lead_id"])
     cfg = campaigns.for_lead(conn, cfg, lead)
     camp = campaigns.get(conn, lead["campaign_id"] or campaigns.default_id(conn))
+    meta = {}
     if deal["quote"].get("kind") == "list" or (camp is not None and campaigns.payment(camp).get("provider")):
-        provider, link_id, url = payments.create_link(deal, lead, cfg, camp, http_post)
+        provider, link_id, url, meta = payments.create_link(deal, lead, cfg, camp, http_post)
     else:   # Cloudesk Work with the keys in Settings: unchanged
         link_id, url = create_payment_link(deal, lead, cfg, http_post)
         provider = "razorpay" if link_id else "link"
     how = None
     if provider == "manual":
         how = "How to pay:\n" + (payments.settings_for(cfg, camp).get("instructions") or "We'll send payment details separately.")
-    subject, body = proposal_email(deal, lead, cfg, url, how)
+    auto = provider in ("stripe", "razorpay")
+    subject, body = proposal_email(deal, lead, cfg, url, how, auto)
     db.add_message(conn, lead["id"], "proposal", subject, body, status="approved")
-    conn.execute("UPDATE deals SET status='sent', payment_link_id=?, payment_url=?, payment_provider=?, sent_at=? WHERE id=?",
-                 (link_id, url, provider, db.now(), deal_id))
+    conn.execute("UPDATE deals SET status='sent', payment_link_id=?, payment_url=?, payment_provider=?, payment_meta=?, sent_at=? WHERE id=?",
+                 (link_id, url, provider, json.dumps({**deal.get("payment_meta", {}), **meta}), db.now(), deal_id))
     conn.commit()
     db.cancel_pending(conn, lead["id"])
     db.set_status(conn, lead["id"], "proposal_sent", f"${deal['quote']['first_payment']}")
@@ -234,10 +248,32 @@ def payment_status(link_id, http_get=None):
     return r.json().get("status")
 
 
-def mark_won(conn, deal, cfg, how="Razorpay payment"):
+RENEW_DAYS = {"weekly": 7, "monthly": 30, "yearly": 365}
+
+
+def _next_renewal(start, billing):
+    """Same day next week / month / year (end of month when the day doesn't exist)."""
+    if billing == "weekly":
+        return start + timedelta(days=7)
+    months = 12 if billing == "yearly" else 1
+    y, m = divmod(start.month - 1 + months, 12)
+    y, m = start.year + y, m + 1
+    import calendar
+    return start.replace(year=y, month=m, day=min(start.day, calendar.monthrange(y, m)[1]))
+
+
+def mark_won(conn, deal, cfg, how="Razorpay payment", subscription_id=None, now=None):
     lead = db.get_lead(conn, deal["lead_id"])
     cfg = campaigns.for_lead(conn, cfg, lead)
-    conn.execute("UPDATE deals SET status='paid', paid_at=? WHERE id=?", (db.now(), deal["id"]))
+    now = now or datetime.now(timezone.utc)
+    meta = dict(deal.get("payment_meta") or {})
+    q0 = deal["quote"]
+    if subscription_id:
+        meta["subscription_id"] = subscription_id
+    elif payments.is_subscription(q0) and deal.get("payment_provider") not in ("stripe", "razorpay"):
+        # paid by link or bank transfer: remind the client before each next period
+        meta["renewals"] = {r["billing"]: _next_renewal(now, r["billing"]).isoformat(timespec="seconds") for r in q0["recurring"]}
+    conn.execute("UPDATE deals SET status='paid', paid_at=?, payment_meta=? WHERE id=?", (db.now(), json.dumps(meta), deal["id"]))
     conn.commit()
     db.set_status(conn, lead["id"], "won", how)
     first = (lead["contact_name"] or "").split()
@@ -262,9 +298,10 @@ def tick(conn, cfg, now=None, http_get=None):
     now = now or datetime.now(timezone.utc)
     days = cfg.get("deals", {}).get("proposal_followup_days", [2, 5])
     paid = followups = 0
+    renewals(conn, cfg, now)
     for row in conn.execute("SELECT * FROM deals WHERE status='sent'").fetchall():
         deal = get_deal(conn, row["id"])
-        if deal["payment_link_id"]:
+        if deal["payment_link_id"] or (deal.get("payment_meta") or {}).get("checkout"):
             lead_ = db.get_lead(conn, deal["lead_id"])
             camp = campaigns.get(conn, lead_["campaign_id"] or campaigns.default_id(conn)) if lead_ else None
             try:
@@ -272,7 +309,8 @@ def tick(conn, cfg, now=None, http_get=None):
                 done = (payment_status(deal["payment_link_id"], http_get) == "paid") if legacy and env("RAZORPAY_KEY_ID") \
                     else payments.is_paid(deal, campaigns.for_lead(conn, cfg, lead_), camp, http_get)
                 if done:
-                    mark_won(conn, deal, cfg, f"{(deal.get('payment_provider') or 'razorpay').title()} payment")
+                    mark_won(conn, deal, cfg, f"{(deal.get('payment_provider') or 'razorpay').title()} payment",
+                             subscription_id=(done.get("subscription_id") if isinstance(done, dict) else None) or None)
                     paid += 1
                     continue
             except Exception as exc:
@@ -292,3 +330,43 @@ def tick(conn, cfg, now=None, http_get=None):
             conn.commit()
             followups += 1
     return paid, followups
+
+
+def renewals(conn, cfg, now=None):
+    """For subscriptions paid by link or bank transfer: email the client when the next period is due,
+    with the amount and how to pay, and tell the owner. Stripe and Razorpay charge by themselves."""
+    now = now or datetime.now(timezone.utc)
+    sent = 0
+    for row in conn.execute("SELECT * FROM deals WHERE status='paid' AND payment_meta LIKE '%renewals%'").fetchall():
+        deal = get_deal(conn, row["id"])
+        meta = deal["payment_meta"]
+        lead = db.get_lead(conn, deal["lead_id"])
+        if lead is None or lead["status"] in ("lost", "unsubscribed") or db.is_suppressed(conn, lead["email"]):
+            continue
+        lcfg = campaigns.for_lead(conn, cfg, lead)
+        camp = campaigns.get(conn, lead["campaign_id"] or campaigns.default_id(conn))
+        q = deal["quote"]
+        cur = q.get("currency", "USD")
+        changed = False
+        for r in q.get("recurring", []):
+            due = meta.get("renewals", {}).get(r["billing"])
+            if not due or parse(due) > now:
+                continue
+            p = payments.settings_for(lcfg, camp)
+            how = (f"You can pay here: {deal['payment_url'] or p.get('link_url')}" if deal.get("payment_provider") == "link"
+                   else "How to pay:\n" + (p.get("instructions") or "Reply and we'll send the details."))
+            first = (lead["contact_name"] or "").split()
+            items = ", ".join(l["name"] for l in q["lines"] if l["billing"] == r["billing"])
+            body = (f"{'Hi ' + first[0] + ',' if first else 'Hi,'}\n\nA quick note that your {r['label'].replace('per ', '')}ly payment "
+                    f"of {_money_c(r['amount'], cur)} for {items} is due.\n\n{how}\n\nThank you!") + short_signature(lcfg["offer"])
+            db.add_message(conn, lead["id"], "renewal", f"Payment due: {lcfg['offer'].get('company', '')}", body,
+                           status="approved" if lcfg.get("autopilot", True) else "draft")
+            notify.owner(f"Payment due: {lead['company']} {_money_c(r['amount'], cur)}",
+                         f"A reminder was {'queued' if lcfg.get('autopilot', True) else 'drafted for your approval'} for {lead['company']} "
+                         f"({items}). Mark it paid when the money arrives.", cfg)
+            meta.setdefault("renewals", {})[r["billing"]] = _next_renewal(parse(due), r["billing"]).isoformat(timespec="seconds")
+            changed = True
+            sent += 1
+        if changed:
+            save_meta(conn, deal["id"], meta)
+    return sent

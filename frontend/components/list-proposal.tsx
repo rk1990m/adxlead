@@ -16,6 +16,7 @@ type Line = { id: string; name: string; description: string; billing: string; bi
 export type ListQuote = {
   kind: "list"; currency: string; lines: Line[]; subtotal: number; discounts: { label: string; percent: number; amount: number; applies: string }[];
   first_payment: number; recurring: { billing: string; label: string; amount: number }[]; valid_until?: string;
+  subscription?: boolean; warning?: string;
 };
 type ListDeal = { id: number; lead_id: number; status: string; quote: ListQuote; scope: string | null; notes: string | null; payment_url: string | null;
   views: number; followups_sent: number; sent_at: string | null; paid_at: string | null; url: string; payment_provider?: string | null };
@@ -66,6 +67,8 @@ export function ListProposal({ lead, campaignId, deal }: { lead: Lead; campaignI
       action={<Link href={`/campaigns/edit?id=${campaignId}`}><Button>Open the campaign</Button></Link>} />;
   }
   const payWith = camp.data?.campaign.payment.effective;
+  const auto = payWith === "stripe" || payWith === "razorpay";
+  const mixWarning = auto && q?.warning;
 
   return (
     <>
@@ -79,7 +82,7 @@ export function ListProposal({ lead, campaignId, deal }: { lead: Lead; campaignI
           {deal && <StatusBadge status={deal.status} label={{ draft: "Draft", sent: "Waiting for payment", paid: "Paid" }[deal.status]} />}
           {deal && <a href={deal.url} target="_blank" rel="noopener noreferrer"><Button icon={<ExternalLink className="size-4" />}>Preview page</Button></a>}
           {editable && <Button loading={save.isPending} disabled={!items.length} onClick={() => save.mutate()}>Save draft</Button>}
-          {editable && deal && <Button variant="primary" icon={<Send className="size-4" />} loading={send.isPending} disabled={!lead.email || !q}
+          {editable && deal && <Button variant="primary" icon={<Send className="size-4" />} loading={send.isPending} disabled={!lead.email || !q || !!mixWarning}
             onClick={async () => {
               await save.mutateAsync();
               if (await confirm({ title: `Send proposal to ${lead.company}?`, body: <>The proposal for <b className="text-ink">{q && cash(q.first_payment, cur)}</b> is emailed to <b className="text-ink">{lead.email}</b>{payWith === "razorpay" || payWith === "stripe" ? " with a payment link" : ""}. You can&apos;t edit it after sending.</>, confirm: "Send proposal" })) send.mutate();
@@ -87,6 +90,9 @@ export function ListProposal({ lead, campaignId, deal }: { lead: Lead; campaignI
           {deal?.status === "sent" && <Button onClick={async () => { if (await confirm({ title: "Mark as paid?", body: "Use this when the client paid by bank transfer or your own link. A welcome email is sent.", confirm: "Mark as paid" })) paid.mutate(); }}>Mark as paid</Button>}
         </div>
       </div>
+      {mixWarning && <p className="mb-4 rounded-[var(--radius-control)] bg-amber-tint px-3 py-2 text-[13px] text-amber">{q?.warning}</p>}
+      {q?.subscription && auto && !mixWarning && <p className="mb-4 rounded-[var(--radius-control)] bg-pine-tint px-3 py-2 text-[13px] text-pine-deep">
+        This proposal has recurring items: the client pays the first payment today and {payWith === "stripe" ? "Stripe" : "Razorpay"} charges the rest automatically each period.</p>}
       {!deal && <p className="mb-4 rounded-[var(--radius-control)] bg-sky-tint px-3 py-2 text-[13px] text-sky">Save the draft first. If you leave the scope empty, it's written from your notes and items.</p>}
       {deal && deal.status !== "draft" && (
         <div className="mb-4 grid gap-px overflow-hidden rounded-[var(--radius-panel)] border border-line bg-line sm:grid-cols-4">
@@ -137,7 +143,7 @@ export function ListProposal({ lead, campaignId, deal }: { lead: Lead; campaignI
                 {q.lines.map((l) => <tr key={l.id} className="border-b border-line"><td className="py-1.5">{l.qty} × {l.name}<div className="text-[12px] text-muted">{l.billing_label}</div></td><td className="num py-1.5 text-right">{cash(l.total, q.currency)}</td></tr>)}
                 {q.discounts.map((d) => <tr key={d.label} className="border-b border-line"><td className="py-1.5">{d.label} ({d.percent}%)</td><td className="num py-1.5 text-right text-pine">− {cash(d.amount, q.currency)}</td></tr>)}
                 <tr><td className="pt-3 text-[15px] font-semibold">First payment</td><td className="num pt-3 text-right text-[18px] font-semibold">{cash(q.first_payment, q.currency)}</td></tr>
-                {q.recurring.map((r) => <tr key={r.billing}><td colSpan={2} className="pt-1 text-[12.5px] text-muted">Then {cash(r.amount, q.currency)} {r.label}</td></tr>)}
+                {q.recurring.map((r) => <tr key={r.billing}><td colSpan={2} className="pt-1 text-[12.5px] text-muted">Then {cash(r.amount, q.currency)} {r.label}{auto ? ", charged automatically" : ", with a reminder email before each payment"}</td></tr>)}
               </tbody></table>
             )}
           </div>

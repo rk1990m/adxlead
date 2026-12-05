@@ -423,3 +423,22 @@ def test_website_import_and_suggestions_need_claude_or_fall_back(a, monkeypatch)
     r = a.c.post("/api/v1/campaigns/parse-price-list", headers=a.h(),
                  data={"file": (io.BytesIO(b"name,price,billing\nAudit,99,monthly\n"), "p.csv")}, content_type="multipart/form-data")
     assert r.status_code == 200 and r.get_json()["items"][0]["billing"] == "monthly"
+
+
+@responses.activate
+def test_pay_page_opens_a_fresh_stripe_checkout(a):
+    c = webapp.conn()
+    camp = a.post("/campaigns", {"name": "Shop", "pricing": "list", "price_list": [{"name": "Plan", "price": 20, "billing": "monthly"}],
+                                 "payment": {"provider": "stripe", "stripe_secret": "sk_test_x"}}).get_json()["campaign"]
+    lead = a.post("/leads", {"company": "Buyer", "website": "buyer.example", "email": "b@buyer.example", "campaign_id": camp["id"]}).get_json()["lead"]
+    db.update_lead(c, lead["id"], status="interested")
+    did = a.post("/deals", {"lead_id": lead["id"], "items": [{"id": "i1"}]}).get_json()["deal"]["id"]
+    assert a.post(f"/deals/{did}/send", {"confirm": True}).status_code == 200
+    token = c.execute("SELECT token FROM deals WHERE id=?", (did,)).fetchone()[0]
+    responses.post("https://api.stripe.com/v1/checkout/sessions", json={"id": "cs_7", "url": "https://checkout.stripe.com/c/cs_7"})
+    r = a.c.get(f"/pay/{token}")
+    assert r.status_code == 303 and r.headers["Location"] == "https://checkout.stripe.com/c/cs_7"
+    assert "cs_7" in c.execute("SELECT payment_meta FROM deals WHERE id=?", (did,)).fetchone()[0]
+    page = a.c.get(f"/proposal/{token}").get_data(as_text=True)
+    assert "charged automatically" in page and "Start: pay" in page
+    assert a.c.get("/pay/nope").status_code == 404

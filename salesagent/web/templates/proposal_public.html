@@ -28,15 +28,19 @@
       {% endfor %}
       <tr class="total"><td colspan="3">First payment</td><td class="r">{{ money(q.first_payment) }}</td></tr>
     </table>
-    {% if q.recurring %}<p class="mut">{% for r in q.recurring %}Then {{ money(r.amount) }} {{ r.label }}. {% endfor %}</p>{% endif %}
+    {% if q.recurring %}<p class="mut">{% for r in q.recurring %}Then {{ money(r.amount) }} {{ r.label }}{% if auto %}, charged automatically{% else %}; we'll send a reminder before each payment{% endif %}. {% endfor %}</p>{% endif %}
   </div>
 
   <div class="cta">
+    {% if deal.status == 'paid' or just_paid %}<h2>Thank you!</h2><p>{% if deal.status == 'paid' %}Your payment is confirmed.{% else %}Your payment went through. We'll confirm by email shortly.{% endif %}</p>
+    {% else %}
+    {% if pay_error %}<p>The payment page couldn't open just now. Please try again in a minute, or reply to the email.</p>{% endif %}
     <h2>Ready to start?</h2>
-    {% if deal.payment_url %}<a class="btn light" href="{{ deal.payment_url }}" target="_blank" rel="noopener">Pay {{ money(q.first_payment) }}</a>
+    {% if deal.payment_url %}<a class="btn light" href="{{ deal.payment_url }}" rel="noopener">{% if q.subscription and auto %}Start: pay {{ money(q.first_payment) }} today{% else %}Pay {{ money(q.first_payment) }}{% endif %}</a>
     {% elif pay_instructions %}<p>How to pay:</p><pre style="white-space:pre-wrap;font:inherit">{{ pay_instructions }}</pre>
     {% else %}<p>Reply to the email and we'll take it from there.</p>{% endif %}
     {% if offer.booking_link %}<a class="btn" style="margin-left:8px" href="{{ offer.booking_link }}" target="_blank" rel="noopener">Questions? Book a call</a>{% endif %}
+    {% endif %}
   </div>
 {% else %}
   <p class="lede">{% if lead.contact_name %}Prepared for {{ lead.contact_name }}. {% endif %}A dedicated development team on the {{ q.package_name }} plan, billed {{ q.billing }}.</p>

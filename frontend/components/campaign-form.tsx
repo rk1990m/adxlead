@@ -365,7 +365,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
           {f.pricing !== "none" && (
             <div className="mt-6 border-t border-line pt-5">
               <h3 className="text-[13.5px] font-semibold">How clients pay</h3>
-              <p className="mb-3 text-[12.5px] text-muted">Razorpay and Stripe mark the deal won by themselves when the client pays. With a link or bank transfer, you press Mark as paid.</p>
+              <p className="mb-3 text-[12.5px] text-muted">Razorpay and Stripe mark the deal won when the client pays, and charge weekly, monthly or yearly items automatically as a subscription. With a link or bank transfer you press Mark as paid, and the client gets a reminder email before each next payment.</p>
               <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
                 {isDefault && <Choice on={f.provider === ""} onClick={() => setF({ ...f, provider: "" })} title="As in Settings" body="Razorpay keys from Integrations." />}
                 <Choice on={f.provider === "razorpay"} onClick={() => setF({ ...f, provider: "razorpay" })} title="Razorpay" body="Your own Razorpay keys." />
