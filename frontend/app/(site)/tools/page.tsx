@@ -5,14 +5,14 @@ import { TOOLS } from "@/components/site/tools-list";
 
 export const metadata: Metadata = {
   title: "Free email deliverability and website tools | AdxLead",
-  description: "Free tools, no sign-up: SPF, DKIM and DMARC checker, domain and IP blacklist checker, and a website audit for any homepage.",
+  description: "Free tools, no sign-up: SPF, DKIM and DMARC checker, domain and IP blacklist checker, email spam checker and a website audit tool.",
   alternates: { canonical: "/tools" },
 };
 
 export default function Tools() {
   return (
     <>
-      <PageIntro title="Free tools">Check that your domain can send email, that it isn't on a spam list, and how a website holds up. No sign-up.</PageIntro>
+      <PageIntro title="Free tools">Check that your domain can send email, that it isn't on a spam list, that your email text won't trip spam filters, and how a website holds up. No sign-up.</PageIntro>
       <section className="border-b border-line">
         <div className="mx-auto max-w-6xl px-5 py-14 sm:px-8">
           <ul className="divide-y divide-line border-y border-line">

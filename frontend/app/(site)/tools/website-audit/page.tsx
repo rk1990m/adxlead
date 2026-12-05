@@ -4,7 +4,7 @@ import { AuditTool } from "@/components/site/tools";
 
 export const metadata: Metadata = {
   title: "Free website audit tool: 18 quick checks | AdxLead",
-  description: "Audit any homepage for free: HTTPS, speed, mobile, title and meta description, contact form, chat, booking, WhatsApp and analytics. No sign-up.",
+  description: "Free web audit for any website: HTTPS, speed, mobile, title and meta description, contact form, chat, booking, WhatsApp and analytics. No sign-up.",
   alternates: { canonical: "/tools/website-audit" },
 };
 
@@ -12,8 +12,8 @@ export default function WebsiteAudit() {
   return (
     <ToolPage
       slug="website-audit"
-      title="Free website audit"
-      intro={<p>Enter any website to get 18 quick checks on its homepage, in plain English: what works and what's missing.</p>}
+      title="Free website audit tool"
+      intro={<p>A quick web audit for any site. Enter an address to get 18 checks on its homepage, in plain English: what works and what's missing.</p>}
       tool={<AuditTool />}
       sections={[
         ["What it checks", <p key="1">Security (HTTPS, insecure files, old scripts), speed and mobile setup, the basics Google reads (title, meta description, main heading, image alt text), how visitors get in touch (form, chat, online booking, WhatsApp) and marketing (visitor tracking, social links).</p>],

@@ -255,3 +255,62 @@ export function AuditTool() {
     </>
   );
 }
+
+// ------------------------------------------------------------------ email spam checker
+type SpamResult = { score: number; level: "ok" | "warning" | "bad"; summary: string; words: number; links: number;
+  findings: { level: "warn" | "bad"; title: string; detail: string }[] };
+
+export function SpamTool() {
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState("");
+  const [data, setData] = useState<SpamResult | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function run() {
+    if (body.trim().length < 20) { setError("Paste the email body (at least a sentence) to check it."); return; }
+    setBusy(true); setError(""); setData(null);
+    try { setData(await api.post<SpamResult>("/public/tools/spam", { subject, body })); }
+    catch (e) { setError(e instanceof ApiError ? e.message : "Something went wrong. Try again."); }
+    finally { setBusy(false); }
+  }
+  return (
+    <>
+      <form className="rounded-lg border border-line bg-white p-5 sm:p-6" onSubmit={(e) => { e.preventDefault(); run(); }}>
+        <label className="block text-[14px] font-medium">Subject
+          <input className={cx(field, "mt-1.5")} value={subject} maxLength={300} placeholder="Quick question about your clinic's website"
+            onChange={(e) => setSubject(e.target.value)} />
+        </label>
+        <label className="mt-4 block text-[14px] font-medium">Email body
+          <textarea className={cx(field, "mt-1.5 min-h-[12rem] resize-y")} value={body} maxLength={8000}
+            placeholder="Paste the email you're about to send" onChange={(e) => setBody(e.target.value)} />
+        </label>
+        <div className="mt-4 flex flex-wrap items-center gap-4">
+          <button type="submit" className={cx(btn, "disabled:opacity-60")} disabled={busy}>{busy ? "Checking…" : "Check email"}</button>
+          <p className="text-[13px] text-muted">Free, no sign-up. We don't store your email.</p>
+        </div>
+        {error && <p role="alert" className="mt-3 text-[15px] text-danger">{error}</p>}
+      </form>
+      {data && (
+        <Result>
+          <div className="px-5 py-5 sm:px-6">
+            <Mark tone={levelTone(data.level)}>{data.level === "ok" ? "Looks clean" : data.level === "warning" ? "Some problems" : "Likely to be filtered"}</Mark>
+            <p className="mt-2 text-[15px] text-muted"><span className="text-[28px] font-semibold text-ink">{data.score}</span> out of 100</p>
+            <p className="mt-1 text-[16px] text-muted">{data.summary} {data.words} words, {data.links} link{data.links === 1 ? "" : "s"}.</p>
+          </div>
+          {data.findings.length > 0 && (
+            <ul className="divide-y divide-line border-t border-line">
+              {data.findings.map((f) => (
+                <li key={f.title} className="grid grid-cols-[1.25rem_1fr] gap-2 px-5 py-4 sm:px-6">
+                  <span aria-hidden className={cx("mt-2 h-2 w-2 rounded-full", f.level === "bad" ? "bg-danger" : "bg-amber")} />
+                  <span><span className="block font-medium">{f.title}</span><span className="mt-0.5 block text-[15px] text-muted">{f.detail}</span></span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="border-t border-line px-5 py-3 text-[13px] text-muted sm:px-6">This checks the text only. Inboxes also weigh your domain setup and sender reputation: check those with the <Link href="/tools/dmarc-checker" className="text-lav-ink underline underline-offset-4">DMARC checker</Link> and <Link href="/tools/blacklist-checker" className="text-lav-ink underline underline-offset-4">blacklist checker</Link>.</p>
+          <NextStep text="AdxLead runs these checks, plus a second review, on every cold email before it goes out." />
+        </Result>
+      )}
+    </>
+  );
+}

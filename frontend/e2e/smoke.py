@@ -12,7 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 BASE = "http://127.0.0.1:43199"
 SITE_PAGES = ["/features", "/pricing", "/agencies", "/safety", "/security", "/help", "/help/spf-dkim-dmarc", "/about", "/contact",
               "/terms", "/acceptable-use", "/cookies", "/refunds", "/solutions/developers-it-services", "/solutions/b2b-outreach",
-              "/tools", "/tools/dmarc-checker", "/tools/blacklist-checker", "/tools/website-audit"]
+              "/tools", "/tools/dmarc-checker", "/tools/blacklist-checker", "/tools/email-spam-checker", "/tools/website-audit"]
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/adx-shots")
 OUT.mkdir(parents=True, exist_ok=True)
 PAGES = [("/overview", "Overview"), ("/today", "Today"), ("/hunter", "Lead Hunter"), ("/auditor", "Website Auditor"),

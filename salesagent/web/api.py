@@ -1870,6 +1870,15 @@ def tool_audit():
     return _tool("audit", q.lower(), lambda: tools.website_audit(q))
 
 
+@bp.post("/public/tools/spam")
+def tool_spam():
+    d = body()
+    subj, text = str(d.get("subject") or "")[:300], str(d.get("body") or "")[:tools.MAX_SPAM_TEXT]
+    import hashlib
+    key = hashlib.sha256(f"{subj}\n{text}".encode()).hexdigest()
+    return _tool("spam", key, lambda: tools.spam_check(subj, text))
+
+
 @bp.get("/waitlist")
 @api_login_required
 def waitlist_list():

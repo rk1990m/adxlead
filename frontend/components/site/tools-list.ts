@@ -4,6 +4,8 @@ export const TOOLS = [
     summary: "See whether your domain is set up to send email, and get the exact records to add if it isn't." },
   { slug: "blacklist-checker", name: "Domain and IP blacklist checker", menu: "Blacklist checker",
     summary: "Check your domain, website and mail server against public spam blocklists." },
+  { slug: "email-spam-checker", name: "Email spam checker", menu: "Email spam checker",
+    summary: "Paste a cold email to find the words, links and habits that send it to spam, before you send it." },
   { slug: "website-audit", name: "Free website audit", menu: "Website audit",
     summary: "18 quick checks on any homepage: security, speed, mobile, Google basics and how visitors get in touch." },
 ] as const;

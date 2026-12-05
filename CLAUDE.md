@@ -183,7 +183,8 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
   no eyebrow caps, no gradients/glass, no fake logos/testimonials/numbers, no icon-card grids, no arrows in links.
   One animation moment (hero letter, CSS, reduced-motion safe). /privacy is the Flask page.
 - Free tools (`salesagent/tools.py`, pages `app/(site)/tools/*`, list in `components/site/tools-list.ts`): SPF/DKIM/DMARC
-  checker, blacklist checker, website audit. No sign-in, read-only `GET /api/v1/public/tools/dns|blacklist|audit`,
+  checker, blacklist checker, email spam checker (text rules only), website audit. No sign-in: `GET /api/v1/public/tools/dns|blacklist|audit`,
+  `POST /public/tools/spam` (CSRF like every write),
   30 uses per IP per hour (all tools together) + a site-wide cap, answers cached 10 min, nothing stored. Websites only
   through `net.fetch_page`. A missing domain or DNS outage is an error, never "record missing" / "not listed"
   (`tools.require_domain`). Blacklists: free public DNSBLs only (no Spamhaus - its free use excludes commercial services).

@@ -127,3 +127,28 @@ def test_missing_domain_or_dns_outage_is_never_reported_as_missing_records(monke
         tools.dns_check("acme.com")
     with pytest.raises(tools.ToolError, match="couldn't reach DNS"):
         tools.blacklist_check("acme.com", a=fake_dns({}))
+
+
+def test_spam_check_flags_common_problems():
+    r = tools.spam_check("RE: ACT NOW - 50% OFF!!!", "Dear sir, click here https://bit.ly/x for a guaranteed risk-free deal [First name]. Hurry!")
+    titles = " | ".join(f["title"] for f in r["findings"])
+    for t in ["capital", "Fake Re", "Link shortener", "Unfilled placeholder", "Generic greeting", "No way to opt out", "Price or percentage"]:
+        assert t.lower() in titles.lower(), t
+    assert r["level"] == "bad" and r["score"] < 55
+
+
+def test_spam_check_clean_email_passes():
+    body = ("Hi Priya, I saw Acme Dental is hiring a front-desk coordinator in Austin. We help clinics answer calls after hours "
+            "so fewer patients are missed. Would a short call next week be useful? If not, reply 'no' and I won't write again.")
+    r = tools.spam_check("Calls after hours at Acme Dental", body)
+    assert r["findings"] == [] and r["level"] == "ok"
+    with pytest.raises(tools.ToolError):
+        tools.spam_check("hi", "short")
+
+
+def test_spam_endpoint_needs_csrf_but_no_login(client):  # noqa: F811
+    assert client.post("/api/v1/public/tools/spam", json={"subject": "x", "body": "y" * 40}).status_code in (400, 403)
+    csrf = client.get("/api/v1/auth/me").get_json()["csrf"]
+    r = client.post("/api/v1/public/tools/spam", json={"subject": "Hello", "body": "Hi Sam, quick question about your clinic website today."},
+                    headers={"X-CSRF-Token": csrf})
+    assert r.status_code == 200 and "score" in r.get_json()

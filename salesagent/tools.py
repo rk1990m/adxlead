@@ -269,3 +269,79 @@ def website_audit(text, fetch=None):
     return {"url": r.url, "title": facts.get("title", "")[:200], "load_seconds": facts.get("load_seconds"),
             "platform": facts.get("platform", ""), "tech": auditor.detect_tech(html), "passed": passed, "total": total,
             "groups": groups}
+
+
+# ------------------------------------------------------------------ email spam checker
+# Rules only: what inbox filters and readers react to in the text itself. Sender reputation, DNS and sending
+# volume matter more and can't be seen from text; the page says so.
+SPAM_WORDS = {
+    "Money and prices": ["free money", "cash bonus", "earn $", "make money", "double your", "extra income", "save big", "lowest price",
+                         "best price", "cheap", "$$$", "credit card", "no fees", "pure profit", "100% free", "million dollars"],
+    "Pressure": ["act now", "urgent", "limited time", "expires today", "last chance", "don't miss", "hurry", "only a few left",
+                 "once in a lifetime", "immediately", "apply now", "order now", "buy now", "while supplies last"],
+    "Too good to be true": ["guarantee", "guaranteed", "risk-free", "risk free", "no obligation", "no strings attached", "winner",
+                            "you have been selected", "congratulations", "miracle", "amazing", "incredible deal", "100% satisfied"],
+    "Pushy calls to action": ["click here", "click below", "click now", "sign up free", "call now", "visit our website", "open immediately"],
+    "Shady": ["not spam", "this isn't spam", "no catch", "dear friend", "hidden charges", "stop at any time", "remove in quotes"],
+}
+SHORTENERS = re.compile(r"https?://(?:bit\.ly|tinyurl\.com|t\.co|goo\.gl|ow\.ly|is\.gd|buff\.ly|rebrand\.ly|cutt\.ly|shorturl\.at)/", re.I)
+URL_RE = re.compile(r"https?://[^\s<>()\"']+|www\.[^\s<>()\"']+", re.I)
+PLACEHOLDER_RE = re.compile(r"\[(?:first ?name|name|company|your name|city|insert[^\]]*)\]|\{\{\s*\w+\s*\}\}|<(?:name|company)>", re.I)
+GREETING_RE = re.compile(r"\b(dear sir|dear madam|to whom it may concern|dear business owner|hello friend|dear customer)\b", re.I)
+OPTOUT_RE = re.compile(r"unsubscribe|opt[ -]?out|not interested\?|reply (?:with )?['\"]?(?:stop|no|remove)|let me know if you'd rather not", re.I)
+MAX_SPAM_TEXT = 8000
+
+
+def spam_check(subject, body):
+    subject, body = (subject or "").strip()[:300], (body or "").strip()[:MAX_SPAM_TEXT]
+    if len(body) < 20:
+        raise ToolError("Paste the email body (at least a sentence) to check it.")
+    text = f"{subject}\n{body}".lower()
+    findings = []
+
+    def add(level, title, detail):
+        findings.append({"level": level, "title": title, "detail": detail})
+
+    for group, words in SPAM_WORDS.items():
+        hit = [w for w in words if re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", text)]
+        if hit:
+            add("bad" if len(hit) > 1 else "warn", f"Spam trigger words: {group.lower()}",
+                "Found: " + ", ".join(f'"{w}"' for w in hit[:6]) + ". Say the same thing in plain words.")
+    letters = [c for c in subject if c.isalpha()]
+    if len(letters) >= 8 and sum(c.isupper() for c in letters) / len(letters) > 0.5:
+        add("bad", "Subject is mostly capital letters", "Capitals read as shouting and are a classic spam signal. Use normal sentence case.")
+    if len(subject) > 60:
+        add("warn", "Long subject", f"{len(subject)} characters. Phones cut subjects at about 40; keep it short and specific.")
+    if not subject:
+        add("warn", "No subject", "Emails without a subject look careless and are more likely to be filtered.")
+    if re.match(r"^\s*(re|fwd?)\s*:", subject, re.I):
+        add("bad", "Fake Re: or Fwd:", "Starting a first email with Re: or Fwd: pretends there was an earlier conversation. People and filters notice.")
+    bangs = text.count("!")
+    if bangs > 2 or "!!" in text:
+        add("warn", "Too many exclamation marks", f"{bangs} found. One at most.")
+    if re.search(r"[$€£₹]\s?\d", subject) or re.search(r"\d+\s?%", subject):
+        add("warn", "Price or percentage in the subject", "Numbers like $ or % in a subject look like an advert. Move them into the body, if at all.")
+    links = URL_RE.findall(body)
+    if len(links) > 2:
+        add("warn", "Many links", f"{len(links)} links. Cold emails with one link or none land in the inbox more often.")
+    if SHORTENERS.search(body):
+        add("bad", "Link shortener", "Shortened links (bit.ly and similar) hide where they go and are widely used in spam. Use the full address.")
+    if PLACEHOLDER_RE.search(text):
+        add("bad", "Unfilled placeholder", "The email still has something like [First name] or {{company}} in it.")
+    if GREETING_RE.search(text):
+        add("warn", "Generic greeting", "\"Dear sir\" or \"Dear business owner\" tells the reader this went to thousands. Use their name.")
+    words = len(body.split())
+    if words > 200:
+        add("warn", "Long email", f"{words} words. Cold emails of 50 to 125 words tend to get more replies.")
+    if not OPTOUT_RE.search(body):
+        add("warn", "No way to opt out", "Add a short line such as \"Not interested? Reply 'no' and I won't write again.\" "
+                                         "Many laws require it for cold email, and it lowers spam reports.")
+    caps_words = [w for w in re.findall(r"\b[A-Z]{4,}\b", body) if w not in ("HTTP", "HTTPS", "HTML", "SEO", "B2B", "SaaS", "CEO", "USA")]
+    if len(caps_words) >= 3:
+        add("warn", "Words in capitals", "Found: " + ", ".join(caps_words[:5]) + ". Capitals in the body read as shouting.")
+
+    score = max(0, 100 - sum(20 if f["level"] == "bad" else 8 for f in findings))
+    level = "ok" if score >= 80 else ("warning" if score >= 55 else "bad")
+    summary = ("No common spam signals in the text." if not findings else
+               f"{len(findings)} thing{'s' if len(findings) != 1 else ''} to fix in the text.")
+    return {"score": score, "level": level, "summary": summary, "findings": findings, "words": words, "links": len(links)}
