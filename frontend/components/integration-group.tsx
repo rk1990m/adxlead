@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleDashed, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import { Badge, Button, Field, Input, Panel, PasswordInput, cx } from "@/components/ui";
@@ -18,7 +18,7 @@ const GROUP_INFO: Record<string, string> = {
   Email: "The main mailbox: its server and login. Sends what its role says and reads replies.",
   Alerts: "Where escalations and the daily report go.",
   Payments: "Creates payment links on proposals.",
-  Website: "The address used in audit and proposal links.",
+  Website: "Your own link address. Unsubscribe, report, proposal and payment links in your emails use it.",
   Optional: "Extra data sources. Leave empty if you don't use them.",
 };
 
@@ -39,7 +39,7 @@ export function IntegrationGroup({ group, fields }: { group: string; fields: Key
   }
   const save = useMutation({
     mutationFn: () => api.put<{ changed: number }>("/settings/keys", vals),
-    onSuccess: () => { toast.success(`${group} settings saved.`); setEditing(false); qc.invalidateQueries({ queryKey: ["settings"] }); },
+    onSuccess: () => { toast.success(`${group} settings saved.`); setEditing(false); qc.invalidateQueries({ queryKey: ["settings"] }); qc.invalidateQueries({ queryKey: ["link-dns"] }); },
     onError: toast.error,
   });
   const clear = useMutation({
@@ -89,7 +89,47 @@ export function IntegrationGroup({ group, fields }: { group: string; fields: Key
           ))}
         </dl>
       )}
+      {group === "Website" && <LinkDns />}
     </Panel>
+  );
+}
+
+type LinkDnsData = { server_ips: string[]; host: string; record: { type: string; name: string; domain: string; value: string }; found_ips: string[]; points: boolean | null };
+
+/** The DNS record that makes the user's own domain serve the links in their emails, and whether it works yet. */
+function LinkDns() {
+  const toast = useToast();
+  const q = useQuery({ queryKey: ["link-dns"], queryFn: () => api.get<LinkDnsData>("/settings/link-dns") });
+  if (!q.data) return null;
+  const d = q.data;
+  const copy = (v: string) => navigator.clipboard?.writeText(v).then(() => toast.success("Copied."), () => undefined);
+  const rows: [string, string, boolean][] = [["Type", d.record.type, false], ["Name / Host", d.record.name, true], ["Value / Points to", d.record.value || "Your server's public IP (ask your hosting provider)", !!d.record.value], ["TTL", "Automatic (or 3600)", false]];
+  return (
+    <section aria-labelledby="link-dns-title" className="mt-5 rounded-[var(--radius-control)] border border-line bg-sunken/50 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id="link-dns-title" className="text-[14px] font-semibold">Add this to your website&apos;s DNS</h3>
+        {d.points === true ? <Badge tone="bg-pine-tint text-pine"><CheckCircle2 className="size-3" /> {d.host} works</Badge>
+          : d.points === false ? <Badge tone="bg-amber-tint text-amber"><TriangleAlert className="size-3" /> {d.host} doesn&apos;t point here yet</Badge> : null}
+      </div>
+      <p className="mt-1 max-w-[72ch] text-[13px] text-muted">
+        Links in your emails must open on your own domain{d.record.domain ? <> (<span className="font-medium text-ink">{d.record.domain}</span>)</> : null}. Add one record where you bought the domain (GoDaddy, Hostinger, Namecheap, Cloudflare...), in DNS settings:
+      </p>
+      <dl className="mt-3 grid max-w-xl grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-[13px]">
+        {rows.map(([k, v, c]) => (
+          <div key={k} className="contents">
+            <dt className="text-muted">{k}</dt>
+            <dd className="num flex items-center gap-2 font-medium">{v}{c && <button type="button" onClick={() => copy(v)} className="text-[12px] font-normal text-pine underline underline-offset-2">Copy</button>}</dd>
+          </div>
+        ))}
+      </dl>
+      <ol className="mt-3 list-decimal space-y-0.5 pl-5 text-[13px] text-muted">
+        <li>Add the record above. Use a sub-name like &quot;link&quot;, so your main website is not touched.</li>
+        <li>Put the full address in Public address, e.g. https://link.{d.record.domain || "yourbusiness.com"}, and save.</li>
+        <li>Wait 5 to 30 minutes, then press Check again. Start cold emails only when it says it works.</li>
+      </ol>
+      {d.points === false && d.found_ips.length > 0 && <p className="mt-2 text-[12.5px] text-amber">{d.host} points to {d.found_ips.join(", ")} now. Change it to {d.record.value || "your server's IP"}.</p>}
+      <Button size="sm" className="mt-3" loading={q.isFetching} onClick={() => q.refetch()}>Check again</Button>
+    </section>
   );
 }
 

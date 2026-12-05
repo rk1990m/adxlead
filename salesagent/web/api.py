@@ -1794,6 +1794,28 @@ def waitlist_list():
 
 
 # ------------------------------------------------------------------ settings
+def _ips(host):
+    try:
+        return sorted(ip for ip in net.resolve(host) if net.ip_allowed(ip))
+    except (OSError, UnicodeError, ValueError):
+        return []
+
+
+@bp.get("/settings/link-dns")
+@api_login_required
+def link_dns():
+    """The DNS record the user adds so links in their emails use their own domain, and whether it already works."""
+    from urllib.parse import urlparse
+    server = [env("SERVER_PUBLIC_IP")] if net.ip_allowed(env("SERVER_PUBLIC_IP") or "") else _ips(request.host.split(":")[0])
+    host = (urlparse(env("PUBLIC_BASE_URL") or "").hostname or "").lower()
+    parts = host.split(".")
+    name, domain = (parts[0], ".".join(parts[1:])) if len(parts) > 2 else ("@" if host else "link", host)
+    found = _ips(host) if host else []
+    points = bool(found) and bool(server) and set(found) & set(server) != set()
+    return jsonify(server_ips=server, host=host, record={"type": "A", "name": name, "domain": domain, "value": server[0] if server else ""},
+                   found_ips=found, points=points if host else None)
+
+
 @bp.get("/settings")
 @api_login_required
 def settings_get():

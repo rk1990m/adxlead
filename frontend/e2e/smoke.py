@@ -203,6 +203,10 @@ with sync_playwright() as p:
     expect(hot).to_contain_text("1 picked")
     page.goto(BASE + "/settings?tab=mailboxes")
     expect(page).to_have_url(BASE + "/mailboxes")
+    page.goto(BASE + "/settings?tab=integrations")
+    expect(page.get_by_role("heading", name="Add this to your website's DNS")).to_be_visible()
+    page.get_by_role("heading", name="Add this to your website's DNS").scroll_into_view_if_needed()
+    page.screenshot(path=str(OUT / "desktop-link-dns.png"), full_page=True)
 
     page.goto(BASE + "/leads")
     page.get_by_role("combobox", name="Campaign").select_option(label="Test SEO Studio")

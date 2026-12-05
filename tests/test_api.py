@@ -497,3 +497,15 @@ def test_mailbox_role_cold_or_hot_leads(a, monkeypatch):
     box = a.patch(f"/mailboxes/{box['id']}", {"role": "replies"}).get_json()["mailbox"]
     box = a.patch(f"/mailboxes/{box['id']}", {"smtp_host": "smtp.gmail.com", "smtp_user": "rohit@hot.example", "label": "Hot"}).get_json()["mailbox"]
     assert box["role"] == "replies" and box["label"] == "Hot"
+
+
+def test_link_dns_record_and_check(a, monkeypatch):
+    from salesagent import net
+    monkeypatch.setenv("SERVER_PUBLIC_IP", "184.196.232.97")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://link.trycloudeskwork.example")
+    monkeypatch.setattr(net, "resolve", lambda host: set())
+    r = a.get("/settings/link-dns").get_json()
+    assert r["record"] == {"type": "A", "name": "link", "domain": "trycloudeskwork.example", "value": "184.196.232.97"}
+    assert r["points"] is False
+    monkeypatch.setattr(net, "resolve", lambda host: {"184.196.232.97"})
+    assert a.get("/settings/link-dns").get_json()["points"] is True
