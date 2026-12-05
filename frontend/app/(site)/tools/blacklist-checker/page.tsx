@@ -3,7 +3,7 @@ import { ToolPage } from "@/components/site/tool-page";
 import { BlacklistTool } from "@/components/site/tools";
 
 export const metadata: Metadata = {
-  title: "Free domain and IP blacklist checker | AdxLead",
+  title: "Free domain and IP blacklist checker",
   description: "Domain blacklisted check: see if your domain, website IP or mail server is on a public spam blocklist, and find out how to get removed. Free, no sign-up.",
   alternates: { canonical: "/tools/blacklist-checker" },
 };

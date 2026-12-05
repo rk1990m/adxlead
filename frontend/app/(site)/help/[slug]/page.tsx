@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { GUIDES } from "@/components/site/content";
 import { Md } from "@/components/site/md";
+import { JsonLd, breadcrumbs } from "@/components/site/schema";
 
 export function generateStaticParams() {
   return GUIDES.map((g) => ({ slug: g.slug }));
@@ -11,7 +12,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const g = GUIDES.find((x) => x.slug === slug);
-  return g ? { title: `${g.title} | AdxLead help`, description: g.summary, alternates: { canonical: `/help/${g.slug}` } } : {};
+  return g ? { title: g.title, description: g.summary, alternates: { canonical: `/help/${g.slug}` } } : {};
 }
 
 export default async function Guide({ params }: { params: Promise<{ slug: string }> }) {
@@ -22,6 +23,7 @@ export default async function Guide({ params }: { params: Promise<{ slug: string
   const nextG = GUIDES[i + 1];
   return (
     <article className="mx-auto max-w-3xl px-5 py-14 sm:px-8">
+      <JsonLd data={breadcrumbs([["Home", "/"], ["Help centre", "/help"], [g.title, `/help/${g.slug}`]])} />
       <nav aria-label="Breadcrumb" className="text-[14px] text-muted"><Link href="/help" className="hover:text-ink">Help centre</Link></nav>
       <h1 className="mt-3 text-[2.25rem]">{g.title}</h1>
       <p className="mt-3 text-[18px] text-muted">{g.summary} <span className="text-[15px]">({g.minutes} min read)</span></p>

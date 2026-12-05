@@ -38,6 +38,10 @@ fi
 rsync -a --delete --exclude .git --exclude data --exclude venv --exclude .env --exclude config.yaml \
   --exclude frontend/node_modules --exclude frontend/.next "$SRC"/ "$APP"/
 "$APP"/venv/bin/pip install -q -r "$APP"/requirements.txt
+# Markdown copies of the public pages + /llms.txt + /sitemap.md, made from the build that was just copied in
+if [ -f "$APP/frontend/out/index.html" ]; then
+  "$APP"/venv/bin/python -m salesagent.site_markdown "$APP/frontend/out" || echo "Markdown pages not generated." >&2
+fi
 
 # Master key for encrypting saved secrets (created once, never overwritten)
 if ! grep -q '^ADXLEAD_MASTER_KEY=.\+' "$APP/.env" 2>/dev/null; then

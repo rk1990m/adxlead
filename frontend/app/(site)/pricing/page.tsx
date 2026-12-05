@@ -4,7 +4,7 @@ import { CtaBand, PageIntro } from "@/components/site/chrome";
 import { PlanCompare, PricingTable } from "@/components/site/pricing";
 
 export const metadata: Metadata = {
-  title: "AdxLead pricing, in US dollars and Indian rupees",
+  title: { absolute: "AdxLead pricing in US dollars and Indian rupees" },
   description: "Starter, Growth and Agency plans. Every plan includes finding, checking, writing, replies and proposals, with AI included. Free 14-day trial when sign-up opens.",
   alternates: { canonical: "/pricing" },
 };

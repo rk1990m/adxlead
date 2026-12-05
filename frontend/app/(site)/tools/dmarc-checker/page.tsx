@@ -4,8 +4,8 @@ import { ToolPage } from "@/components/site/tool-page";
 import { DnsTool } from "@/components/site/tools";
 
 export const metadata: Metadata = {
-  title: "Free SPF, DKIM and DMARC record checker | AdxLead",
-  description: "Free SPF record checker, DKIM record lookup and DMARC record checker in one: check your domain in seconds. If something is missing, get the exact DNS record to add. Free, no sign-up.",
+  title: "Free SPF, DKIM and DMARC record checker",
+  description: "Free SPF record checker, DKIM lookup and DMARC record checker in one. See what's missing and get the exact DNS record to add. No sign-up.",
   alternates: { canonical: "/tools/dmarc-checker" },
 };
 

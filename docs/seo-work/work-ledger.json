@@ -1,0 +1,42 @@
+{
+  "ledger_version": "1.0.0",
+  "title": "adxlead.com SEO, AEO and GEO pass (2026-12-06)",
+  "steps": [
+    {
+      "id": "research",
+      "path": "keyword-ownership.md",
+      "title": "Keyword ownership",
+      "status": "completed",
+      "owner": "seo-research",
+      "outcome": "One owner page per query family, two tracks",
+      "sha256": "01ee3c4c9d1271b96a29915277445e63bd349b12699047c8b1e9d9ddd7577377"
+    },
+    {
+      "id": "audit",
+      "path": "audit-and-changes.md",
+      "title": "Site audit and changes",
+      "status": "completed",
+      "owner": "seo router",
+      "outcome": "12 findings fixed on 33 pages",
+      "sha256": "515605fc82123016befe4443ec11fc383982d9d14d78dd0b53e2705ede78a8c4"
+    },
+    {
+      "id": "markdown",
+      "path": "markdown-delivery.md",
+      "title": "Public Markdown and llms.txt",
+      "status": "provisional",
+      "owner": "seo-technical + seo-sitemap",
+      "outcome": "33 pages exported locally; live delivery pending deploy",
+      "sha256": "9d0418fdb04aa94da5c07a8b78ea1ea19b327bf20ab416ed83a6dd2949e5e7e2"
+    },
+    {
+      "id": "summary",
+      "path": "delivery-summary.md",
+      "title": "Delivery summary",
+      "status": "completed",
+      "owner": "seo router",
+      "outcome": "Consolidated outcome and next steps",
+      "sha256": "e18533982c956fa9d4b2182d1838fcdd0a7482e25ce33ccc712a438f3ce9aefd"
+    }
+  ]
+}

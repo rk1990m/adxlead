@@ -6,6 +6,7 @@ import { Check } from "lucide-react";
 import { api } from "@/lib/api";
 import { cx } from "@/components/ui";
 import { btn, btnGhost } from "./chrome";
+import generated from "./plans.generated.json";
 
 type Limits = { business_profiles?: number | null; campaigns?: number | null; mailboxes?: number | null; contacted_per_month?: number | null };
 export type PublicPlan = { id: string; name: string; price_usd: number; price_inr: number | null; for: string; features: string[]; featured: boolean; limits: Limits };
@@ -28,7 +29,10 @@ export const price = (p: PublicPlan, c: Currency) =>
   c === "inr" && p.price_inr ? `₹${p.price_inr.toLocaleString("en-IN")}` : `$${p.price_usd.toLocaleString("en-US")}`;
 
 export function usePlans() {
-  return useQuery({ queryKey: ["public-plans"], queryFn: () => api.get<{ plans: PublicPlan[] }>("/public/plans"), staleTime: 300_000 });
+  // The build-time copy (generated from plans.py) is in the static HTML, so search engines and readers see real
+  // prices without JavaScript; the API answer replaces it right after load.
+  return useQuery({ queryKey: ["public-plans"], queryFn: () => api.get<{ plans: PublicPlan[] }>("/public/plans"), staleTime: 300_000,
+    initialData: generated as { plans: PublicPlan[] }, initialDataUpdatedAt: 0 });
 }
 
 export function PricingTable({ compact = false }: { compact?: boolean }) {

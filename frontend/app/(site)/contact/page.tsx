@@ -3,7 +3,7 @@ import { PageIntro } from "@/components/site/chrome";
 import { AccessForm } from "@/components/site/access-form";
 
 export const metadata: Metadata = {
-  title: "Request access to AdxLead",
+  title: { absolute: "Request access to AdxLead" },
   description: "Tell us what you sell and who buys it. We'll set up your account and your first campaign with you.",
   alternates: { canonical: "/contact" },
 };

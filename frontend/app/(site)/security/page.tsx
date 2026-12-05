@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { SectionsPage } from "@/components/site/simple";
 
 export const metadata: Metadata = {
-  title: "Security at AdxLead",
+  title: { absolute: "Security at AdxLead" },
   description: "Encrypted keys and passwords, a separate app with no tracking, links on your own domain that never open your dashboard, and data you can delete.",
   alternates: { canonical: "/security" },
 };

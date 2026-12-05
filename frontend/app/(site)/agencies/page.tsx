@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { SectionsPage } from "@/components/site/simple";
 
 export const metadata: Metadata = {
-  title: "AdxLead for agencies: find clients for several businesses",
+  title: "Lead generation software for agencies",
   description: "One account for all your clients: a separate business, campaigns, mailboxes and link domain for each, with hot leads shared across your team.",
   alternates: { canonical: "/agencies" },
 };

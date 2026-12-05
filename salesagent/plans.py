@@ -62,6 +62,14 @@ def all_plans(cfg=None):
     return [{**by_id.get(str(p.get("id")), {}), **p} for p in custom]
 
 
+def public_list(cfg=None):
+    """Plans as shown on the public website (/public/plans and the build-time copy the pricing page renders)."""
+    return [{"id": str(p.get("id", "")), "name": str(p.get("name", "")), "price_usd": float(p.get("price_usd", 0)),
+             "price_inr": float(p.get("price_inr") or 0) or None, "limits": p.get("limits") or {},
+             "for": str(p.get("for", "")), "features": [str(f) for f in p.get("features", [])][:12],
+             "featured": bool(p.get("featured"))} for p in all_plans(cfg)][:6]
+
+
 def for_account(conn, account_id=1, cfg=None):
     row = conn.execute("SELECT plan FROM accounts WHERE id=?", (account_id,)).fetchone()
     plan_id = row["plan"] if row else ("owner" if account_id == 1 else "starter")

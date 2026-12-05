@@ -1,3 +1,5 @@
+import generated from "./plans.generated.json";
+
 // Copy for the public website. Plain words, nothing invented: every claim here is something the product does today.
 // Examples are marked as examples on the page.
 
@@ -203,7 +205,7 @@ Only leads who replied to you or paid. Leads that were only found and emailed ca
   },
   {
     slug: "sending-limits", title: "Why there are sending limits", minutes: 4,
-    summary: "How warm-up and daily limits keep your emails out of spam.",
+    summary: "How warm-up and daily sending limits protect a new mailbox, keep cold emails out of spam and decide how many you can send.",
     body: `Gmail and Outlook watch how many emails a new address sends to strangers. Too many too fast and everything goes to spam, and the domain can be blocked.
 
 ## What AdxLead does
@@ -226,7 +228,13 @@ export const FEATURES = [
   { id: "close", title: "Send proposals and get paid", text: "Builds a proposal from your price list with every discount shown, adds a payment link, and follows up. When it's paid, the deal is marked won.", points: ["Razorpay, Stripe, a payment link or bank transfer", "Monthly and yearly subscriptions", "You press Send on every proposal", "Clients can join your Mailchimp or Brevo list"] },
 ];
 
+const PRICED = generated.plans.filter((p) => p.price_usd > 0);
+const FROM_USD = Math.min(...PRICED.map((p) => p.price_usd));
+const FROM_INR = Math.min(...PRICED.map((p) => p.price_inr || Infinity));
+
 export const FAQ: [string, string][] = [
+  ["What is AdxLead?", "AdxLead is lead generation and cold email software for agencies and B2B sellers. It finds businesses that need what you sell, checks each one, writes them a personal email from your own mailbox, follows up, sorts the replies and sends your proposal with a payment link."],
+  ["How much does AdxLead cost?", `Plans start at $${FROM_USD} a month (₹${FROM_INR.toLocaleString("en-IN")} in India), with AI included in every plan. See the pricing page for what each plan includes.`],
   ["Will it email people without asking me?", "Not until you allow it. New campaigns start in approval mode: every email waits for you to approve, edit or skip it. You can turn on autopilot when you trust what it writes, and pause everything with one switch."],
   ["Which address do the emails come from?", "Your own mailboxes. You connect them once, and replies land in your inbox as well as in AdxLead."],
   ["Where do the leads and emails come from?", "Public sources: Google Maps, job boards, hiring threads, funding news and the company's own website, plus any list you import. Email addresses are never guessed."],

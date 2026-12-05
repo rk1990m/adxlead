@@ -660,6 +660,14 @@ def frontend(path):
             resp = send_from_directory(root, cand)
             if cand.startswith("_next/static/"):
                 resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            elif cand.endswith(".md") or cand == "llms.txt":
+                # Markdown copies of public pages (salesagent/site_markdown.py): UTF-8 text, pointing at the HTML page
+                resp.mimetype = "text/markdown" if cand.endswith(".md") else "text/plain"
+                resp.charset = "utf-8"
+                resp.headers["Cache-Control"] = "no-cache"
+                page = "" if cand == "index.md" else "/" + cand[:-3]
+                if cand.endswith(".md") and (root / ((page.lstrip("/") or "index") + ".html")).is_file():
+                    resp.headers["Link"] = "<" + request.host_url.rstrip("/") + page + '>; rel="canonical"'
             elif cand.endswith(".html"):
                 resp.headers["Cache-Control"] = "no-cache"
             return resp

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { SectionsPage } from "@/components/site/simple";
 
-export const metadata: Metadata = { title: "Terms of service | AdxLead", description: "The terms for using AdxLead.", alternates: { canonical: "/terms" } };
+export const metadata: Metadata = { title: "Terms of service", description: "The terms for using AdxLead: the service, your account and data, plans and payment, suspension, availability and liability.", alternates: { canonical: "/terms" } };
 
 export default function Terms() {
   return (

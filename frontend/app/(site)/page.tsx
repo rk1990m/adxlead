@@ -4,10 +4,11 @@ import { CtaBand, btn, btnGhost } from "@/components/site/chrome";
 import { FAQ, SOLUTIONS } from "@/components/site/content";
 import { HeroLetter } from "@/components/site/letter";
 import { PricingTable } from "@/components/site/pricing";
+import { JsonLd, faqPage, softwareApp } from "@/components/site/schema";
 
 export const metadata: Metadata = {
-  title: { absolute: "AdxLead: find B2B clients, email them from your own mailbox, follow up until they pay" },
-  description: "AdxLead finds businesses that need what you sell, checks each one, writes a personal email from your own mailbox, sorts the replies and sends proposals with a payment link. You approve what matters.",
+  title: { absolute: "AdxLead: AI lead generation and cold email for agencies" },
+  description: "AdxLead finds B2B leads that need what you sell, writes each one a personal cold email from your own mailbox, follows up, sorts replies and sends proposals.",
   alternates: { canonical: "/" },
 };
 
@@ -31,6 +32,8 @@ const RULES = [
 export default function Home() {
   return (
     <>
+      <JsonLd data={softwareApp()} />
+      <JsonLd data={faqPage(FAQ)} />
       <section className="border-b border-line">
         <div className="mx-auto grid max-w-6xl items-start gap-14 px-5 pb-20 pt-14 sm:px-8 sm:pt-20 lg:grid-cols-[1.05fr_1fr] lg:gap-16">
           <div className="lg:pt-6">

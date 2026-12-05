@@ -188,6 +188,14 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
   30 uses per IP per hour (all tools together) + a site-wide cap, answers cached 10 min, nothing stored. Websites only
   through `net.fetch_page`. A missing domain or DNS outage is an error, never "record missing" / "not listed"
   (`tools.require_domain`). Blacklists: free public DNSBLs only (no Spamhaus - its free use excludes commercial services).
+- SEO: site layout title template "%s | AdxLead" (page titles never add the brand; brand-first titles use `absolute`),
+  descriptions 70-165 chars, share image `public/og.png`, favicon `app/icon.svg`. JSON-LD via `components/site/schema.tsx`
+  (Organization + WebSite on every page, SoftwareApplication + FAQPage on home, BreadcrumbList on inner pages); every fact in
+  schema must be visible on the page. Pricing renders `components/site/plans.generated.json` in static HTML: after changing
+  plans run `python -m salesagent.site_markdown --plans` (a test fails if it drifts). Blog posts: `components/site/blog.ts`.
+- Markdown copies: `salesagent/site_markdown.py` (run by deploy/update.sh after the build) writes a `.md` for every page with
+  meta robots "index", plus `/llms.txt`, `/sitemap.md`, `/maps/*.md`, and one comment in robots.txt / sitemap.xml. App pages are
+  noindex and never exported. Flask serves `.md` as text/markdown with a canonical Link header. SEO work notes: `docs/seo-work/`.
 - Google Tag Manager (GTM-WGBP4KCH, `components/landing/google-tag-manager.tsx`) runs on the public website pages
   only (`web/app.py::_is_site_page` -> `CSP_LANDING`). Never in the app, login, audit, proposal or unsubscribe
   pages; site links into the app are plain `<a>` (full page load) so GTM is not carried into the dashboard.

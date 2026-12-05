@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { SectionsPage } from "@/components/site/simple";
 
 export const metadata: Metadata = {
-  title: "Safety and control: how AdxLead keeps outreach clean",
+  title: { absolute: "Safety and control: how AdxLead keeps outreach clean" },
   description: "Approval mode, sensitive replies to you, checked emails, safe sending limits, unsubscribes that stick, and addresses that are found, never guessed.",
   alternates: { canonical: "/safety" },
 };

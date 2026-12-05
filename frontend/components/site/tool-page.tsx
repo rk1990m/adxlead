@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CtaBand, PageIntro } from "./chrome";
 import { TOOLS } from "./tools-list";
+import { JsonLd, breadcrumbs } from "./schema";
 
 /** Layout for one free tool: intro, the tool, plain explanations, FAQ, the other tools. */
 export function ToolPage({ slug, title, intro, tool, sections, faq }: {
@@ -18,7 +19,8 @@ export function ToolPage({ slug, title, intro, tool, sections, faq }: {
   };
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }} />
+      <JsonLd data={ld} />
+      <JsonLd data={breadcrumbs([["Home", "/"], ["Free tools", "/tools"], [title, `/tools/${slug}`]])} />
       <PageIntro title={title}>{intro}</PageIntro>
       <section className="border-b border-line">
         <div className="mx-auto max-w-4xl px-5 py-12 sm:px-8">{tool}</div>

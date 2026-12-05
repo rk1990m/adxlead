@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { SectionsPage } from "@/components/site/simple";
 
-export const metadata: Metadata = { title: "Cookie policy | AdxLead", description: "Which cookies AdxLead uses and why.", alternates: { canonical: "/cookies" } };
+export const metadata: Metadata = { title: "Cookie policy", description: "Which cookies the AdxLead website and app use: Google tags on the public site only, one sign-in cookie in the app, and how to block them.", alternates: { canonical: "/cookies" } };
 
 export default function Cookies() {
   return (

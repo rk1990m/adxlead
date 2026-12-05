@@ -1,0 +1,344 @@
+{
+ "ledger_version": "1.0.0",
+ "suite_version": "3.3.0",
+ "created_at": "2026-12-05T21:15:16Z",
+ "request": {
+  "summary": "Best SEO, AEO and GEO for the whole adxlead.com public website",
+  "mode": "end-to-end",
+  "authorized_boundary": "Implementation in the repository and push to GitHub; deploy, Search Console/provider changes and live checks are done by the owner"
+ },
+ "overall_state": "blocked",
+ "skills": [
+  {
+   "skill": "ai-search-research",
+   "state": "blocked",
+   "reason": "No pinned AI-answer Research Pack: no engine observations collected; paid AI-mention checks not authorised",
+   "evidence_refs": [],
+   "output_refs": [],
+   "blocker": "Approve a paid or manual AI-answer sampling run (owner: Rohit (site owner))",
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-aeo",
+   "state": "completed",
+   "reason": "Direct answers added (What is AdxLead, cost) and answer-first articles and tool pages; local review only, no engine evidence",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-geo",
+   "state": "completed",
+   "reason": "One entity description across schema, home FAQ and llms.txt; local review only, no citation evidence",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md",
+    "docs/seo-work/markdown-delivery.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/audit-and-changes.md",
+    "docs/seo-work/markdown-delivery.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "ai-visibility-monitor",
+   "state": "blocked",
+   "reason": "No AI-answer baseline exists; needs the Research Pack and an authorised paid or manual sampling run",
+   "evidence_refs": [],
+   "output_refs": [],
+   "blocker": "Approve a paid or manual AI-answer sampling run (owner: Rohit (site owner))",
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo",
+   "state": "completed",
+   "reason": "Router: intake, coverage, task graph and one consolidated result",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md",
+    "docs/seo-work/keyword-ownership.md",
+    "docs/seo-work/markdown-delivery.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/delivery-summary.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-action-plan",
+   "state": "completed",
+   "reason": "Owner asked for implementation of the whole site; changes, verification and rollback (git revert) recorded",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-agentic",
+   "state": "completed",
+   "reason": "Tool forms have visible labels and submit buttons; no auth needed for tools; checked during build",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-architecture",
+   "state": "completed",
+   "reason": "Hubs (/tools, /help, /blog), footer and cross-links between tools, guides and articles; breadcrumbs",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md",
+    "docs/seo-work/keyword-ownership.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-authority",
+   "state": "deferred-by-owner",
+   "reason": "No backlink data purchased; free tools are the linkable assets; outreach plan not requested yet",
+   "evidence_refs": [
+    "docs/seo-work/keyword-ownership.md"
+   ],
+   "output_refs": [],
+   "blocker": null,
+   "owner_decision_ref": "docs/seo-work/keyword-ownership.md"
+  },
+  {
+   "skill": "seo-audit",
+   "state": "completed",
+   "reason": "Multi-lane audit of all 33 indexable pages from the built HTML",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-commerce",
+   "state": "not-applicable",
+   "reason": "SaaS subscription, no product catalogue or merchant feed",
+   "evidence_refs": [],
+   "output_refs": [],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-competitor-pages",
+   "state": "deferred-by-owner",
+   "reason": "Instantly/Smartlead/lemlist alternative pages offered earlier, owner has not chosen them yet",
+   "evidence_refs": [
+    "docs/seo-work/keyword-ownership.md"
+   ],
+   "output_refs": [],
+   "blocker": null,
+   "owner_decision_ref": "docs/seo-work/keyword-ownership.md"
+  },
+  {
+   "skill": "seo-content",
+   "state": "completed",
+   "reason": "Three new articles, direct answers, factual check of Postmaster Tools change against Google help pages",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md",
+    "docs/seo-work/keyword-ownership.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-hreflang",
+   "state": "not-applicable",
+   "reason": "Single English site; INR/USD is a price toggle on one URL, no locale URLs",
+   "evidence_refs": [],
+   "output_refs": [],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-images",
+   "state": "completed",
+   "reason": "Only images are the logo and share image; share image 1200x630 with alt text added",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-local",
+   "state": "not-applicable",
+   "reason": "No physical locations or local-intent pages",
+   "evidence_refs": [],
+   "output_refs": [],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-news-discover",
+   "state": "not-applicable",
+   "reason": "Not a news publisher; blog articles are evergreen guides",
+   "evidence_refs": [],
+   "output_refs": [],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-page",
+   "state": "completed",
+   "reason": "Titles, descriptions, H1 and canonical checked and fixed on every page",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-plan",
+   "state": "completed",
+   "reason": "Next steps sequenced in the delivery summary",
+   "evidence_refs": [
+    "docs/seo-work/delivery-summary.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/delivery-summary.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-programmatic",
+   "state": "completed",
+   "reason": "Solutions, help and blog are template pages from typed content; each has unique copy; description clipping fixed",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-research",
+   "state": "completed",
+   "reason": "Query families and one owner page per family from competitor ranked-keyword data (US, 2026-12-05)",
+   "evidence_refs": [
+    "docs/seo-work/keyword-ownership.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/keyword-ownership.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-performance",
+   "state": "blocked",
+   "reason": "Search Console / analytics not connected for adxlead.com; no first-party baseline",
+   "evidence_refs": [],
+   "output_refs": [],
+   "blocker": "Connect Google Search Console for adxlead.com (owner: Rohit (site owner))",
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-schema",
+   "state": "completed",
+   "reason": "Organization, WebSite, SoftwareApplication, FAQPage, BreadcrumbList, BlogPosting; JSON validated locally",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/audit-and-changes.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-sitemap",
+   "state": "completed",
+   "reason": "sitemap.xml keeps native format with one comment; sitemap.md and topic maps generated",
+   "evidence_refs": [
+    "docs/seo-work/markdown-delivery.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/markdown-delivery.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-technical",
+   "state": "completed",
+   "reason": "Favicon, robots/sitemap invariance, Markdown MIME and canonical header, static pricing render; HTTPS outage noted for owner",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md",
+    "docs/seo-work/markdown-delivery.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/audit-and-changes.md",
+    "docs/seo-work/markdown-delivery.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "seo-video",
+   "state": "not-applicable",
+   "reason": "No video on the site",
+   "evidence_refs": [],
+   "output_refs": [],
+   "blocker": null,
+   "owner_decision_ref": null
+  },
+  {
+   "skill": "optimise-seo",
+   "state": "completed",
+   "reason": "Implemented locally, tests and smoke passed, pushed to GitHub; live release and checks are the owner's deploy",
+   "evidence_refs": [
+    "docs/seo-work/audit-and-changes.md",
+    "docs/seo-work/markdown-delivery.md"
+   ],
+   "output_refs": [
+    "docs/seo-work/audit-and-changes.md",
+    "docs/seo-work/markdown-delivery.md"
+   ],
+   "blocker": null,
+   "owner_decision_ref": null
+  }
+ ],
+ "coverage_summary": "17 completed (router, research, audit, page, technical, content, schema, images, sitemap, architecture, AEO, GEO, agentic, programmatic, plan, action plan, implementation); 3 blocked on owner inputs (Search Console, AI-answer research, AI visibility baseline); 2 deferred by owner (authority outreach, competitor pages); 5 not applicable (hreflang, commerce, local, video, news).",
+ "limitations": [
+  "Implemented locally and pushed; not deployed or verified live (adxlead.com HTTPS pending).",
+  "No first-party search data or AI-answer observations; no ranking, citation or traffic outcome is claimed.",
+  "Search volumes are third-party US estimates from 2026-12-05."
+ ]
+}

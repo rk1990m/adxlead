@@ -3,7 +3,7 @@ import { ToolPage } from "@/components/site/tool-page";
 import { AuditTool } from "@/components/site/tools";
 
 export const metadata: Metadata = {
-  title: "Free website audit tool: 18 quick checks | AdxLead",
+  title: "Free website audit tool: 18 quick checks",
   description: "Free web audit for any website: HTTPS, speed, mobile, title and meta description, contact form, chat, booking, WhatsApp and analytics. No sign-up.",
   alternates: { canonical: "/tools/website-audit" },
 };

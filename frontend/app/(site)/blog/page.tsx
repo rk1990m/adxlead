@@ -4,7 +4,7 @@ import { CtaBand, PageIntro } from "@/components/site/chrome";
 import { POSTS } from "@/components/site/blog";
 
 export const metadata: Metadata = {
-  title: "AdxLead blog: cold email, deliverability and finding clients",
+  title: "Blog: cold email, deliverability and finding clients",
   description: "Practical guides on cold email follow-ups, SPF, DKIM and DMARC, Google Postmaster Tools and getting more clients for your agency.",
   alternates: { canonical: "/blog" },
 };

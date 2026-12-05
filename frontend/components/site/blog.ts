@@ -124,7 +124,7 @@ Many teams send cold email from a second domain (for example getyourbrand.com) s
   {
     slug: "google-postmaster-tools",
     title: "Google Postmaster Tools: how to set it up and what it shows in 2026",
-    description: "What Google Postmaster Tools is, how to verify your domain, what the Compliance status dashboard and spam rate mean, and what changed when reputation scores were retired.",
+    description: "What Google Postmaster Tools is, how to verify your domain, what the Compliance status dashboard and spam rate mean, and why reputation scores are gone.",
     date: "2026-12-06",
     minutes: 6,
     body: `Google Postmaster Tools is Google's free dashboard for anyone who sends email to Gmail addresses. It's the only place where Gmail tells you how many of its users marked your email as spam, and whether your domain meets its sender rules.

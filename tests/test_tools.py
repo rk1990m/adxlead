@@ -153,3 +153,13 @@ def test_spam_endpoint_needs_csrf_but_no_login(client):  # noqa: F811
     r = client.post("/api/v1/public/tools/spam", json={"subject": "Hello", "body": "Hi Sam, quick question about your clinic website today."},
                     headers={"X-CSRF-Token": csrf})
     assert r.status_code == 200 and "score" in r.get_json()
+
+
+def test_pricing_page_copy_of_plans_matches_plans_py():
+    """frontend/components/site/plans.generated.json is what the static pricing page renders before the API answers.
+    Regenerate it when plans change: python -m salesagent.site_markdown --plans"""
+    import json
+    from pathlib import Path
+    from salesagent import plans
+    path = Path(__file__).resolve().parents[1] / "frontend" / "components" / "site" / "plans.generated.json"
+    assert json.loads(path.read_text()) == json.loads(json.dumps({"plans": plans.public_list()}))

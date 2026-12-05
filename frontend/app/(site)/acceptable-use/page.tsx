@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { SectionsPage } from "@/components/site/simple";
 
-export const metadata: Metadata = { title: "Acceptable use policy | AdxLead", description: "What you can and can't send with AdxLead.", alternates: { canonical: "/acceptable-use" } };
+export const metadata: Metadata = { title: "Acceptable use policy", description: "AdxLead is for honest, one-to-one business outreach. What you may send, what we watch, and what happens when the rules are broken.", alternates: { canonical: "/acceptable-use" } };
 
 export default function AcceptableUse() {
   return (

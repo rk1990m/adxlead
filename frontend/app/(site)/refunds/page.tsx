@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { SectionsPage } from "@/components/site/simple";
 
-export const metadata: Metadata = { title: "Refund policy | AdxLead", description: "Cancelling and refunds for AdxLead plans.", alternates: { canonical: "/refunds" } };
+export const metadata: Metadata = { title: "Refund policy", description: "Try AdxLead free for 14 days, get a full refund within 7 days of your first payment, and cancel any month. How refunds are paid.", alternates: { canonical: "/refunds" } };
 
 export default function Refunds() {
   return (

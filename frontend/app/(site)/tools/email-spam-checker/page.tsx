@@ -4,7 +4,7 @@ import { ToolPage } from "@/components/site/tool-page";
 import { SpamTool } from "@/components/site/tools";
 
 export const metadata: Metadata = {
-  title: "Free email spam checker: test your cold email | AdxLead",
+  title: "Free email spam checker for cold email",
   description: "Paste your email to check it for spam trigger words, risky links, capitals, placeholders and a missing opt-out line before you send. Free, no sign-up.",
   alternates: { canonical: "/tools/email-spam-checker" },
 };
