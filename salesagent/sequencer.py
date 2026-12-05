@@ -8,7 +8,7 @@ Replies, bounces and unsubscribes stop the sequence (handled by the inbox/closer
 import logging
 from datetime import datetime, timedelta, timezone
 
-from . import campaigns, db, quality, writer
+from . import campaigns, db, plans, quality, writer
 from .schedule import iso, lead_tz, next_send_time, parse
 
 log = logging.getLogger(__name__)
@@ -35,6 +35,8 @@ def _first_sent(conn, lead_id):
 
 def queue_step(conn, lead, step, cfg, now):
     cfg = campaigns.for_lead(conn, cfg, lead)
+    if step == 1 and plans.room(conn, "contacted_per_month", db.account_of(conn, lead), cfg) == 0:
+        return False          # the plan's new leads for this month are used up; the lead waits for next month
     subject, body, review = writer.write_reviewed(conn, lead, step, cfg, _previous_text(conn, lead["id"]))
     first = _first_sent(conn, lead["id"])
     kind = "first" if step == 1 else ("nurture" if step == 5 else "followup")
@@ -96,7 +98,8 @@ def tick(conn, cfg, now=None):
             continue
         if busy_elsewhere(conn, lead):
             continue   # another campaign is talking to this company right now; start when it's done
-        queue_step(conn, lead, 1, cfg, now)
+        if queue_step(conn, lead, 1, cfg, now) is False:
+            continue          # plan limit for this month reached
         queued += 1
 
     for lead in conn.execute("SELECT * FROM leads WHERE status='in_sequence'").fetchall():

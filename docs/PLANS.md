@@ -1,0 +1,47 @@
+# Plans and what a lead costs (December 2026)
+
+## What one contacted lead uses
+
+A "contacted lead" got its first email. Per lead, roughly:
+
+| Step | AI calls | Input tokens | Output tokens |
+|---|---|---|---|
+| Qualify (fit, decision maker) | 1 | 1,500 | 200 |
+| Write 4 emails (+ ~20% rewrites) | ~4.8 | 7,200 | 1,450 |
+| Second-AI quality check of each | ~4.8 | 4,300 | 580 |
+| Replies (about 1 lead in 20) | ~0.1 | 200 | 30 |
+| **Total** | **~11** | **~13,000** | **~2,300** |
+
+Leads that are found and checked but not contacted only cost the qualify call.
+
+## AI cost per contacted lead (list prices, December 2026)
+
+| Model | Input / output per 1M tokens | Per lead | 500 leads | 1,500 leads | 5,000 leads |
+|---|---|---|---|---|---|
+| Claude Haiku 5.5 | $0.10 / $0.50 | ~$0.0024 | ~$1.20 | ~$3.60 | ~$12 |
+| GPT-5.4 mini | $0.75 / $4.50 | ~$0.020 | ~$10 | ~$30 | ~$100 |
+| Gemini 3.5 Flash | $1.50 / $9.00 | ~$0.040 | ~$20 | ~$60 | ~$200 |
+| Claude writes + GPT-5.4 mini checks | mixed | ~$0.008 | ~$4 | ~$12 | ~$40 |
+
+Prices change often; check the providers' pricing pages before changing plan prices.
+
+Other costs: website checks and Google PageSpeed are free; the Google Maps scraper and job boards run on our
+server (CPU, no per-lead fee); emails go through the customer's own mailbox. The server is a fixed monthly cost.
+
+## Why the limits are what they are
+
+AI is not the limit. Safe sending is: about 30 new cold emails per mailbox per working day, so about 500 new
+leads per mailbox per month. More than that from one mailbox lands in spam. So leads per month follow mailboxes:
+
+| | Starter $49 | Growth $149 | Agency $399 |
+|---|---|---|---|
+| New leads contacted a month | 500 | 1,500 | 5,000 |
+| Sending mailboxes | 1 | 3 | 10 |
+| Campaigns | 1 | 3 | 20 |
+| Businesses (profiles) | 1 | 1 | 10 |
+| AI cost at Claude prices | ~$1 | ~$4 | ~$12 |
+
+Limits live in `salesagent/plans.py` (`PLANS`); prices and texts can be changed in config `saas.plans`. The owner
+account (id 1) has no limits. Checks: creating a campaign or a mailbox, and queuing a first email (monthly count).
+
+Sources: Anthropic, OpenAI and Google pricing pages and price trackers, checked 5 December 2026.

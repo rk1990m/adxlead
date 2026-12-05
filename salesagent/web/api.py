@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import auditor, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, pricing, qualifier, report, site_import
+from .. import auditor, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, pricing, qualifier, report, site_import
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -1349,6 +1349,10 @@ def _save_campaign(camp, data):
 @api_login_required
 def campaign_create():
     try:
+        plans.check(conn(), "campaigns")
+    except plans.LimitReached as exc:
+        return jsonify(error="plan_limit", message=str(exc)), 402
+    try:
         camp = _save_campaign(None, body())
     except (ValueError, TypeError) as exc:
         return jsonify(error="bad_request", message=str(exc)), 400
@@ -1537,6 +1541,10 @@ def mailboxes_list():
 def mailbox_create():
     c = conn()
     try:
+        plans.check(c, "mailboxes")
+    except plans.LimitReached as exc:
+        return jsonify(error="plan_limit", message=str(exc)), 402
+    try:
         m = _clean_mailbox(body())
     except (ValueError, TypeError) as exc:
         return jsonify(error="bad_request", message=str(exc)), 400
@@ -1637,21 +1645,16 @@ def mailbox_test(mid):
 # ------------------------------------------------------------------ public (home page)
 # Plan prices for the SaaS. Owner can override them in config.yaml under saas.plans; the admin price
 # panel (roadmap M8) will edit the same data. Limits are not listed until they are decided.
-DEFAULT_PLANS = [
-    {"id": "starter", "name": "Starter", "price_usd": 49, "for": "One person finding their first clients"},
-    {"id": "growth", "name": "Growth", "price_usd": 149, "for": "A small agency that wants a steady pipeline", "featured": True},
-    {"id": "agency", "name": "Agency", "price_usd": 399, "for": "Teams selling several services or markets"},
-]
+DEFAULT_PLANS = plans.PLANS
 _waitlist_hits: dict = {}
 EMAIL_RE = __import__("re").compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[a-zA-Z]{2,24}$")
 
 
 @bp.get("/public/plans")
 def public_plans():
-    plans = (cfg().get("saas") or {}).get("plans") or DEFAULT_PLANS
     out = [{"id": str(p.get("id", "")), "name": str(p.get("name", "")), "price_usd": float(p.get("price_usd", 0)),
             "for": str(p.get("for", "")), "features": [str(f) for f in p.get("features", [])][:12],
-            "featured": bool(p.get("featured"))} for p in plans][:6]
+            "featured": bool(p.get("featured"))} for p in plans.all_plans(cfg())][:6]
     return jsonify(plans=out, status=(cfg().get("saas") or {}).get("status", "early_access"))
 
 

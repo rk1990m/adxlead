@@ -208,6 +208,21 @@ CREATE TABLE IF NOT EXISTS master_searches (   -- when a source last scraped a k
     found INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (source, keyword, location)
 );
+CREATE TABLE IF NOT EXISTS accounts (         -- SaaS accounts; 1 = the owner (no limits)
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    plan TEXT NOT NULL DEFAULT 'starter',      -- owner | starter | growth | agency (plans.py)
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS business_profiles ( -- what a business sells and who buys it, filled once, used by its campaigns
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL DEFAULT 1,
+    name TEXT NOT NULL,
+    website TEXT,
+    data TEXT NOT NULL DEFAULT '{}',           -- JSON: offer, customers, deal size, regions, buyers, not a fit (playbook.py)
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS webhook_events (   -- each Stripe/Razorpay event handled once
     provider TEXT NOT NULL,
     event_id TEXT NOT NULL,
@@ -326,7 +341,10 @@ def _migrate(conn):
     _rebuild_suppression(conn)
     _add_column(conn, "campaigns", "account_id", "INTEGER NOT NULL DEFAULT 1")
     _add_column(conn, "suppression", "allowed", "INTEGER NOT NULL DEFAULT 0")
-    _add_column(conn, "messages", "quality", "INTEGER")          # 0-100 from quality.review   # SaaS: the account that owns it
+    _add_column(conn, "messages", "quality", "INTEGER")          # 0-100 from quality.review
+    _add_column(conn, "campaigns", "profile_id", "INTEGER")      # business profile the campaign sells for
+    _add_column(conn, "campaigns", "playbook", "TEXT")           # JSON playbook (playbook.py)
+    conn.execute("INSERT OR IGNORE INTO accounts (id, name, plan, created_at) VALUES (1, 'Owner', 'owner', ?)", (now(),))   # SaaS: the account that owns it
     _add_column(conn, "leads", "campaign_id", "INTEGER REFERENCES campaigns(id)")
     _add_column(conn, "leads", "mailbox_id", "INTEGER")          # the mailbox that wrote to this lead first
     _add_column(conn, "leads", "company_id", "INTEGER REFERENCES master_companies(id)")

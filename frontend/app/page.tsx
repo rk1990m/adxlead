@@ -104,7 +104,7 @@ export default function Home() {
         <section id="pricing" className="border-t border-line bg-surface">
           <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8 lg:py-24">
             <h2 className="text-[30px] font-semibold leading-tight tracking-[-0.025em] sm:text-[38px]">Pricing</h2>
-            <p className="mt-4 max-w-[62ch] text-[16px] leading-relaxed text-muted">Every plan includes all six agents. What each plan includes in leads and emails per month is published before billing starts, and early-access members hear first.</p>
+            <p className="mt-4 max-w-[62ch] text-[16px] leading-relaxed text-muted">Every plan includes all six agents. Plans differ in how many new leads you contact each month, how many campaigns and sending mailboxes you run, and how much the tool learns from your results.</p>
             <div className="mt-10"><Pricing /></div>
           </div>
         </section>
