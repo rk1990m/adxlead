@@ -68,3 +68,11 @@ def test_campaign_saves_playbook_and_profile_once(tmp_path):
     assert camp2["profile"]["id"] == camp["profile"]["id"] and camp2["profile"]["regions"] == "UK"   # filled once, reused
     assert webapp.conn().execute("SELECT COUNT(*) FROM business_profiles").fetchone()[0] == 1
     webapp._conn = None
+
+
+def test_cloudesk_work_does_not_search_maps(conn, cfg):
+    cfg["hunter"]["maps"].update(enabled=True, niches=["dentist"], cities=["Leeds"])
+    c = campaigns.ensure_default(conn, cfg)
+    merged = campaigns.merged(cfg, campaigns.get(conn, c))
+    assert merged["playbook"]["type"] == "developers"
+    assert merged["hunter"]["maps"]["enabled"] is False and merged["hunter"]["job_boards"].get("enabled", True)

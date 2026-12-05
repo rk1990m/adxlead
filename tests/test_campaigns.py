@@ -69,9 +69,9 @@ def test_hunter_tags_leads_with_the_campaign_that_found_them(conn, cfg, monkeypa
         niche = c["hunter"]["maps"]["niches"][0]
         return [{"source": "maps", "company": f"{niche} co", "website": f"https://{niche.replace(' ', '')}.example"}]
     monkeypatch.setattr(hunter, "SOURCES", {"maps": fake_maps})
-    assert hunter.run(conn, cfg) == 2
+    assert hunter.run(conn, cfg) == 1
     by = {r["company"]: r["campaign_id"] for r in conn.execute("SELECT company, campaign_id FROM leads")}
-    assert by == {"dentist co": default, "physiotherapist co": seo}
+    assert by == {"physiotherapist co": seo}        # Cloudesk Work sells developers: its playbook skips Google Maps
     assert hunter.run(conn, cfg) == 0                            # same businesses: never added twice
 
 

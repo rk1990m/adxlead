@@ -153,6 +153,16 @@ def merged(base, camp):
         if (h.get(src) or {}).get("enabled") is not None and not camp["is_default"]:
             hunter.setdefault(src, {})["enabled"] = bool(h[src]["enabled"])
 
+    if pb:
+        # Sources the playbook says don't fit this offer are off unless the campaign set them up itself
+        # (e.g. Cloudesk Work sells developers: no Google Maps search for dentists from the main Settings).
+        from . import playbook as _pbm
+        for src, on in _pbm.preset(pb["type"]).get("sources", {}).items():
+            own = bool((h.get(src) or {}).get("niches") or (h.get(src) or {}).get("search_terms")
+                       or (h.get(src) or {}).get("keywords") or (h.get(src) or {}).get("enabled"))
+            if not on and not own:
+                hunter.setdefault(src, {})["enabled"] = False
+
     out["_campaign"] = info(camp)
     return out
 
