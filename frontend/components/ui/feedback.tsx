@@ -40,7 +40,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
           </>}>
           <div className="text-sm text-muted">{pending?.body}</div>
         </Dialog>
-        <div aria-live="polite" className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2">
+        <div aria-live="polite" className="pointer-events-none fixed right-4 top-[68px] z-[60] flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2">
           {toasts.map((t) => (
             <div key={t.id} role={t.kind === "error" ? "alert" : "status"}
               className={cx("pointer-events-auto flex items-start gap-2.5 rounded-[var(--radius-control)] border bg-surface px-3.5 py-3 text-sm shadow-[0_6px_24px_-8px_rgba(20,23,28,.25)]",

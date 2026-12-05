@@ -12,7 +12,7 @@ BASE = "http://127.0.0.1:43199"
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/adx-shots")
 OUT.mkdir(parents=True, exist_ok=True)
 PAGES = [("/overview", "Overview"), ("/today", "Today"), ("/hunter", "Lead Hunter"), ("/auditor", "Website Auditor"),
-         ("/leads", "Leads"), ("/leads/view?id=4", "Test SaaS Startup"), ("/emails", "Emails"), ("/campaigns", "Campaigns"), ("/campaigns/edit?id=2", "Test SEO Studio"), ("/campaigns/new", "Create a campaign"), ("/settings?tab=mailboxes", "Settings"),
+         ("/leads", "Leads"), ("/leads/view?id=4", "Test SaaS Startup"), ("/emails", "Emails"), ("/campaigns", "Campaigns"), ("/campaigns/edit?id=2", "Test SEO Studio"), ("/campaigns/new", "Create a campaign"),  ("/settings?tab=mailboxes", "Settings"),
          ("/inbox", "Inbox"), ("/pipeline", "Sales Pipeline"), ("/proposals", "Proposals"),
          ("/proposals/edit?id=1", "Proposal for"), ("/reports", "Reports"), ("/settings?tab=integrations", "Settings"),
          ("/settings?tab=general", "Settings"), ("/settings?tab=security", "Settings")]
@@ -126,7 +126,7 @@ with sync_playwright() as p:
     name = f"E2E Campaign {int(time.time())}"
     page.get_by_label("Campaign name").fill(name)
     page.get_by_label("Offer in one or two lines").fill("Bookkeeping for small dental practices.")
-    page.get_by_role("button", name="Next: Prices and payment").click()
+    page.get_by_role("button", name="Next: Prices and customers").click()
     page.get_by_role("button", name="My price list").click()
     page.get_by_role("button", name="Add item").click()
     page.get_by_label("Item 1 name").fill("Monthly bookkeeping")
@@ -134,13 +134,15 @@ with sync_playwright() as p:
     page.get_by_label("Item 1 billing").select_option("monthly")
     page.get_by_role("button", name="Bank transfer").click()
     page.get_by_label("How to pay").fill("Bank: Test Bank")
-    page.get_by_role("button", name="Next: Who to find").click()
-    page.get_by_label("Business types").fill("dentist")
+    page.get_by_label("Business types").fill("dentist, orthodontist")      # a comma makes chips
     page.get_by_label("Cities").fill("Leeds, UK")
-    page.get_by_role("button", name="Next: Mailboxes").click()
+    page.get_by_label("Cities").press("Enter")
+    expect(page.get_by_role("button", name="Remove orthodontist")).to_be_visible()
+    expect(page.get_by_role("button", name="Remove Leeds, UK")).to_be_visible()
+    expect(page.get_by_role("complementary", name="Campaign summary")).to_contain_text("2 business types, 1 city")
+    page.get_by_role("button", name="Next: Sending").click()
     expect(page.get_by_text("Main mailbox").first).to_be_visible()
-    page.get_by_role("button", name="Next: Mode and review").click()
-    expect(page.get_by_text("1 items in USD")).to_be_visible()
+    expect(page.get_by_role("complementary", name="Campaign summary")).to_contain_text("1 item in USD")
     page.get_by_role("button", name="Create campaign", exact=True).click()
     expect(page.get_by_text("Start it from the list")).to_be_visible()
     row = page.locator("section", has_text=name).first

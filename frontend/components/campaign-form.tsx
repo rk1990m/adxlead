@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, Globe, Plus, Sparkles, Trash2, Upload } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Circle, Globe, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { api } from "@/lib/api";
 import type { Campaign, CampaignsResponse, PriceItem } from "@/lib/campaigns";
 import { Badge, Button, Checkbox, Field, Input, Panel, PasswordInput, Select, Textarea, cx } from "@/components/ui";
@@ -12,6 +12,7 @@ import { MailboxDialog } from "@/components/mailbox-dialog";
 
 const lines = (v?: string[]) => (v || []).join("\n");
 const split = (v: string) => v.split(/\n|,/).map((x) => x.trim()).filter(Boolean);
+const plural = (n: number, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : "");
 const byLine = (v: string) => v.split("\n").map((x) => x.trim()).filter(Boolean);
 
 type Form = {
@@ -83,12 +84,54 @@ function Choice({ on, onClick, title, body }: { on: boolean; onClick: () => void
   );
 }
 
+/** Optional fields stay folded away so each page shows only what matters first. */
+function More({ label, children, defaultOpen = false }: { label: string; children: React.ReactNode; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="mt-4 border-t border-line pt-3">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+        className="flex w-full items-center justify-between gap-3 rounded-[var(--radius-control)] py-1.5 text-left text-[13.5px] font-medium text-ink hover:text-pine">
+        {label}<ChevronDown className={cx("size-4 shrink-0 text-muted transition-transform duration-200 motion-reduce:transition-none", open && "rotate-180")} />
+      </button>
+      {open && <div className="mt-3 animate-[fade_.2s_ease-out] divide-y divide-line motion-reduce:animate-none">{children}</div>}
+    </div>
+  );
+}
+
+/** Chips: type and press Enter (or a comma, when allowed) to add; Backspace or x to remove. Value is newline-joined. */
+function TagInput({ value, onChange, label, placeholder, commas = true }: { value: string; onChange: (v: string) => void; label: string; placeholder?: string; commas?: boolean }) {
+  const tags = value.split("\n").map((t) => t.trim()).filter(Boolean);
+  const [draft, setDraft] = useState("");
+  const add = (raw: string) => {
+    const parts = raw.split(commas ? /[\n,]/ : /\n/).map((t) => t.trim()).filter(Boolean);
+    if (parts.length) onChange([...new Set([...tags, ...parts])].join("\n"));
+    setDraft("");
+  };
+  return (
+    <div className="flex min-h-10 flex-wrap items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-surface px-2 py-1.5 focus-within:border-pine focus-within:ring-2 focus-within:ring-pine/20">
+      {tags.map((t) => (
+        <span key={t} className="inline-flex items-center gap-1 rounded bg-pine-tint py-0.5 pl-2 pr-1 text-[13px] text-pine-deep">
+          {t}<button type="button" aria-label={`Remove ${t}`} onClick={() => onChange(tags.filter((x) => x !== t).join("\n"))}
+            className="grid size-4 place-items-center rounded text-pine hover:bg-pine/15"><X className="size-3" /></button>
+        </span>
+      ))}
+      <input aria-label={label} value={draft} placeholder={tags.length ? "Add more" : placeholder}
+        onChange={(e) => { const v = e.target.value; if (commas && v.includes(",")) add(v); else setDraft(v); }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") { e.preventDefault(); add(draft); }
+          else if (e.key === "Backspace" && !draft && tags.length) onChange(tags.slice(0, -1).join("\n"));
+        }}
+        onBlur={() => draft && add(draft)}
+        onPaste={(e) => { const t = e.clipboardData.getData("text"); if (t.includes("\n")) { e.preventDefault(); add(t); } }}
+        className="min-w-[9rem] flex-1 bg-transparent px-1 py-0.5 text-[14px] outline-none placeholder:text-faint" />
+    </div>
+  );
+}
+
 const STEPS = [
-  { id: "business", label: "What you sell" },
-  { id: "prices", label: "Prices and payment" },
-  { id: "find", label: "Who to find" },
-  { id: "mailboxes", label: "Mailboxes" },
-  { id: "mode", label: "Mode and review" },
+  { id: "business", label: "Your business" },
+  { id: "customers", label: "Prices and customers" },
+  { id: "sending", label: "Sending" },
 ];
 
 export function CampaignForm({ data, campaign }: { data: CampaignsResponse; campaign?: Campaign }) {
@@ -177,13 +220,36 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
     return null;
   };
   const go = (n: number) => {
-    for (let i = 0; i < n; i++) { const p = stepProblem(i); if (p && n > step) { setStep(i); toast.error(new Error(p)); return; } }
+    if (wizard) for (let i = 0; i < n; i++) { const p = stepProblem(i); if (p && n > step) { setStep(i); toast.error(new Error(p)); return; } }
     setStep(n);
     topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-  const show = (n: number) => !wizard || step === n;
+  const show = (n: number) => step === n;
   const boxes = data.mailboxes;
   const chosenBoxes = f.mailbox_ids.length ? boxes.filter((b) => f.mailbox_ids.includes(b.id)) : boxes.filter((b) => b.is_main);
+
+  const items = f.price_list.filter((i) => i.name.trim()).length;
+  const summary: { label: string; value: React.ReactNode; done: boolean; step: number }[] = [
+    { label: "Business", value: f.name || "Not named yet", done: !!f.name.trim(), step: 0 },
+    { label: "Offer", value: f.one_liner || (isDefault ? "From Settings" : "Not written yet"), done: !!f.one_liner.trim() || isDefault, step: 0 },
+    { label: "Prices", value: f.pricing === "list" ? `${items} item${items === 1 ? "" : "s"} in ${f.currency}` : f.pricing === "cloudesk" ? "Cloudesk Work price list" : "No price list", done: f.pricing !== "list" || items > 0, step: 1 },
+    { label: "Payment", value: f.pricing === "none" ? "Not needed" : ({ razorpay: "Razorpay", stripe: "Stripe", link: "Payment link", manual: "Bank transfer", none: "No payment step", "": isDefault ? "As in Settings" : "Not chosen" } as Record<string, string>)[f.provider], done: f.pricing === "none" || !!f.provider || isDefault, step: 1 },
+    { label: "Who to find", value: noTargets ? "Nothing yet" : [plural(split(f.niches).length, "business type", "business types"), plural(byLine(f.cities).length, "city", "cities"), plural(split(f.search_terms).length, "job title", "job titles")].filter(Boolean).join(", ") || "Set up", done: !noTargets, step: 1 },
+    { label: "Mailboxes", value: chosenBoxes.map((b) => b.label).join(", ") || "None", done: chosenBoxes.length > 0, step: 2 },
+    { label: "Mode", value: f.mode === "auto" ? "Autopilot" : f.mode === "manual" ? "Manual approval" : "As in Settings", done: true, step: 2 },
+  ];
+  const summaryList = (
+    <ul className="space-y-0.5">
+      {summary.map((r) => (
+        <li key={r.label}>
+          <button type="button" onClick={() => go(r.step)} className="flex w-full gap-2.5 rounded-[var(--radius-control)] px-1.5 py-1.5 text-left hover:bg-canvas">
+            {r.done ? <Check className="mt-0.5 size-4 shrink-0 text-pine" /> : <Circle className="mt-0.5 size-4 shrink-0 text-line-strong" />}
+            <span className="min-w-0"><span className="block text-[12px] text-muted">{r.label}</span><span className={cx("block truncate text-[13px]", !r.done && "text-muted")}>{r.value}</span></span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (!wizard) save.mutate(false); }}>
@@ -202,21 +268,22 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
           onClick={async () => { if (await confirm({ title: `Delete ${campaign.name}?`, body: "Its leads move to the default campaign. Leads in an active conversation block the delete; stop the campaign instead.", confirm: "Delete campaign", danger: true })) del.mutate(); }}>Delete</Button>}
       </div>
 
-      {wizard && (
-        <ol className="mb-5 grid grid-cols-5 gap-1" aria-label="Steps">
+      {(
+        <ol className="mb-5 grid grid-cols-3 gap-2" aria-label={wizard ? "Steps" : "Sections"}>
           {STEPS.map((s, n) => (
             <li key={s.id}>
               <button type="button" onClick={() => go(n)} aria-current={step === n ? "step" : undefined}
                 className={cx("w-full border-t-[3px] pt-2 text-left text-[12.5px] font-medium", n < step ? "border-pine text-pine" : n === step ? "border-ink text-ink" : "border-line text-muted hover:text-ink")}>
-                <span className="num mr-1">{n + 1}</span><span className="hidden sm:inline">{s.label}</span>
+                <span className="num mr-1">{n + 1}</span>{s.label}
               </button>
             </li>
           ))}
         </ol>
       )}
 
-      <div className="space-y-4">
-        {show(0) && <Panel title="What you sell">
+      <div className={cx("grid gap-5", wizard && "lg:grid-cols-[minmax(0,1fr)_280px]")}>
+      <div key={step} className="min-w-0 animate-[fade_.25s_ease-out] space-y-4 motion-reduce:animate-none">
+        {show(0) && <Panel title="Your business">
           <div className="mb-5 rounded-[var(--radius-control)] border border-line bg-canvas p-3">
             <label htmlFor="c-site" className="text-[13px] font-medium">Your website</label>
             <p className="text-[12.5px] text-muted">We read the home page and the pricing, services and about pages, then fill in this campaign. Nothing is saved until you save.</p>
@@ -227,10 +294,12 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
           </div>
           <div className="divide-y divide-line">
             <Row label="Campaign name" htmlFor="c-name" hint="Usually the business or website name."><Input id="c-name" required value={f.name} onChange={set("name")} placeholder="e.g. Rank Studio" /></Row>
-            <Row label="Company name in emails" htmlFor="c-company" hint={isDefault ? undefined : "Empty: the campaign name."}><Input id="c-company" value={f.company} onChange={set("company")} placeholder={isDefault ? ph("company") : f.name} /></Row>
             <Row label="Offer in one or two lines" htmlFor="c-one" hint="What you do and for whom. The agents only say what's written here.">
               <Textarea id="c-one" value={f.one_liner} onChange={set("one_liner")} placeholder={ph("one_liner", "Local SEO for physiotherapy clinics, paid monthly, no lock-in.")} className="min-h-20" />
             </Row>
+          </div>
+          <More label="More details: facts, booking link, signature (optional)">
+            <Row label="Company name in emails" htmlFor="c-company" hint={isDefault ? undefined : "Empty: the campaign name."}><Input id="c-company" value={f.company} onChange={set("company")} placeholder={isDefault ? ph("company") : f.name} /></Row>
             <Row label="Facts the agents may use" htmlFor="c-proof" hint="One per line. Nothing outside this list is claimed, and no clients or results are invented.">
               <Textarea id="c-proof" value={f.proof_points} onChange={set("proof_points")} placeholder={isDefault ? "From Settings" : "Monthly report on rankings and calls\nCancel any month"} className="min-h-24" />
             </Row>
@@ -245,7 +314,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
             </Row>
             <Row label="Postal address" htmlFor="c-addr" hint="Required at the bottom of every cold email."><Input id="c-addr" value={f.postal_address} onChange={set("postal_address")} placeholder={main.postal_address ? `From Settings: ${main.postal_address}` : ""} /></Row>
             <Row label="Extra banned phrases" htmlFor="c-ban" hint="One per line, added to the ones in Settings."><Textarea id="c-ban" value={f.banned_phrases} onChange={set("banned_phrases")} className="min-h-14" /></Row>
-          </div>
+          </More>
         </Panel>}
 
         {show(1) && <Panel title="Prices and payment">
@@ -321,7 +390,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
           )}
         </Panel>}
 
-        {show(2) && <Panel title="Who to find">
+        {show(1) && <Panel title="Who to find">
           {data.ai && (
             <div className="mb-5 rounded-[var(--radius-control)] border border-line bg-canvas p-3">
               <label htmlFor="c-markets" className="text-[13px] font-medium">Get suggestions</label>
@@ -335,31 +404,33 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
           {noTargets && <p className="mb-4 rounded-[var(--radius-control)] bg-amber-tint px-3 py-2 text-[13px] text-amber">Nothing set up yet, so the Lead Hunter won&apos;t search for this campaign. You can still add or import leads by hand.</p>}
           {isDefault && <p className="mb-4 text-[13px] text-muted">Empty fields use the lead sources in Settings.</p>}
           <div className="divide-y divide-line">
-            <Row label="Google Maps" hint="Business types and cities, one per line. Both are needed.">
-              <div className="grid gap-2 sm:grid-cols-2">
-                <Textarea aria-label="Business types" value={f.niches} onChange={set("niches")} placeholder={"physiotherapist\nchiropractor"} className="min-h-28" />
-                <Textarea aria-label="Cities" value={f.cities} onChange={set("cities")} placeholder={"Leeds, UK\nAustin, TX"} className="min-h-28" />
-              </div>
+            <Row label="Business types" hint="Searched on Google Maps. Type one and press Enter.">
+              <TagInput label="Business types" value={f.niches} onChange={(v) => setF((x) => ({ ...x, niches: v }))} placeholder="e.g. physiotherapist" />
             </Row>
+            <Row label="Cities" hint="Press Enter after each city.">
+              <TagInput label="Cities" commas={false} value={f.cities} onChange={(v) => setF((x) => ({ ...x, cities: v }))} placeholder="e.g. Leeds, UK" />
+            </Row>
+            <Row label="Ideal customer" htmlFor="c-ideal" hint="Claude uses this to decide who is a fit.">
+              <Textarea id="c-ideal" value={f.ideal_customer} onChange={set("ideal_customer")} placeholder={isDefault ? "From Settings" : "Independent clinics with 1-3 locations. Not hospital groups."} className="min-h-20" />
+            </Row>
+          </div>
+          <More label="More sources: job boards, hiring posts, funding news">
             <Row label="Job boards" hint="Companies posting these jobs. Countries as codes: US, GB, AU.">
               <div className="grid gap-2 sm:grid-cols-[1fr_140px]">
-                <Textarea aria-label="Job search terms" value={f.search_terms} onChange={set("search_terms")} placeholder="marketing manager" className="min-h-16" />
+                <TagInput label="Job search terms" value={f.search_terms} onChange={(v) => setF((x) => ({ ...x, search_terms: v }))} placeholder="e.g. marketing manager" />
                 <Input aria-label="Countries" value={f.countries} onChange={set("countries")} placeholder="US, GB" />
               </div>
             </Row>
-            <Row label="Hiring posts" htmlFor="c-hire" hint="Remote-job boards and Hacker News, matched on these words."><Input id="c-hire" value={f.hiring_keywords} onChange={set("hiring_keywords")} placeholder="seo, content" /></Row>
+            <Row label="Hiring posts" hint="Remote-job boards and Hacker News, matched on these words."><TagInput label="Hiring keywords" value={f.hiring_keywords.split(/,\s*/).join("\n")} onChange={(v) => setF((x) => ({ ...x, hiring_keywords: v.split("\n").join(", ") }))} placeholder="e.g. seo" /></Row>
             {!isDefault && <Row label="Other sources"><div className="space-y-2">
               <Checkbox label="Funding news (startups that just raised)" checked={f.funding} onChange={(e) => setF({ ...f, funding: e.target.checked })} />
               <Checkbox label="Agency review CSVs from your import folder" checked={f.agency_reviews} onChange={(e) => setF({ ...f, agency_reviews: e.target.checked })} />
             </div></Row>}
-            <Row label="Ideal customer" htmlFor="c-ideal" hint="Claude uses this to decide who is a fit.">
-              <Textarea id="c-ideal" value={f.ideal_customer} onChange={set("ideal_customer")} placeholder={isDefault ? "From Settings" : "Independent clinics with 1-3 locations. Not hospital groups."} className="min-h-20" />
-            </Row>
             <Row label="Minimum audit score" htmlFor="c-min"><div className="w-28"><Input id="c-min" type="number" min={0} max={100} value={f.min_score} onChange={set("min_score")} placeholder="30" /></div></Row>
-          </div>
+          </More>
         </Panel>}
 
-        {show(3) && <Panel title="Mailboxes" action={<Button type="button" size="sm" icon={<Plus className="size-3.5" />} onClick={() => setBoxOpen(true)}>Add a new mailbox</Button>}>
+        {show(2) && <Panel title="Mailboxes" action={<Button type="button" size="sm" icon={<Plus className="size-3.5" />} onClick={() => setBoxOpen(true)}>Add a new mailbox</Button>}>
           <p className="mb-4 max-w-[72ch] text-[13px] text-muted">Pick one or more. Cold emails are spread across them, each within its own daily limit; a lead always hears from the same mailbox. Mailboxes you add here are saved in Settings, Mailboxes for other campaigns too.</p>
           <ul className="divide-y divide-line rounded-[var(--radius-control)] border border-line">
             {boxes.map((b, n) => {
@@ -388,33 +459,33 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
             <div className="mt-4 max-w-md"><Field label="From name on the main mailbox" htmlFor="c-from" hint="What people see for this campaign, e.g. Asha from Rank Studio.">
               <Input id="c-from" value={f.from_name} onChange={set("from_name")} placeholder={main.sender_name || ""} /></Field></div>
           )}
-          <div className="mt-5 border-t border-line pt-4">
+          <More label="Follow-up timing">
             <Row label="Days between follow-ups" hint="After email 1, follow-up 1 and follow-up 2. Empty: Settings.">
               <div className="flex items-center gap-2">{(["d1", "d2", "d3"] as const).map((k) => <div key={k} className="w-20"><Input aria-label={`Gap ${k.slice(1)}`} type="number" min={1} max={60} value={f[k]} onChange={set(k)} placeholder={{ d1: "3", d2: "4", d3: "7" }[k]} /></div>)}</div>
             </Row>
-          </div>
+          </More>
           <MailboxDialog open={boxOpen} onClose={() => setBoxOpen(false)}
             onSaved={(m) => setF((x) => ({ ...x, mailbox_ids: [...new Set([...(x.mailbox_ids.length ? x.mailbox_ids : boxes.filter((b) => b.is_main).map((b) => b.id)), m.id])] }))} />
         </Panel>}
 
-        {show(4) && <Panel title={wizard ? "Mode and review" : "Mode"}>
+        {show(2) && <Panel title="Autopilot or manual">
           <div className="grid gap-2 sm:grid-cols-3">
             <Choice on={f.mode === "manual"} onClick={() => setF({ ...f, mode: "manual" })} title="Manual approval" body="Every email and reply waits for you in Today and Emails." />
             <Choice on={f.mode === "auto"} onClick={() => setF({ ...f, mode: "auto" })} title="Autopilot" body="Emails go out on their own. Sensitive replies still come to you." />
             {isDefault && <Choice on={f.mode === "settings"} onClick={() => setF({ ...f, mode: "settings" })} title="As in Settings" body={`Currently ${data.autopilot ? "autopilot" : "manual"}.`} />}
           </div>
-          {wizard && (
-            <dl className="mt-5 grid gap-x-6 gap-y-2 rounded-[var(--radius-control)] border border-line p-4 text-[13px] sm:grid-cols-[180px_1fr]">
-              <dt className="text-muted">Business</dt><dd>{f.name || "–"}{f.website ? ` (${f.website})` : ""}</dd>
-              <dt className="text-muted">Offer</dt><dd>{f.one_liner || <span className="text-danger">Missing</span>}</dd>
-              <dt className="text-muted">Prices</dt><dd>{f.pricing === "list" ? `${f.price_list.filter((i) => i.name).length} items in ${f.currency}` : f.pricing === "cloudesk" ? "Cloudesk Work price list" : "No price list"}</dd>
-              <dt className="text-muted">Payment</dt><dd>{f.pricing === "none" ? "–" : { razorpay: "Razorpay", stripe: "Stripe", link: "Payment link", manual: "Bank transfer", none: "No payment step", "": "As in Settings" }[f.provider]}</dd>
-              <dt className="text-muted">Who to find</dt><dd>{noTargets ? <span className="text-amber">Nothing yet (add leads by hand)</span> : [split(f.niches).length && `${split(f.niches).length} business types in ${byLine(f.cities).length} cities`, split(f.search_terms).length && `${split(f.search_terms).length} job titles`].filter(Boolean).join(", ") || "Set up"}</dd>
-              <dt className="text-muted">Mailboxes</dt><dd>{chosenBoxes.map((b) => b.label).join(", ") || <span className="text-danger">None</span>}</dd>
-              <dt className="text-muted">Mode</dt><dd>{f.mode === "auto" ? "Autopilot" : f.mode === "manual" ? "Manual approval" : "As in Settings"}</dd>
-            </dl>
-          )}
+          {wizard && <div className="mt-5 lg:hidden">{summaryList}</div>}
         </Panel>}
+      </div>
+      {wizard && (
+        <aside aria-label="Campaign summary" className="hidden lg:block">
+          <div className="sticky top-20 rounded-[var(--radius-panel)] border border-line bg-surface p-4">
+            <h2 className="text-[13.5px] font-semibold">Your campaign</h2>
+            <p className="mb-3 text-[12px] text-muted">Fills in as you go. Click a line to change it.</p>
+            {summaryList}
+          </div>
+        </aside>
+      )}
       </div>
 
       <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-canvas/95 py-3 backdrop-blur">
