@@ -125,7 +125,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
       }));
       toast.success(r.warning || (r.used_ai
         ? `Read ${r.source.length} page${r.source.length === 1 ? "" : "s"}${r.price_list.length ? ` and found ${r.price_list.length} prices` : ""}. Check everything before saving.`
-        : "Filled in the name and description. Add your Claude key in Settings to read offers and prices too."));
+        : "Filled in the name and description. AI reading of offers and prices is not available right now, so add those yourself."));
     },
     onError: toast.error,
   });

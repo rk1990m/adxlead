@@ -111,7 +111,7 @@ Return JSON:
 def suggest_targets(offer, ideal, markets, cfg):
     """Claude suggests who to find for this offer. markets: free text like 'UK and US cities'."""
     if not llm.available():
-        raise ImportError_("Add your Claude API key in Settings, Integrations to get suggestions.")
+        raise ImportError_("AI suggestions are not available right now. Fill in who to find yourself, or try again later.")
     if not (offer or "").strip():
         raise ImportError_("Write what you sell first.")
     prompt = f"""We sell: {offer}
