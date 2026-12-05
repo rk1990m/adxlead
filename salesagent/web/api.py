@@ -72,6 +72,22 @@ def api_login_required(fn):
     return wrapper
 
 
+def is_admin():
+    """The platform owner (account 1). Until SaaS accounts exist the one dashboard login is the owner."""
+    return bool(session.get("user")) and int(session.get("account_id") or 1) == 1
+
+
+def admin_required(fn):
+    @wraps(fn)
+    def wrapper(*a, **kw):
+        if not session.get("user") or session.get("pv") != _app()._password_version():
+            return jsonify(error="not_authenticated"), 401
+        if not is_admin():
+            return jsonify(error="forbidden", message="Only the platform owner can open the admin panel."), 403
+        return fn(*a, **kw)
+    return wrapper
+
+
 def rows(cur):
     return [dict(r) for r in cur]
 
@@ -143,7 +159,8 @@ def me():
     return jsonify(authenticated=signed_in, user=session.get("user") if signed_in else None,
                    csrf=session["csrf"], first_login=ss.FIRST_PASSWORD_FILE.exists(),
                    autopilot_paused=db.autopilot_paused(conn()) if signed_in else None,
-                   workspace={"name": cfg()["offer"].get("company", "My workspace"), "kind": "owner"} if signed_in else None)
+                   workspace={"name": cfg()["offer"].get("company", "My workspace"), "kind": "owner"} if signed_in else None,
+                   is_admin=is_admin() if signed_in else False)
 
 
 @bp.post("/auth/login")
@@ -1360,7 +1377,7 @@ def _save_campaign(camp, data):
     currency = str(data.get("currency", camp["currency"] if camp else "USD")).upper()
     if currency not in pricing.CURRENCIES:
         raise ValueError("Unknown currency.")
-    settings = json.dumps(_clean_settings(data["settings"])) if "settings" in data else (camp["settings"] if camp else "{}")
+    settings = json.dumps({**_clean_settings(data["settings"]), "sources_own": True}) if "settings" in data else (camp["settings"] if camp else "{}")
     plist = json.dumps(pricing.clean_price_list(data["price_list"])) if "price_list" in data else (camp["price_list"] if camp else "[]")
     if pricing_ == "list" and not json.loads(plist):
         raise ValueError("Add at least one item to the price list, or choose no price list.")
@@ -1842,6 +1859,29 @@ def lead_to_bulk(lead_id):
     except bulk.BulkError as exc:
         return jsonify(error="bulk", message=str(exc)), 400
     return jsonify(ok=True, message=f"{lead['email']} added to your {bulk.LABEL[bulk.provider()]} list.")
+
+
+@bp.get("/admin/overview")
+@admin_required
+def admin_overview():
+    """Platform owner's view: AI, every account with its plan and usage, plans, and whether the jobs run."""
+    c, conf = conn(), cfg()
+    accounts = []
+    for a in c.execute("SELECT * FROM accounts ORDER BY id").fetchall():
+        plan = plans.for_account(c, a["id"], conf)
+        use = plans.usage(c, a["id"])
+        accounts.append({"id": a["id"], "name": a["name"], "plan": plan["name"], "plan_id": plan["id"], "created_at": a["created_at"],
+                         "usage": use, "limits": plan["limits"], "is_you": a["id"] == 1,
+                         "leads": c.execute("SELECT COUNT(*) FROM leads l JOIN campaigns k ON k.id=l.campaign_id WHERE k.account_id=?", (a["id"],)).fetchone()[0],
+                         "mailboxes": c.execute("SELECT COUNT(*) FROM mailboxes").fetchone()[0] if a["id"] == 1 else 0})
+    order = llm.order()
+    server = [env("SERVER_PUBLIC_IP")] if net.ip_allowed(env("SERVER_PUBLIC_IP") or "") else _ips(request.host.split(":")[0])
+    return jsonify(
+        accounts=accounts, plans=plans.all_plans(conf),
+        ai={"order": order, "ready": bool(order), "writer": order[0] if order else None, "reviewer": llm.review_provider() if order else None},
+        platform={"server_ips": server, "scraper_concurrency": ((conf.get("hunter") or {}).get("maps") or {}).get("scraper", {}).get("concurrency"),
+                  "last_find": db.get_setting(c, "last_run:find"), "last_work": db.get_setting(c, "last_run:work"),
+                  "autopilot_paused": db.autopilot_paused(c), "public_address": env("PUBLIC_BASE_URL") or ""})
 
 
 @bp.get("/settings/link-dns")

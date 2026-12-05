@@ -414,3 +414,16 @@ def test_campaign_shares_hot_leads_across_several_mailboxes(conn, cfg, monkeypat
     monkeypatch.setattr(mailer, "in_window", lambda *a, **k: True)
     mailer.send_due(conn, cfg, sender=lambda to, s, b, irt=None, mailbox=None, **kw: used.append(mailbox) or "<id>", sleep=lambda *_: None)
     assert db.get_lead(conn, cold)["mailbox_id"] == main
+
+
+def test_default_campaign_takes_over_its_lead_sources_once(conn, cfg):
+    """Settings has no Lead sources tab: the default campaign copies what it used, once, and then owns it."""
+    import json as _json
+    c = campaigns.ensure_default(conn, cfg)
+    s = _json.loads(campaigns.get(conn, c)["settings"])
+    assert s["sources_own"] and s["hunter"]["job_boards"]["search_terms"] == ["react developer", "shopify developer"]
+    assert "maps" not in s["hunter"]                       # Cloudesk Work sells developers: no Maps targets copied
+    cfg["hunter"]["job_boards"]["search_terms"] = ["something else"]
+    campaigns.ensure_default(conn, cfg)
+    m = campaigns.merged(cfg, campaigns.get(conn, c))
+    assert m["hunter"]["job_boards"]["search_terms"] == ["react developer", "shopify developer"] and not m["hunter"]["maps"]["enabled"]

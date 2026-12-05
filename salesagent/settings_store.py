@@ -63,11 +63,7 @@ CONFIG_FIELDS = [
     ("offer.banned_phrases", "Banned phrases (private)", "One per line. The agents never write these. Stored only here, never on GitHub.", "lines"),
     ("autopilot", "Autopilot", "On = emails go out automatically. Off = every email waits for your approval.", "bool"),
     ("sending.daily_limit", "Daily email limit", "Hard cap once the mailbox is warmed up", "int"),
-    ("hunter.maps.niches", "Google Maps: business types", "Comma separated, e.g. dentist, law firm", "csv"),
-    ("hunter.maps.cities", "Google Maps: cities", "One per line, e.g. Austin, TX", "lines"),
     ("hunter.maps.scraper.concurrency", "Google Maps scraper speed", "1 on a shared server, 2 on a dedicated one", "int"),
-    ("hunter.job_boards.search_terms", "Job boards: search terms", "Comma separated, e.g. react developer, shopify developer", "csv"),
-    ("hunter.job_boards.countries", "Job boards: countries", "Comma separated codes: US, GB, AU, CA", "csv"),
     ("deals.max_extra_discount", "Max extra discount %", "Most you allow on top of official discounts (0 = none)", "int"),
 ]
 

@@ -1,0 +1,130 @@
+"use client";
+import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
+import { CheckCircle2, TriangleAlert } from "lucide-react";
+import { api } from "@/lib/api";
+import { ago } from "@/lib/format";
+import { useAuth } from "@/components/providers";
+import { Badge, EmptyState, ErrorState, PageHeader, Panel, SkeletonRows, cx } from "@/components/ui";
+import { IntegrationGroup, type KeyField } from "@/components/integration-group";
+import { BusinessForm, type BizField } from "@/components/settings-form";
+
+type Limits = { business_profiles: number | null; campaigns: number | null; mailboxes: number | null; contacted_per_month: number | null };  // null = no limit
+type Overview = {
+  accounts: { id: number; name: string; plan: string; plan_id: string; created_at: string; is_you: boolean; leads: number; mailboxes: number;
+    usage: Partial<Record<keyof Limits, number>>; limits: Limits }[];
+  plans: { id: string; name: string; price_usd: number; for: string; limits: Limits }[];
+  ai: { order: string[]; ready: boolean; writer: string | null; reviewer: string | null };
+  platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string };
+};
+
+const AI_NAME: Record<string, string> = { claude: "Claude", openai: "OpenAI", gemini: "Gemini", openrouter: "OpenRouter" };
+const lim = (n: number | null | undefined) => (n == null ? "No limit" : n.toLocaleString());
+
+/** The platform owner's panel: AI for every account, platform health, accounts and plans. Only the owner sees it. */
+export default function AdminPage() {
+  const { me } = useAuth();
+  const q = useQuery({ queryKey: ["admin"], queryFn: () => api.get<Overview>("/admin/overview"), enabled: !!me?.is_admin });
+  const s = useQuery({ queryKey: ["settings"], queryFn: () => api.get<{ keys: KeyField[]; business: BizField[] }>("/settings"), enabled: !!me?.is_admin });
+  if (me && !me.is_admin) return <EmptyState title="Only the platform owner can open Admin" action={<Link href="/overview" className="text-pine underline">Back to Overview</Link>} />;
+  if (q.error) return <ErrorState error={q.error} retry={q.refetch} />;
+  if (!q.data || !s.data) return <SkeletonRows rows={8} />;
+  const d = q.data;
+  const keys = (g: string) => s.data.keys.filter((k) => k.group === g);
+  const stale = (iso: string | null, mins: number) => !iso || Date.now() - new Date(iso).getTime() > mins * 60_000;
+  const speed = s.data.business.filter((b) => b.path === "hunter.maps.scraper.concurrency");
+
+  return (
+    <>
+      <PageHeader title="Admin" description="Platform owner only. Your own business work is in the rest of the menu; here you run the platform for every account." />
+      <div className="space-y-6">
+        <section aria-labelledby="ai-h" className="space-y-3">
+          <div>
+            <h2 id="ai-h" className="text-[15px] font-semibold">AI for all accounts</h2>
+            <p className="max-w-[72ch] text-[13px] text-muted">Customers never add AI keys: they use these, and the cost is inside their plan. If one provider fails, the next one in the order is used.</p>
+          </div>
+          <Panel>
+            {d.ai.ready ? (
+              <p className="flex flex-wrap items-center gap-2 text-[13px]"><Badge tone="bg-pine-tint text-pine"><CheckCircle2 className="size-3" /> Working</Badge>
+                Writes with <b>{AI_NAME[d.ai.writer!]}</b>, checks with <b>{AI_NAME[d.ai.reviewer!]}</b>. Order: {d.ai.order.map((p) => AI_NAME[p]).join(", ")}.</p>
+            ) : <p className="flex items-center gap-2 text-[13px] text-amber"><TriangleAlert className="size-4" /> No AI key yet. Leads aren't qualified and emails aren't written until you add one below.</p>}
+          </Panel>
+          <IntegrationGroup group="AI" fields={keys("AI")} />
+          {keys("Optional").length > 0 && <IntegrationGroup group="Optional" fields={keys("Optional")} />}
+        </section>
+
+        <section aria-labelledby="pl-h" className="space-y-3">
+          <h2 id="pl-h" className="text-[15px] font-semibold">Platform</h2>
+          <Panel>
+            <dl className="grid gap-x-8 gap-y-3 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
+              <Item label="Server IP" value={d.platform.server_ips.join(", ") || "Not found"} />
+              <Item label="Finding leads (daily)" value={d.platform.last_find ? `Last run ${ago(d.platform.last_find)}` : "Never ran"} warn={stale(d.platform.last_find, 26 * 60)} />
+              <Item label="Inbox and sending (every 15 min)" value={d.platform.last_work ? `Last run ${ago(d.platform.last_work)}` : "Never ran"} warn={stale(d.platform.last_work, 30)} />
+              <Item label="Autopilot" value={d.platform.autopilot_paused ? "Paused for everyone" : "On"} warn={d.platform.autopilot_paused} />
+            </dl>
+            {(stale(d.platform.last_work, 30) || stale(d.platform.last_find, 26 * 60)) &&
+              <p className="mt-3 text-[12.5px] text-amber">A job hasn&apos;t run on time. On the server, check the schedule with: crontab -l</p>}
+          </Panel>
+          {speed.length > 0 && <BusinessForm sticky={false} fields={speed} intro="How hard the Google Maps scraper works. Keep 1 while this server also runs your other websites." />}
+        </section>
+
+        <section aria-labelledby="ac-h" className="space-y-3">
+          <div>
+            <h2 id="ac-h" className="text-[15px] font-semibold">Accounts</h2>
+            <p className="text-[13px] text-muted">Everyone using the platform, their plan and this month&apos;s use. Sign-up for customers comes next; for now there is your account.</p>
+          </div>
+          <Panel pad={false}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[13px]">
+                <thead className="text-left text-muted"><tr className="border-b border-line">
+                  {["Account", "Plan", "Leads contacted this month", "Campaigns", "Leads", "Since"].map((h) => <th key={h} className="px-4 py-2.5 font-medium">{h}</th>)}
+                </tr></thead>
+                <tbody className="divide-y divide-line">
+                  {d.accounts.map((a) => (
+                    <tr key={a.id}>
+                      <td className="px-4 py-2.5 font-medium">{a.name}{a.is_you && <Badge tone="ml-2 bg-sunken text-muted">You</Badge>}</td>
+                      <td className="px-4 py-2.5">{a.plan}</td>
+                      <td className="num px-4 py-2.5">{(a.usage.contacted_per_month ?? 0).toLocaleString()} of {lim(a.limits.contacted_per_month)}</td>
+                      <td className="num px-4 py-2.5">{a.usage.campaigns ?? 0} of {lim(a.limits.campaigns)}</td>
+                      <td className="num px-4 py-2.5">{a.leads.toLocaleString()}</td>
+                      <td className="px-4 py-2.5 text-muted">{a.created_at ? ago(a.created_at) : ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Panel>
+        </section>
+
+        <section aria-labelledby="pp-h" className="space-y-3">
+          <div>
+            <h2 id="pp-h" className="text-[15px] font-semibold">Plans</h2>
+            <p className="text-[13px] text-muted">What customers can buy. Prices and limits can be changed in the server config (saas.plans).</p>
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            {d.plans.map((p) => (
+              <Panel key={p.id}>
+                <div className="flex items-baseline justify-between"><h3 className="text-[14px] font-semibold">{p.name}</h3><span className="num text-[15px] font-semibold">${p.price_usd}/mo</span></div>
+                <p className="mb-2 text-[12.5px] text-muted">{p.for}</p>
+                <ul className="space-y-0.5 text-[13px]">
+                  <li>{lim(p.limits.contacted_per_month)} leads contacted a month</li>
+                  <li>{lim(p.limits.business_profiles)} business{p.limits.business_profiles === 1 ? "" : "es"}, {lim(p.limits.campaigns)} campaign{p.limits.campaigns === 1 ? "" : "s"}</li>
+                  <li>{lim(p.limits.mailboxes)} sending mailbox{p.limits.mailboxes === 1 ? "" : "es"}</li>
+                </ul>
+              </Panel>
+            ))}
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}
+
+function Item({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
+  return (
+    <div>
+      <dt className="text-muted">{label}</dt>
+      <dd className={cx("num font-medium", warn && "text-amber")}>{value}</dd>
+    </div>
+  );
+}

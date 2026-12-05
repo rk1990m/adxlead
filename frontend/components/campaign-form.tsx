@@ -238,7 +238,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
   });
 
   const setItem = (i: number, k: keyof PriceItem, v: string) => setF((x) => ({ ...x, price_list: x.price_list.map((it, j) => (j === i ? { ...it, [k]: v } : it)) }));
-  const noTargets = !isDefault && !(split(f.niches).length && f.cities.trim()) && !split(f.search_terms).length && !split(f.hiring_keywords).length && !f.funding && !f.agency_reviews;
+  const noTargets = !(split(f.niches).length && f.cities.trim()) && !split(f.search_terms).length && !split(f.hiring_keywords).length && !f.funding && !f.agency_reviews;
   const stepProblem = (n: number): string | null => {
     if (n === 0 && !f.name.trim()) return "Give the campaign a name.";
     if (n === 0 && !isDefault && !f.one_liner.trim()) return "Write what you sell in one or two lines.";
@@ -454,7 +454,6 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
             <Row label="Website report"><Checkbox label="Link a free report about their website in the first email" checked={f.report} onChange={(e) => setF((x) => ({ ...x, report: e.target.checked }))} /></Row>
           </div>
           {noTargets && <p className="mb-4 rounded-[var(--radius-control)] bg-amber-tint px-3 py-2 text-[13px] text-amber">Nothing set up yet, so the Lead Hunter won&apos;t search for this campaign. You can still add or import leads by hand.</p>}
-          {isDefault && <p className="mb-4 text-[13px] text-muted">Empty fields use the lead sources in Settings.</p>}
           <div className="divide-y divide-line">
             <Row label="Business types" hint="Searched on Google Maps. Type one and press Enter.">
               <TagInput label="Business types" value={f.niches} onChange={(v) => setF((x) => ({ ...x, niches: v }))} placeholder="e.g. physiotherapist" />

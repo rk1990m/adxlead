@@ -34,6 +34,7 @@ def lock(name):
 
 def find_and_prepare(conn, cfg, sources=None):
     """Agents 1-3: Hunter -> Auditor -> Qualifier."""
+    db.set_setting(conn, "last_run:find", db.now())     # shown in the admin panel
     return {"new_leads": hunter.run(conn, cfg, only=sources),
             "audited": auditor.run(conn, cfg, limit=300),
             "ready": qualifier.run(conn, cfg, limit=300)}
@@ -41,6 +42,7 @@ def find_and_prepare(conn, cfg, sources=None):
 
 def work(conn, cfg, send=True):
     """Agents 4-7: Closer (inbox) -> Deals -> Sequencer -> Sender. Safe to run every 15 minutes."""
+    db.set_setting(conn, "last_run:work", db.now())     # shown in the admin panel
     out = {"inbox": closer.run(conn, cfg)}
     try:   # deliverability: DNS once a day, bounce rate every run (pauses a mailbox before it hurts the domain)
         mailboxes.check_stale(conn)

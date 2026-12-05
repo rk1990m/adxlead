@@ -16,6 +16,9 @@ from salesagent import db  # noqa: E402
 from salesagent.config import load_config  # noqa: E402
 
 BASE_CFG = load_config(Path(__file__).resolve().parent.parent / "config.example.yaml")
+# The shipped config has no sample targets (each campaign sets its own); tests use these.
+BASE_CFG["hunter"]["maps"].update(niches=["dentist", "law firm"], cities=["Austin, TX"])
+BASE_CFG["hunter"]["job_boards"]["search_terms"] = ["react developer", "shopify developer"]
 
 
 @pytest.fixture

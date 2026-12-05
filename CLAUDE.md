@@ -32,7 +32,15 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   Only active campaigns search and send cold emails; replies and proposals always go. Mode: auto | manual |
   settings (manual = every email and reply waits for approval).
 - Agents call `campaigns.for_lead(conn, cfg, lead)` before working on a lead; Hunter runs each active campaign
-  with its own targets, a source runs for a non-default campaign only if that campaign sets it up.
+  with its own targets: a source runs only if the campaign sets it up. The default campaign copied its old
+  Settings sources once (`campaigns._own_sources`, flag `settings.sources_own`, kept on every save) - Settings has
+  no Lead sources tab, and config.example.yaml ships no sample targets (AI suggests from the website, user confirms).
+- Settings = account things only: "Your business" (sender, title, postal address, booking link, CTA, banned
+  phrases, max discount), Integrations (alerts, payments, link domain), Bulk email, Security. Mailboxes page has
+  the default daily limit. Admin (`/admin`, `GET /admin/overview`, `api.admin_required`, `me.is_admin` = account 1,
+  sidebar item only for admins): AI keys + data keys for every account (SaaS users never add AI keys; cost is in
+  the plan), platform status (server IP, last `find`/`work` run from settings `last_run:*`, autopilot), scraper
+  speed, accounts with plan and usage, plans.
 - Prices: `pricing='cloudesk'` (Cloudesk Work engine, default campaign only), `list` (campaign's own price list,
   `pricing.list_quote`, import from Excel/CSV or the website), `none` (no proposals, `deals.NoPriceList`).
   Campaigns other than Cloudesk Work never get Cloudesk Work wording (`writer.GENERIC_*`).

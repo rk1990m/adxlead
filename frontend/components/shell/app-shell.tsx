@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3, Bell, CalendarCheck, ChevronsLeft, ChevronsRight, FileText, Gauge, Inbox, KanbanSquare, LogOut,
-  AtSign, Mail, Menu, Plug, Radar, Search, Settings, ShieldCheck, Users, X, Megaphone,
+  AtSign, Mail, UserCog, Menu, Plug, Radar, Search, Settings, ShieldCheck, Users, X, Megaphone,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { ago, eventLabel, STATUS_LABEL } from "@/lib/format";
@@ -30,6 +30,7 @@ const NAV: { href: string; label: string; icon: typeof Gauge; badge?: "approvals
   { href: "/reports", label: "Reports", icon: BarChart3 },
   { href: "/settings?tab=integrations", label: "Integrations", icon: Plug },
   { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/admin", label: "Admin", icon: UserCog },
 ];
 
 function isActive(path: string, href: string) {
@@ -96,6 +97,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 
 function Nav({ collapsed, path }: { collapsed: boolean; path: string }) {
+  const { me } = useAuth();
   const { data: counts } = useQuery({
     queryKey: ["nav-counts"],
     queryFn: async () => {
@@ -110,7 +112,7 @@ function Nav({ collapsed, path }: { collapsed: boolean; path: string }) {
   return (
     <nav className="flex-1 overflow-y-auto p-2" aria-label="Main">
       <ul className="space-y-0.5">
-        {NAV.map((n) => {
+        {NAV.filter((n) => n.href !== "/admin" || me?.is_admin).map((n) => {
           const active = isActive(path, n.href);
           const count = n.badge ? counts?.[n.badge] : 0;
           return (

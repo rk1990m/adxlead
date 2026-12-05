@@ -298,9 +298,10 @@ def test_settings_api(a):
     assert k["is_set"] and k["value"] is None and "5678" in k["masked"]
     assert "test-abcd12345678" not in json.dumps(s)
     assert a.put("/settings/business", {"sending.daily_limit": "abc"}).status_code == 400
-    assert a.put("/settings/business", {"sending.daily_limit": 30, "hunter.maps.niches": "gym, spa"}).get_json()["ok"]
+    assert a.put("/settings/business", {"sending.daily_limit": 30, "offer.banned_phrases": "one\ntwo"}).get_json()["ok"]
     b = {f["path"]: f["value"] for f in a.get("/settings").get_json()["business"]}
-    assert b["sending.daily_limit"] == 30 and b["hunter.maps.niches"] == ["gym", "spa"]
+    assert b["sending.daily_limit"] == 30 and b["offer.banned_phrases"] == ["one", "two"]
+    assert "hunter.maps.niches" not in b          # lead targets live in campaigns only
     assert a.post("/settings/password", {"current": "wrong", "new": "x" * 12}).status_code == 400
     assert a.post("/settings/password", {"current": "api-test-password", "new": "a-new-long-pass"}).get_json()["ok"]
     a.put("/settings/keys", {"clear": ["RAZORPAY_KEY_SECRET"]})
@@ -509,3 +510,26 @@ def test_link_dns_record_and_check(a, monkeypatch):
     assert r["points"] is False
     monkeypatch.setattr(net, "resolve", lambda host: {"184.196.232.97"})
     assert a.get("/settings/link-dns").get_json()["points"] is True
+
+
+def test_admin_overview_for_the_owner(a):
+    me = a.get("/auth/me").get_json()
+    assert me["is_admin"] is True
+    r = a.get("/admin/overview").get_json()
+    assert r["accounts"][0]["is_you"] and r["accounts"][0]["plan_id"] == "owner"
+    assert {p["id"] for p in r["plans"]} >= {"starter", "growth", "agency"}
+    assert "order" in r["ai"] and "last_work" in r["platform"]
+
+
+def test_admin_overview_needs_login(client):
+    assert client.get("/api/v1/admin/overview").status_code == 401
+
+
+def test_saving_the_default_campaign_keeps_its_own_sources(a):
+    c = webapp.conn()
+    cid = c.execute("SELECT id FROM campaigns WHERE is_default=1").fetchone()["id"]
+    camp = a.get(f"/campaigns/{cid}").get_json()["campaign"]
+    r = a.patch(f"/campaigns/{cid}", {"settings": {**camp["settings"], "hunter": {"job_boards": {"search_terms": ["python developer"]}}}})
+    assert r.status_code == 200, r.get_json()
+    s = json.loads(c.execute("SELECT settings FROM campaigns WHERE id=?", (cid,)).fetchone()["settings"])
+    assert s["sources_own"] is True and s["hunter"]["job_boards"]["search_terms"] == ["python developer"]

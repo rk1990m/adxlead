@@ -47,7 +47,35 @@ def ensure_default(conn, cfg):
         cid = row["id"]
     conn.execute("UPDATE leads SET campaign_id=? WHERE campaign_id IS NULL", (cid,))
     conn.commit()
+    _own_sources(conn, cfg, cid)
     return cid
+
+
+def _own_sources(conn, cfg, cid):
+    """Once: copy the lead sources the default campaign used from the main Settings into the campaign itself.
+    From then on every campaign, the default one too, runs only the sources it set up (Settings has no
+    Lead sources tab any more)."""
+    camp = get(conn, cid)
+    s = _json(camp["settings"])
+    if s.get("sources_own"):
+        return
+    h = merged(cfg, camp).get("hunter", {})
+    own = s.setdefault("hunter", {})
+    m = h.get("maps") or {}
+    if m.get("enabled") and m.get("niches") and m.get("cities") and not (own.get("maps") or {}).get("niches"):
+        own["maps"] = {"niches": list(m["niches"]), "cities": list(m["cities"])}
+    j = h.get("job_boards") or {}
+    if j.get("enabled", True) and j.get("search_terms") and not (own.get("job_boards") or {}).get("search_terms"):
+        own["job_boards"] = {"search_terms": list(j["search_terms"]), "countries": list(j.get("countries") or [])}
+    hi = h.get("hiring") or {}
+    if hi.get("enabled", True) and hi.get("keywords") and not (own.get("hiring") or {}).get("keywords"):
+        own["hiring"] = {"keywords": list(hi["keywords"])}
+    for src in ("funding", "agency_reviews"):
+        if (own.get(src) or {}).get("enabled") is None:
+            own[src] = {"enabled": bool((h.get(src) or {}).get("enabled"))}
+    s["sources_own"] = True
+    conn.execute("UPDATE campaigns SET settings=? WHERE id=?", (json.dumps(s), cid))
+    conn.commit()
 
 
 def default_id(conn):
@@ -139,7 +167,8 @@ def merged(base, camp):
 
     hunter = out.setdefault("hunter", {})
     h = s.get("hunter") or {}
-    if not camp["is_default"]:
+    own_only = not camp["is_default"] or s.get("sources_own")
+    if own_only:
         for src in SOURCES:
             hunter.setdefault(src, {})["enabled"] = False
     maps = h.get("maps") or {}
@@ -155,7 +184,7 @@ def merged(base, camp):
     if hiring.get("keywords"):
         hunter.setdefault("hiring", {}).update(enabled=True, keywords=list(hiring["keywords"]))
     for src in ("funding", "agency_reviews"):
-        if (h.get(src) or {}).get("enabled") is not None and not camp["is_default"]:
+        if (h.get(src) or {}).get("enabled") is not None and own_only:
             hunter.setdefault(src, {})["enabled"] = bool(h[src]["enabled"])
 
     if pb:

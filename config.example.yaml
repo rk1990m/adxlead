@@ -40,18 +40,18 @@ hunter:
   maps:
     enabled: true
     engine: auto            # auto = free Google Maps scraper (Docker) > Google Places API > OpenStreetMap
-    niches: [dentist, law firm, real estate agency, accountant, ecommerce store, marketing agency]
-    cities: ["Austin, TX", "Manchester, UK", "Brisbane, Australia"]
+    niches: []              # set per campaign (AI suggests from your website, you confirm)
+    cities: []
     per_search: 20
     scraper:
       depth: 2
       emails: true
-      concurrency: 2
+      concurrency: 1          # 1 on a shared server, 2 on a dedicated one
       timeout_minutes: 60
   job_boards:               # LinkedIn, Indeed, Glassdoor, ZipRecruiter via JobSpy (free)
     enabled: true
     sites: [indeed, linkedin, glassdoor, zip_recruiter]
-    search_terms: [web developer, react developer, shopify developer, wordpress developer, full stack developer]
+    search_terms: []        # set per campaign
     countries: [US, GB, AU]
     results_per_search: 15
     hours_old: 72

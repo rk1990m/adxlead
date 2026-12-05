@@ -75,11 +75,11 @@ def test_business_settings_override_config(client):
     t = csrf(client)
     client.post("/classic/settings/business", data={
         "csrf": t, "offer.booking_link": "https://calendly.com/rohit/15", "offer.banned_phrases": "secret one\nsecret two",
-        "hunter.maps.niches": "dentist, gym", "sending.daily_limit": "25", "hunter.maps.scraper.concurrency": "1"})
+        "sending.daily_limit": "25", "hunter.maps.scraper.concurrency": "1"})
     cfg = ss.apply_config(webapp.conn(), load_config())
     assert cfg["offer"]["booking_link"] == "https://calendly.com/rohit/15"
     assert cfg["offer"]["banned_phrases"] == ["secret one", "secret two"]
-    assert cfg["hunter"]["maps"]["niches"] == ["dentist", "gym"] and cfg["sending"]["daily_limit"] == 25
+    assert cfg["sending"]["daily_limit"] == 25
     assert cfg["hunter"]["maps"]["scraper"]["concurrency"] == 1
     assert cfg["autopilot"] is False  # unchecked box = off
     client.post("/classic/settings/business", data={"csrf": t, "autopilot": "on", "sending.daily_limit": "abc"})

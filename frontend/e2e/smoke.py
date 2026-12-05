@@ -15,7 +15,7 @@ PAGES = [("/overview", "Overview"), ("/today", "Today"), ("/hunter", "Lead Hunte
          ("/leads", "Leads"), ("/leads/view?id=4", "Test SaaS Startup"), ("/emails", "Emails"), ("/campaigns", "Campaigns"), ("/campaigns/edit?id=2", "Test SEO Studio"), ("/campaigns/new", "Create a campaign"),  ("/mailboxes", "Mailboxes"),
          ("/inbox", "Inbox"), ("/pipeline", "Sales Pipeline"), ("/proposals", "Proposals"),
          ("/proposals/edit?id=1", "Proposal for"), ("/reports", "Reports"), ("/settings?tab=integrations", "Settings"),
-         ("/settings?tab=general", "Settings"), ("/settings?tab=security", "Settings")]
+         ("/settings?tab=general", "Settings"), ("/settings?tab=security", "Settings"), ("/admin", "Admin")]
 problems = []
 
 
@@ -117,6 +117,17 @@ with sync_playwright() as p:
     expect(page.get_by_text("Settings saved.")).to_be_visible()
     page.reload()
     expect(page.get_by_label("Calendly link")).to_have_value(link)
+    expect(page.get_by_role("tab", name="Lead sources")).to_have_count(0)        # targets live in campaigns
+    page.goto(BASE + "/settings?tab=hunter")
+    expect(page).to_have_url(BASE + "/campaigns")
+
+    # admin panel: owner only, AI keys live here (not in Integrations)
+    page.goto(BASE + "/admin")
+    expect(page.get_by_role("heading", name="AI for all accounts")).to_be_visible()
+    expect(page.get_by_role("cell", name="You", exact=False).first).to_be_visible()
+    page.screenshot(path=str(OUT / "desktop-admin.png"), full_page=True)
+    page.goto(BASE + "/settings?tab=integrations")
+    expect(page.get_by_text("Writes emails, qualifies leads", exact=False)).to_have_count(0)
 
     page.goto(BASE + "/inbox")
     expect(page.get_by_text("Test Shopify Store").first).to_be_visible()

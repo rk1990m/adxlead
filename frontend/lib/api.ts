@@ -83,6 +83,7 @@ export type Me = {
   first_login: boolean;
   autopilot_paused: boolean | null;
   workspace: { name: string; kind: string } | null;
+  is_admin?: boolean;
 };
 
 export type Lead = {
