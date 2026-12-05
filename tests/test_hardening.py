@@ -167,4 +167,7 @@ def test_google_tag_manager_only_on_the_landing_page(client):
     app_page = client.get("/login").headers.get("Content-Security-Policy", "")
     api = client.get("/api/v1/auth/me").headers.get("Content-Security-Policy", "")
     assert "googletagmanager.com" in landing
+    assert "googletagmanager.com" in client.get("/pricing").headers.get("Content-Security-Policy", "")
+    assert "googletagmanager.com" in client.get("/solutions/b2b-outreach").headers.get("Content-Security-Policy", "")
+    assert "googletagmanager.com" not in client.get("/overview").headers.get("Content-Security-Policy", "")
     assert "googletagmanager.com" not in app_page and "googletagmanager.com" not in api

@@ -10,6 +10,8 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 BASE = "http://127.0.0.1:43199"
+SITE_PAGES = ["/features", "/pricing", "/agencies", "/safety", "/security", "/help", "/help/spf-dkim-dmarc", "/about", "/contact",
+              "/terms", "/acceptable-use", "/cookies", "/refunds", "/solutions/developers-it-services", "/solutions/b2b-outreach"]
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/adx-shots")
 OUT.mkdir(parents=True, exist_ok=True)
 PAGES = [("/overview", "Overview"), ("/today", "Today"), ("/hunter", "Lead Hunter"), ("/auditor", "Website Auditor"),
@@ -35,25 +37,39 @@ with sync_playwright() as p:
         page = ctx.new_page()
         watch(page, f"home-{vp}")
         page.goto(BASE + "/")
-        expect(page.get_by_role("heading", level=1)).to_contain_text("finds your next clients")
+        expect(page.get_by_role("heading", level=1)).to_contain_text("Your next clients")
+        page.get_by_role("radio", name="US dollars").click()
         expect(page.get_by_text("$149").first).to_be_visible()
+        page.get_by_role("radio", name="Indian rupees").click()
+        expect(page.get_by_text("₹5,999").first).to_be_visible()
         if page.evaluate("!(window.dataLayer || []).some(e => e && e.event === 'gtm.js')"):
             problems.append(f"home {vp}: Google Tag Manager didn't start")
-        page.get_by_role("tab", name="Proposal").click()
-        expect(page.get_by_text("Sent only after you press Send.")).to_be_visible()
         overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
         if overflow > 1:
             problems.append(f"home {vp}: page overflows horizontally by {overflow}px")
         page.screenshot(path=str(OUT / f"{vp}-home.png"), full_page=True)
+        # every public page loads, with one h1, no console errors and no sideways scroll
+        for path in SITE_PAGES:
+            page.goto(BASE + path)
+            if page.get_by_role("heading", level=1).count() != 1:
+                problems.append(f"site {vp} {path}: needs exactly one h1")
+            ov = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            if ov > 1:
+                problems.append(f"site {vp} {path}: overflows by {ov}px")
         if vp == "desktop":
-            page.get_by_role("button", name="Request Growth").click()
-            expect(page.get_by_label("Plan you're interested in")).to_have_value("growth")
+            page.goto(BASE + "/pricing")
+            page.get_by_role("link", name="Request Growth").click()
+            expect(page.get_by_label("Plan")).to_have_value("growth")
             page.get_by_label("Work email").fill("nope")
-            page.get_by_role("button", name="Request early access").click()
+            page.get_by_role("button", name="Request access").click()
             expect(page.get_by_text("Enter an email like")).to_be_visible()
             page.get_by_label("Work email").fill(f"e2e{int(time.time())}@agency.example")
-            page.get_by_role("button", name="Request early access").click()
-            expect(page.get_by_text("Request received")).to_be_visible()
+            page.get_by_role("button", name="Request access").click()
+            expect(page.get_by_text("Thanks, we have your request")).to_be_visible()
+            page.goto(BASE + "/")
+            page.get_by_role("button", name="Who it's for").click()
+            page.get_by_role("link", name="Web design agencies").first.click()
+            expect(page.get_by_role("heading", level=1)).to_contain_text("slow or broken website")
         ctx.close()
     for vp, size in (("desktop", {"width": 1440, "height": 900}), ("mobile", {"width": 390, "height": 844})):
         ctx = browser.new_context(viewport=size)

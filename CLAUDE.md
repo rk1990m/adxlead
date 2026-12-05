@@ -174,9 +174,16 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
 `tests/` · `deploy/` install script, systemd, cron, nginx · `config.example.yaml` · `.env.example`.
 
 ## Frontend rules
-- Google Tag Manager (GTM-WGBP4KCH, `components/landing/google-tag-manager.tsx`) runs on the public landing page
-  only (`/`, CSP `CSP_LANDING` in web/app.py). Never in the app, login, audit, proposal or unsubscribe pages;
-  landing links into the app are plain `<a>` (full page load) so GTM is not carried into the dashboard.
+- Public website = route group `app/(site)` (layout with header/footer, `components/site/*`; copy in
+  `components/site/content.ts`): home, features, solutions/[slug] (5 targets), pricing (USD + INR toggle, numbers
+  from `/public/plans`), agencies, safety, security, help + help/[slug] guides, about, contact (early-access form),
+  terms, acceptable-use, cookies, refunds; sitemap.ts/robots.ts. Light theme: paper #f5f6f8, airmail blue
+  `post`, postmark red `stamp` (sparingly), Schibsted Grotesk + Source Serif 4 for letters. No AI-template tells:
+  no eyebrow caps, no gradients/glass, no fake logos/testimonials/numbers, no icon-card grids, no arrows in links.
+  One animation moment (hero letter, CSS, reduced-motion safe). /privacy is the Flask page.
+- Google Tag Manager (GTM-WGBP4KCH, `components/landing/google-tag-manager.tsx`) runs on the public website pages
+  only (`web/app.py::_is_site_page` -> `CSP_LANDING`). Never in the app, login, audit, proposal or unsubscribe
+  pages; site links into the app are plain `<a>` (full page load) so GTM is not carried into the dashboard.
 - Every screen reads real data from `/api/v1`; no hardcoded numbers or demo data. Loading, error and empty states.
 - Writes send the `X-CSRF-Token` header (`lib/api.ts` does it). Proposals are only sent after a confirm dialog
   (`POST /deals/<id>/send {confirm:true}`), never in tests.

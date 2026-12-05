@@ -152,7 +152,7 @@ def headers(resp):
     resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
     resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
-    resp.headers.setdefault("Content-Security-Policy", CSP_LANDING if request.path in LANDING_PATHS else CSP)
+    resp.headers.setdefault("Content-Security-Policy", CSP_LANDING if _is_site_page(request.path) else CSP)
     # HSTS is sent by nginx (deploy/nginx.conf), so it is not added here twice
     if request.path.startswith(("/api/", "/classic/")) and resp.mimetype == "application/json":
         resp.headers.setdefault("Cache-Control", "no-store")
@@ -168,6 +168,14 @@ CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 
 # The public landing page alone also loads Google Tag Manager (and the Google tags it runs). The app, login,
 # audit, proposal and unsubscribe pages keep the strict policy above, so no lead data reaches Google.
 LANDING_PATHS = ("/", "/index.html")
+SITE_PREFIXES = ("/features", "/solutions", "/pricing", "/agencies", "/safety", "/security", "/help", "/about",
+                 "/contact", "/terms", "/acceptable-use", "/cookies", "/refunds")
+
+
+def _is_site_page(path):
+    """The public website's pages (GTM allowed). The app, login and lead-facing pages are not."""
+    return path in LANDING_PATHS or any(path == p or path.startswith(p + "/") or path == p + ".html" for p in SITE_PREFIXES)
+
 _GOOGLE = ("https://www.googletagmanager.com https://*.googletagmanager.com https://*.google-analytics.com "
            "https://*.analytics.google.com https://*.g.doubleclick.net https://www.googleadservices.com "
            "https://www.google.com https://*.google.co.in")

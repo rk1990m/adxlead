@@ -1,0 +1,148 @@
+"use client";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+import { ChevronDown, Menu, X } from "lucide-react";
+import { Logo } from "@/components/logo";
+import { cx } from "@/components/ui";
+import { SOLUTIONS } from "./content";
+
+const NAV = [
+  { href: "/features", label: "Product" },
+  { href: "/pricing", label: "Pricing" },
+  { href: "/agencies", label: "For agencies" },
+  { href: "/help", label: "Help" },
+];
+
+/** Primary button style for the public site (solid airmail blue). */
+export const btn = "inline-flex h-11 items-center justify-center rounded-lg bg-post px-5 text-[15px] font-medium text-white transition-colors duration-150 hover:bg-post-deep";
+export const btnGhost = "inline-flex h-11 items-center justify-center rounded-lg border border-line-strong bg-white px-5 text-[15px] font-medium text-ink transition-colors duration-150 hover:border-ink";
+
+export function SiteHeader() {
+  const path = usePathname();
+  const [open, setOpen] = useState(false);
+  const [sol, setSol] = useState(false);
+  const solRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { setOpen(false); setSol(false); }, [path]);
+  useEffect(() => {
+    const close = (e: MouseEvent) => { if (solRef.current && !solRef.current.contains(e.target as Node)) setSol(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setSol(false); setOpen(false); } };
+    document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+  }, []);
+  const active = (href: string) => path === href || path.startsWith(href + "/");
+
+  return (
+    <header className="sticky top-0 z-40 border-b border-line bg-paper/95">
+      <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 sm:px-8">
+        <Link href="/" className="flex items-center gap-2" aria-label="AdxLead home"><Logo color="var(--color-post)" /><span className="text-[17px] font-semibold tracking-[-0.01em]">AdxLead</span></Link>
+        <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
+          <Link href="/features" className={cx("rounded-md px-3 py-2 text-[15px] hover:text-post", active("/features") ? "text-post" : "text-ink")}>Product</Link>
+          <div ref={solRef} className="relative">
+            <button type="button" aria-expanded={sol} aria-controls="solutions-menu" onClick={() => setSol((v) => !v)}
+              className={cx("flex items-center gap-1 rounded-md px-3 py-2 text-[15px] hover:text-post", active("/solutions") ? "text-post" : "text-ink")}>
+              Who it&apos;s for <ChevronDown className={cx("size-4 transition-transform duration-150", sol && "rotate-180")} />
+            </button>
+            {sol && (
+              <div id="solutions-menu" className="absolute left-0 top-full mt-2 w-80 rounded-lg border border-line bg-white p-2 shadow-[0_8px_24px_rgba(20,23,28,0.08)]">
+                {SOLUTIONS.map((s) => (
+                  <Link key={s.slug} href={`/solutions/${s.slug}`} className="block rounded-md px-3 py-2.5 hover:bg-paper">
+                    <span className="block text-[15px] font-medium">{s.menu}</span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+          {NAV.slice(1).map((n) => (
+            <Link key={n.href} href={n.href} className={cx("rounded-md px-3 py-2 text-[15px] hover:text-post", active(n.href) ? "text-post" : "text-ink")}>{n.label}</Link>
+          ))}
+        </nav>
+        <div className="ml-auto hidden items-center gap-2 sm:flex">
+          <a href="/login" className="rounded-md px-3 py-2 text-[15px] hover:text-post">Log in</a>
+          <Link href="/contact" className="inline-flex h-10 items-center rounded-lg bg-post px-4 text-[15px] font-medium text-white transition-colors duration-150 hover:bg-post-deep">Request access</Link>
+        </div>
+        <button type="button" className="ml-auto rounded-md p-2 lg:hidden sm:ml-0" aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {open ? <X className="size-5" /> : <Menu className="size-5" />}
+        </button>
+      </div>
+      {open && (
+        <nav aria-label="Main" className="border-t border-line bg-white px-5 pb-6 pt-2 lg:hidden">
+          <Link href="/features" className="block border-b border-line py-3 text-[16px]">Product</Link>
+          <p className="pt-4 text-[14px] text-muted">Who it&apos;s for</p>
+          {SOLUTIONS.map((s) => <Link key={s.slug} href={`/solutions/${s.slug}`} className="block py-2 text-[16px]">{s.menu}</Link>)}
+          {NAV.slice(1).map((n) => <Link key={n.href} href={n.href} className="block border-t border-line py-3 text-[16px]">{n.label}</Link>)}
+          <div className="mt-4 flex gap-2">
+            <a href="/login" className={cx(btnGhost, "flex-1")}>Log in</a>
+            <Link href="/contact" className={cx(btn, "flex-1")}>Request access</Link>
+          </div>
+        </nav>
+      )}
+    </header>
+  );
+}
+
+export function SiteFooter() {
+  const cols: [string, [string, string][]][] = [
+    ["Product", [["/features", "How it works"], ["/pricing", "Pricing"], ["/agencies", "For agencies"], ["/safety", "Safety and control"], ["/security", "Security"]]],
+    ["Who it's for", SOLUTIONS.map((s) => [`/solutions/${s.slug}`, s.menu] as [string, string])],
+    ["Help", [["/help", "Help centre"], ...GUIDE_LINKS, ["/contact", "Contact"]]],
+    ["Company", [["/about", "About"], ["/terms", "Terms"], ["/privacy", "Privacy"], ["/acceptable-use", "Acceptable use"], ["/cookies", "Cookies"], ["/refunds", "Refunds"]]],
+  ];
+  return (
+    <footer className="border-t border-line bg-white">
+      <div className="mx-auto grid max-w-6xl gap-10 px-5 py-14 sm:px-8 md:grid-cols-[1.2fr_repeat(4,1fr)]">
+        <div>
+          <Link href="/" className="flex items-center gap-2"><Logo color="var(--color-post)" /><span className="text-[17px] font-semibold">AdxLead</span></Link>
+          <p className="mt-3 max-w-[30ch] text-[14px] text-muted">Finds your next clients, writes to them from your own mailbox and follows up until they pay.</p>
+        </div>
+        {cols.map(([title, links]) => (
+          <div key={title}>
+            <h2 className="text-[14px] font-semibold">{title}</h2>
+            <ul className="mt-3 space-y-2 text-[14px] text-muted">
+              {links.map(([href, label]) => (
+                <li key={href}>{href === "/privacy" || href === "/login"
+                  ? <a href={href} className="hover:text-ink">{label}</a>
+                  : <Link href={href} className="hover:text-ink">{label}</Link>}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+      <div className="border-t border-line">
+        <p className="mx-auto max-w-6xl px-5 py-5 text-[13px] text-muted sm:px-8">© {new Date().getFullYear()} AdxLead. Built in India, used for outreach to the US, the UK, Australia and beyond.</p>
+      </div>
+    </footer>
+  );
+}
+
+const GUIDE_LINKS: [string, string][] = [["/help/connect-a-mailbox", "Connect a mailbox"], ["/help/spf-dkim-dmarc", "SPF, DKIM, DMARC"]];
+
+/** Page intro used by every inner page: title, one paragraph, optional actions. Left aligned. */
+export function PageIntro({ title, children, actions }: { title: string; children?: React.ReactNode; actions?: React.ReactNode }) {
+  return (
+    <section className="border-b border-line">
+      <div className="mx-auto max-w-6xl px-5 pb-14 pt-16 sm:px-8 sm:pt-20">
+        <h1 className="max-w-[22ch] text-[2.5rem] sm:text-[3.25rem]">{title}</h1>
+        {children && <div className="mt-5 max-w-[62ch] text-[18px] text-muted">{children}</div>}
+        {actions && <div className="mt-8 flex flex-wrap gap-3">{actions}</div>}
+      </div>
+    </section>
+  );
+}
+
+export function CtaBand({ title = "See it work on your own buyers", text = "Tell us what you sell and who buys it. We'll set up your first campaign with you." }: { title?: string; text?: string }) {
+  return (
+    <section className="border-t border-line bg-white">
+      <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-16 sm:px-8 md:flex-row md:items-end md:justify-between">
+        <div>
+          <h2 className="max-w-[24ch] text-[2rem]">{title}</h2>
+          <p className="mt-3 max-w-[55ch] text-[17px] text-muted">{text}</p>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <Link href="/contact" className={btn}>Request access</Link>
+          <Link href="/pricing" className={btnGhost}>See pricing</Link>
+        </div>
+      </div>
+    </section>
+  );
+}

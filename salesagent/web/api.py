@@ -1804,6 +1804,7 @@ EMAIL_RE = __import__("re").compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[a-zA-Z]{2,24
 @bp.get("/public/plans")
 def public_plans():
     out = [{"id": str(p.get("id", "")), "name": str(p.get("name", "")), "price_usd": float(p.get("price_usd", 0)),
+            "price_inr": float(p.get("price_inr") or 0) or None, "limits": p.get("limits") or {},
             "for": str(p.get("for", "")), "features": [str(f) for f in p.get("features", [])][:12],
             "featured": bool(p.get("featured"))} for p in plans.all_plans(cfg())][:6]
     return jsonify(plans=out, status=(cfg().get("saas") or {}).get("status", "early_access"))
