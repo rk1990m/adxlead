@@ -9,7 +9,7 @@ import { SOLUTIONS } from "./content";
 import { TOOLS } from "./tools-list";
 
 const NAV = [
-  { href: "/features", label: "Product" },
+  { href: "/features", label: "Features" },
   { href: "/pricing", label: "Pricing" },
   { href: "/agencies", label: "For agencies" },
   { href: "/tools", label: "Free tools" },
@@ -39,7 +39,7 @@ export function SiteHeader() {
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 sm:px-8">
         <Link href="/" className="flex items-center gap-2" aria-label="AdxLead home"><Logo color="var(--color-post)" /><span className="text-[17px] font-semibold tracking-[-0.01em]">AdxLead</span></Link>
         <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
-          <Link href="/features" className={cx("rounded-md px-3 py-2 text-[15px] hover:text-lav-ink", active("/features") ? "text-lav-ink" : "text-ink")}>Product</Link>
+          <Link href="/features" className={cx("rounded-md px-3 py-2 text-[15px] hover:text-lav-ink", active("/features") ? "text-lav-ink" : "text-ink")}>Features</Link>
           <div ref={solRef} className="relative">
             <button type="button" aria-expanded={sol} aria-controls="solutions-menu" onClick={() => setSol((v) => !v)}
               className={cx("flex items-center gap-1 rounded-md px-3 py-2 text-[15px] hover:text-lav-ink", active("/solutions") ? "text-lav-ink" : "text-ink")}>
@@ -69,7 +69,7 @@ export function SiteHeader() {
       </div>
       {open && (
         <nav aria-label="Main" className="border-t border-line bg-white px-5 pb-6 pt-2 lg:hidden">
-          <Link href="/features" className="block border-b border-line py-3 text-[16px]">Product</Link>
+          <Link href="/features" className="block border-b border-line py-3 text-[16px]">Features</Link>
           <p className="pt-4 text-[14px] text-muted">Who it&apos;s for</p>
           {SOLUTIONS.map((s) => <Link key={s.slug} href={`/solutions/${s.slug}`} className="block py-2 text-[16px]">{s.menu}</Link>)}
           {NAV.slice(1).map((n) => <Link key={n.href} href={n.href} className="block border-t border-line py-3 text-[16px]">{n.label}</Link>)}
@@ -85,7 +85,7 @@ export function SiteHeader() {
 
 export function SiteFooter() {
   const cols: [string, [string, string][]][] = [
-    ["Product", [["/features", "How it works"], ["/pricing", "Pricing"], ["/agencies", "For agencies"], ["/safety", "Safety and control"], ["/security", "Security"]]],
+    ["Product", [["/features", "Features"], ["/pricing", "Pricing"], ["/agencies", "For agencies"], ["/safety", "Safety and control"], ["/security", "Security"]]],
     ["Who it's for", SOLUTIONS.map((s) => [`/solutions/${s.slug}`, s.menu] as [string, string])],
     ["Free tools", [...TOOLS.map((t) => [`/tools/${t.slug}`, t.menu] as [string, string]), ["/tools", "All tools"]]],
     ["Help", [["/help", "Help centre"], ...GUIDE_LINKS, ["/contact", "Contact"]]],
