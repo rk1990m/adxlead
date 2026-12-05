@@ -40,7 +40,7 @@ ENV_FIELDS = [
     ("SLACK_WEBHOOK_URL", "Slack webhook (optional)", "Alerts also go to Slack", True, "Alerts"),
     ("RAZORPAY_KEY_ID", "Razorpay Key ID", "The same key Cloudesk Work uses (rzp_live_...)", False, "Payments"),
     ("RAZORPAY_KEY_SECRET", "Razorpay Key Secret", "Never regenerate it in Razorpay - that breaks the Cloudesk Work checkout", True, "Payments"),
-    ("PUBLIC_BASE_URL", "Public address", "https://adxlead.com - audit reports and proposals are shared from here", False, "Website"),
+    ("PUBLIC_BASE_URL", "Public address", "Your own link address, e.g. https://link.yourbusiness.com. Unsubscribe, report, proposal and payment links in your emails use it. Point it to this app in your DNS first, or the links break.", False, "Website"),
     ("GOOGLE_PLACES_API_KEY", "Google Places API key (optional)", "Only used if the free Google Maps scraper is unavailable", True, "Optional"),
     ("PAGESPEED_API_KEY", "PageSpeed API key (optional)", "Adds Google speed scores to audits", True, "Optional"),
 ]
