@@ -82,6 +82,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   pipeline cards; failures and cancellations email the owner. `deals.tick` polling stays as a fallback.
 - Campaign results: `GET /campaigns/<id>/results` (sent, replied, following up, no reply, unsubscribed, bounced,
   recovered, waiting) and the page `/campaigns/results?id=`.
+- Link domain: `PUBLIC_BASE_URL` is the user's own link domain (e.g. link.trycloudeskwork.com, A record to the
+  server; Settings, Integrations, Website shows the record and checks it via `GET /settings/link-dns`).
+  `deploy/add-link-domain.sh <domain>` installs `deploy/nginx-links.conf` (only /audit, /proposal, /pay, /u,
+  /webhooks, /privacy - never the dashboard) + certbot. Owner alert links use `DASHBOARD_URL`.
 - Backups: `python -m salesagent backup` (no migrations), nightly in cron, and `deploy/update.sh` copies the DB
   before new code is installed.
 - AI providers (`llm.py`): Claude, OpenAI, Gemini, OpenRouter. Order from Settings `AI_PROVIDERS`; a provider

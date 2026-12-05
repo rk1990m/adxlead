@@ -32,5 +32,6 @@ def owner(subject, body, cfg=None, mail_sender=None):
 
 
 def dashboard_link(path=""):
-    base = env("PUBLIC_BASE_URL").rstrip("/")
+    # the owner's dashboard; PUBLIC_BASE_URL may be the user's link domain, which serves only public pages
+    base = (env("DASHBOARD_URL") or env("PUBLIC_BASE_URL")).rstrip("/")
     return f"{base}{path}" if base else path
