@@ -20,15 +20,40 @@ const NAV = [
 export const btn = "inline-flex h-11 items-center justify-center rounded-lg bg-post px-5 text-[15px] font-medium text-white transition-colors duration-150 hover:bg-post-deep";
 export const btnGhost = "inline-flex h-11 items-center justify-center rounded-lg border border-line-strong bg-white px-5 text-[15px] font-medium text-ink transition-colors duration-150 hover:border-ink";
 
+/** A header menu that opens a short list of links (click to open; Escape or a click outside closes it). */
+function Dropdown({ id, label, active, open, onToggle, items }: {
+  id: string; label: string; active: boolean; open: boolean; onToggle: () => void;
+  items: { href: string; title: string; note?: string }[];
+}) {
+  return (
+    <div className="relative">
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle}
+        className={cx("flex items-center gap-1 rounded-md px-3 py-2 text-[15px] hover:text-lav-ink", active ? "text-lav-ink" : "text-ink")}>
+        {label} <ChevronDown className={cx("size-4 transition-transform duration-150", open && "rotate-180")} />
+      </button>
+      {open && (
+        <div id={id} className="absolute left-0 top-full mt-2 w-80 rounded-lg border border-line bg-white p-2 shadow-[0_8px_24px_rgba(20,23,28,0.08)]">
+          {items.map((i) => (
+            <Link key={i.href} href={i.href} className="block rounded-md px-3 py-2.5 hover:bg-paper">
+              <span className="block text-[15px] font-medium">{i.title}</span>
+              {i.note && <span className="mt-0.5 block text-[13px] leading-snug text-muted">{i.note}</span>}
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SiteHeader() {
   const path = usePathname();
   const [open, setOpen] = useState(false);
-  const [sol, setSol] = useState(false);
-  const solRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { setOpen(false); setSol(false); }, [path]);
+  const [menu, setMenu] = useState<"solutions" | "tools" | null>(null);
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => { setOpen(false); setMenu(null); }, [path]);
   useEffect(() => {
-    const close = (e: MouseEvent) => { if (solRef.current && !solRef.current.contains(e.target as Node)) setSol(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setSol(false); setOpen(false); } };
+    const close = (e: MouseEvent) => { if (navRef.current && !navRef.current.contains(e.target as Node)) setMenu(null); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setMenu(null); setOpen(false); } };
     document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
   }, []);
@@ -38,24 +63,16 @@ export function SiteHeader() {
     <header className="sticky top-0 z-40 border-b border-line bg-paper/95">
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 sm:px-8">
         <Link href="/" className="flex items-center gap-2" aria-label="AdxLead home"><Logo color="var(--color-post)" /><span className="text-[17px] font-semibold tracking-[-0.01em]">AdxLead</span></Link>
-        <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
+        <nav ref={navRef} aria-label="Main" className="hidden items-center gap-1 lg:flex">
           <Link href="/features" className={cx("rounded-md px-3 py-2 text-[15px] hover:text-lav-ink", active("/features") ? "text-lav-ink" : "text-ink")}>Features</Link>
-          <div ref={solRef} className="relative">
-            <button type="button" aria-expanded={sol} aria-controls="solutions-menu" onClick={() => setSol((v) => !v)}
-              className={cx("flex items-center gap-1 rounded-md px-3 py-2 text-[15px] hover:text-lav-ink", active("/solutions") ? "text-lav-ink" : "text-ink")}>
-              Who it&apos;s for <ChevronDown className={cx("size-4 transition-transform duration-150", sol && "rotate-180")} />
-            </button>
-            {sol && (
-              <div id="solutions-menu" className="absolute left-0 top-full mt-2 w-80 rounded-lg border border-line bg-white p-2 shadow-[0_8px_24px_rgba(20,23,28,0.08)]">
-                {SOLUTIONS.map((s) => (
-                  <Link key={s.slug} href={`/solutions/${s.slug}`} className="block rounded-md px-3 py-2.5 hover:bg-paper">
-                    <span className="block text-[15px] font-medium">{s.menu}</span>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </div>
-          {NAV.slice(1).map((n) => (
+          <Dropdown id="solutions-menu" label="Who it's for" active={active("/solutions")} open={menu === "solutions"}
+            onToggle={() => setMenu((m) => (m === "solutions" ? null : "solutions"))}
+            items={SOLUTIONS.map((s) => ({ href: `/solutions/${s.slug}`, title: s.menu }))} />
+          {NAV.slice(1).map((n) => n.href === "/tools" ? (
+            <Dropdown key={n.href} id="tools-menu" label={n.label} active={active("/tools")} open={menu === "tools"}
+              onToggle={() => setMenu((m) => (m === "tools" ? null : "tools"))}
+              items={[...TOOLS.map((t) => ({ href: `/tools/${t.slug}`, title: t.menu, note: t.summary })), { href: "/tools", title: "All free tools" }]} />
+          ) : (
             <Link key={n.href} href={n.href} className={cx("rounded-md px-3 py-2 text-[15px] hover:text-lav-ink", active(n.href) ? "text-lav-ink" : "text-ink")}>{n.label}</Link>
           ))}
         </nav>
@@ -72,7 +89,13 @@ export function SiteHeader() {
           <Link href="/features" className="block border-b border-line py-3 text-[16px]">Features</Link>
           <p className="pt-4 text-[14px] text-muted">Who it&apos;s for</p>
           {SOLUTIONS.map((s) => <Link key={s.slug} href={`/solutions/${s.slug}`} className="block py-2 text-[16px]">{s.menu}</Link>)}
-          {NAV.slice(1).map((n) => <Link key={n.href} href={n.href} className="block border-t border-line py-3 text-[16px]">{n.label}</Link>)}
+          {NAV.slice(1).map((n) => n.href === "/tools" ? (
+            <div key={n.href} className="border-t border-line">
+              <p className="pt-4 text-[14px] text-muted">{n.label}</p>
+              {TOOLS.map((t) => <Link key={t.slug} href={`/tools/${t.slug}`} className="block py-2 text-[16px]">{t.menu}</Link>)}
+              <Link href="/tools" className="block pb-3 pt-2 text-[16px]">All free tools</Link>
+            </div>
+          ) : <Link key={n.href} href={n.href} className="block border-t border-line py-3 text-[16px]">{n.label}</Link>)}
           <div className="mt-4 flex gap-2">
             <a href="/login" className={cx(btnGhost, "flex-1")}>Log in</a>
             <Link href="/contact" className={cx(btn, "flex-1")}>Request access</Link>
