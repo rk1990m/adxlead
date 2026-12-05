@@ -87,7 +87,7 @@ function LeadView() {
             {["ready", "interested", "meeting_booked", "won", "nurture", "lost", "disqualified", "unsubscribed"].filter((s) => s !== lead.status)
               .map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
           </Select>
-          {lead.email && bulkQ.data?.ready && ["replied", "interested", "meeting_booked", "proposal_sent", "won"].includes(lead.status) &&
+          {lead.email && bulkQ.data?.ready && inbound.length > 0 && !["unsubscribed", "bounced"].includes(lead.status) &&
             <Button loading={toBulk.isPending} onClick={async () => {
               const svc = bulkQ.data?.provider === "brevo" ? "Brevo" : "Mailchimp";
               if (await confirm({ title: `Add ${lead.email} to your ${svc} list?`, body: `Only if this person agreed to get your newsletters or offers, for example they asked for it or replied yes. They can unsubscribe in ${svc} at any time.`, confirm: "They agreed, add them" })) toBulk.mutate();

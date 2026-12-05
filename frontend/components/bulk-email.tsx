@@ -128,13 +128,13 @@ export function BulkEmailTab({ keys }: { keys: KeyField[] }) {
       </Step>}
 
       {s.ready && <Step n={4} title="Choose who is added" done
-        help="Only people who know you and may hear from you. Cold leads are never added: sending newsletters to them is spam, and Mailchimp and Brevo close accounts for it.">
+        help="Only leads who replied to you can be added. Leads this app found, and that haven't written back, can never join: sending them newsletters is spam, and Mailchimp and Brevo close accounts for it.">
         <div className="max-w-2xl space-y-4 text-[13px]">
           <div className="flex items-start gap-3">
             <Switch label="Add new clients automatically" checked={s.sync_clients} onChange={(v) => save.mutate({ BULK_SYNC_CLIENTS: v ? "on" : "" })} />
             <div>
               <p className="font-medium">Add new clients automatically</p>
-              <p className="text-muted">When a deal is won, the client joins your list within 15 minutes.</p>
+              <p className="text-muted">When a deal is won with a client who replied to you, they join your list within 15 minutes.</p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -142,8 +142,8 @@ export function BulkEmailTab({ keys }: { keys: KeyField[] }) {
             <span className="text-muted">{s.waiting_clients ? `${s.waiting_clients} client${s.waiting_clients === 1 ? "" : "s"} not on the list yet.` : "Every client is on the list."}</span>
           </div>
           <div>
-            <p className="font-medium">Someone else who agreed</p>
-            <p className="text-muted">Open the lead and press Add to bulk email list. You confirm that they agreed to get your emails, for example they asked for your newsletter or replied yes.</p>
+            <p className="font-medium">A lead who replied and agreed</p>
+            <p className="text-muted">Open the lead and press Add to bulk email list. The button shows only on leads who replied. You confirm that they agreed to get your emails, for example they asked for your newsletter or said yes.</p>
           </div>
           <div>
             <p className="font-medium">Your own subscribers</p>
@@ -162,7 +162,7 @@ export function BulkEmailTab({ keys }: { keys: KeyField[] }) {
           <li>Anyone who unsubscribes from your emails here is unsubscribed in {INFO[s.provider as Provider].name} too.</li>
           <li>Anyone who unsubscribed in {INFO[s.provider as Provider].name} keeps that choice: this app never subscribes them again.</li>
           <li>A data request (erase) deletes the person from your list there as well.</li>
-          <li>Unsubscribed and bounced addresses are never added.</li>
+          <li>Leads who never replied, and unsubscribed or bounced addresses, are never added.</li>
         </ul>
         {s.recent.length > 0 && (
           <ul className="divide-y divide-line rounded-[var(--radius-control)] border border-line text-[13px]">

@@ -90,7 +90,8 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   or Brevo (keys encrypted via settings_store, group "Bulk email"; only <dc>.api.mailchimp.com and api.brevo.com).
   AdxLead never sends bulk email - it adds people to the chosen list: won clients (auto when `BULK_SYNC_CLIENTS`
   is on, run from `work`, or "Add clients now") and leads the user confirms agreed (`POST /leads/<id>/bulk
-  {confirm:true}`). Cold leads, unsubscribed, bounced and erased addresses are never added; unsubscribing here
+  {confirm:true}`). Only leads who replied (inbound message) or paid (`bulk.replied`) - never leads we only found;
+  unsubscribed, bounced and erased addresses are never added; unsubscribing here
   unsubscribes there, erase deletes there. Table `bulk_contacts`.
 - Backups: `python -m salesagent backup` (no migrations), nightly in cron, and `deploy/update.sh` copies the DB
   before new code is installed.

@@ -4,7 +4,7 @@ Cold emails go from the user's mailboxes, one by one (mailer.py). Newsletters to
 bulk email service built for that. AdxLead never sends bulk email itself: it only adds contacts to the list the
 user picked, and the user sends the newsletter in Mailchimp or Brevo.
 
-Who is added:
+Who is added - only leads who replied (an inbound message) or paid, never leads we only found:
 - clients (deal won), when the user turns that on (BULK_SYNC_CLIENTS), and
 - a lead the user adds by hand after confirming the person agreed to get emails.
 Never: unsubscribed, bounced or erased addresses. When someone unsubscribes or is erased here, they are
@@ -138,6 +138,15 @@ def _first_name(lead):
     return name.split()[0][:40] if name else ""
 
 
+REPLIED = ("EXISTS (SELECT 1 FROM messages m WHERE m.lead_id=l.id AND m.kind='inbound') OR "
+           "EXISTS (SELECT 1 FROM deals d WHERE d.lead_id=l.id AND d.status='paid')")
+
+
+def replied(conn, lead):
+    """Only people who wrote back (or paid) may join a bulk list - never leads we only found and cold-emailed."""
+    return bool(conn.execute(f"SELECT 1 FROM leads l WHERE l.id=? AND ({REPLIED})", (lead["id"],)).fetchone())
+
+
 def add_lead(conn, lead, reason):
     """Add one lead to the bulk list. reason: 'client' (deal won) or 'agreed' (the user confirmed consent)."""
     if not ready():
@@ -145,6 +154,8 @@ def add_lead(conn, lead, reason):
     email = (lead["email"] or "").strip().lower()
     if "@" not in email:
         raise BulkError("This lead has no email address.")
+    if not replied(conn, lead):
+        raise BulkError("Only leads who replied to you can join your bulk email list. Leads you found and haven't heard from can't.")
     account = db.account_of(conn, lead)
     if db.is_suppressed(conn, email, account):
         raise BulkError("This person unsubscribed or the address bounced, so they are never added.")
@@ -177,7 +188,7 @@ def sync_clients(conn, force=False):
         return 0
     p, lid = provider(), list_id()
     rows = conn.execute(
-        "SELECT l.* FROM leads l WHERE l.status='won' AND l.email IS NOT NULL AND l.email != '' AND NOT EXISTS ("
+        f"SELECT l.* FROM leads l WHERE l.status='won' AND ({REPLIED}) AND l.email IS NOT NULL AND l.email != '' AND NOT EXISTS ("
         "SELECT 1 FROM bulk_contacts b WHERE b.email=lower(l.email) AND b.provider=? AND b.list_id=? AND b.status IN ('added','removed'))",
         (p, lid)).fetchall()
     n = 0
@@ -228,7 +239,7 @@ def status(conn):
         "added": one("SELECT COUNT(*) FROM bulk_contacts WHERE status='added' AND provider=? AND list_id=?", p, lid),
         "removed": one("SELECT COUNT(*) FROM bulk_contacts WHERE status='removed' AND provider=? AND list_id=?", p, lid),
         "failed": one("SELECT COUNT(*) FROM bulk_contacts WHERE status='failed' AND provider=? AND list_id=?", p, lid),
-        "waiting_clients": one("SELECT COUNT(*) FROM leads l WHERE l.status='won' AND l.email IS NOT NULL AND l.email != '' AND NOT EXISTS ("
+        "waiting_clients": one(f"SELECT COUNT(*) FROM leads l WHERE l.status='won' AND ({REPLIED}) AND l.email IS NOT NULL AND l.email != '' AND NOT EXISTS ("
                                "SELECT 1 FROM bulk_contacts b WHERE b.email=lower(l.email) AND b.provider=? AND b.list_id=? AND b.status IN ('added','removed'))", p, lid),
         "recent": [dict(r) for r in conn.execute(
             "SELECT email, reason, status, error, updated_at FROM bulk_contacts ORDER BY updated_at DESC LIMIT 10").fetchall()],

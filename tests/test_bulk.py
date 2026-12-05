@@ -40,6 +40,9 @@ def test_lists_and_add_lead_with_consent(a, mc):
     c = webapp.conn()
     lid = seed(c, status="replied")
     assert a.post(f"/leads/{lid}/bulk", {}).status_code == 400                      # needs the consent confirm
+    r = a.post(f"/leads/{lid}/bulk", {"confirm": True})
+    assert r.status_code == 400 and "replied" in r.get_json()["message"]            # found, never wrote back: no
+    db.add_message(c, lid, "inbound", "Re: hi", "Sounds good", status="received")
     put = responses.put(f"{MC}/lists/aud42/members/" + bulk._hash("mike@acme.example"), json={"id": "x"})
     responses.post(f"{MC}/lists/aud42/members/" + bulk._hash("mike@acme.example") + "/tags", status=204)
     r = a.post(f"/leads/{lid}/bulk", {"confirm": True})
@@ -54,6 +57,8 @@ def test_unsubscribed_never_added_and_unsubscribe_reaches_the_list(a, mc):
     from salesagent.web import app as webapp
     c = webapp.conn()
     lid = seed(c, status="won")
+    assert a.post("/bulk/sync", {}).get_json()["added"] == 0                       # marked won but never replied
+    db.add_message(c, lid, "inbound", "Re: hi", "Yes", status="received")
     h = bulk._hash("mike@acme.example")
     responses.put(f"{MC}/lists/aud42/members/{h}", json={"id": "x"})
     responses.post(f"{MC}/lists/aud42/members/{h}/tags", status=204)
@@ -79,7 +84,7 @@ def test_brevo_add(a, monkeypatch):
     monkeypatch.setenv("BREVO_LIST_ID", "3")
     monkeypatch.setenv("BULK_SYNC_CLIENTS", "on")
     c = webapp.conn()
-    seed(c, status="won")
+    db.add_message(c, seed(c, status="won"), "inbound", "Re: hi", "Yes", status="received")
     add = responses.post("https://api.brevo.com/v3/contacts", status=201, json={"id": 1})
     assert bulk.sync_clients(c) == 1
     body = json.loads(add.calls[0].request.body)
