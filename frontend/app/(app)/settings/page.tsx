@@ -8,6 +8,7 @@ import { Badge, Button, ErrorState, Field, Input, PageHeader, Panel, PasswordInp
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { useAuth } from "@/components/providers";
 import { MailboxDialog } from "@/components/mailbox-dialog";
+import { MailboxHealth } from "@/components/mailbox-health";
 import type { Mailbox } from "@/lib/campaigns";
 
 type KeyField = { name: string; label: string; help: string; secret: boolean; group: string; value: string | null; is_set: boolean; masked: string | null; unreadable: boolean };
@@ -163,6 +164,8 @@ function MailboxesTab() {
   const q = useQuery({ queryKey: ["mailboxes"], queryFn: () => api.get<{ items: Mailbox[] }>("/mailboxes") });
   const inv = () => { qc.invalidateQueries({ queryKey: ["mailboxes"] }); qc.invalidateQueries({ queryKey: ["campaigns"] }); };
   const test = useMutation({ mutationFn: (id: number) => api.post<{ message: string }>(`/mailboxes/${id}/test`), onSuccess: (r) => toast.success(r.message), onError: toast.error });
+  const recheck = useMutation({ mutationFn: (id: number) => api.post<{ mailbox: Mailbox }>(`/mailboxes/${id}/check`),
+    onSuccess: (r) => { toast.success(r.mailbox.health?.summary || "Checked."); inv(); }, onError: toast.error });
   const toggle = useMutation({ mutationFn: (m: Mailbox) => api.patch(`/mailboxes/${m.id}`, { status: m.status === "active" ? "paused" : "active" }), onSuccess: inv, onError: toast.error });
   const del = useMutation({ mutationFn: (id: number) => api.del(`/mailboxes/${id}`), onSuccess: () => { toast.success("Mailbox removed."); inv(); }, onError: toast.error });
   if (q.error) return <ErrorState error={q.error} retry={q.refetch} />;
@@ -176,7 +179,7 @@ function MailboxesTab() {
       <Panel pad={false}>
         <ul className="divide-y divide-line">
           {q.data.items.map((m, n) => (
-            <li key={m.id} className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-center">
+            <li key={m.id} className="flex flex-col gap-3 px-4 py-3 md:flex-row md:items-start">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2 text-[14px] font-medium">
                   <span className="num text-faint">#{n + 1}</span>{m.label}
@@ -186,10 +189,13 @@ function MailboxesTab() {
                   {m.status === "paused" && <Badge tone="bg-amber-tint text-amber">Paused</Badge>}
                 </div>
                 <div className="text-[12.5px] text-muted">{m.address || "No address yet"}{m.campaigns.length ? ` · used by ${m.campaigns.map((c) => c.name).join(", ")}` : " · not used by a campaign"}</div>
+                {m.address && <MailboxHealth m={m} />}
               </div>
               <span className="num shrink-0 text-[13px] text-muted">Today {m.sent_today} of {m.cap_today}</span>
               <div className="flex shrink-0 flex-wrap gap-1.5">
+                {m.address && <Button size="sm" loading={recheck.isPending && recheck.variables === m.id} onClick={() => recheck.mutate(m.id)}>Check DNS</Button>}
                 {m.configured && <Button size="sm" loading={test.isPending && test.variables === m.id} onClick={() => test.mutate(m.id)}>{m.is_main ? "Send test email" : "Test sign-in"}</Button>}
+                {m.is_main && m.status === "paused" && <Button size="sm" variant="ghost" onClick={() => toggle.mutate(m)}>Resume</Button>}
                 {m.is_main ? <Button size="sm" variant="ghost" onClick={() => router.replace("/settings?tab=integrations")}>Edit in Integrations</Button> : <>
                   <Button size="sm" variant="ghost" onClick={() => { setEditing(m); setOpen(true); }}>Edit</Button>
                   <Button size="sm" variant="ghost" onClick={() => toggle.mutate(m)}>{m.status === "active" ? "Pause" : "Resume"}</Button>

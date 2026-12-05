@@ -44,6 +44,20 @@ def fake_mx(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def fake_txt(monkeypatch):
+    """No real DNS: every domain has SPF, DMARC and a Google DKIM record unless a test says otherwise."""
+    from salesagent import deliverability
+
+    def txt(name):
+        if name.startswith("_dmarc."):
+            return ["v=DMARC1; p=none"]
+        if "._domainkey." in name:
+            return ["v=DKIM1; k=rsa; p=MIGf"] if name.startswith("google.") else []
+        return ["v=spf1 include:_spf.google.com ~all"]
+    monkeypatch.setattr(deliverability, "_txt", txt)
+
+
+@pytest.fixture(autouse=True)
 def fake_dns(monkeypatch):
     """Tests never do real DNS: every hostname resolves to a public test address."""
     from salesagent import net

@@ -8,7 +8,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from . import crypto, db
+from . import crypto, db, deliverability, notify
 from .config import env
 from .schedule import parse
 
@@ -95,9 +95,12 @@ def sent_today(conn, row, now=None):
 
 
 def daily_cap(conn, row, cfg, now=None):
-    """The mailbox's limit (or the Settings limit), grown slowly during warm-up."""
+    """The mailbox's limit (or the Settings limit), grown slowly during warm-up, and held to
+    deliverability.LIMITED_CAP while its domain fails SPF or DMARC."""
     scfg = cfg.get("sending", {})
     limit = int(row["daily_limit"] or scfg.get("daily_limit", 40)) if not row["is_main"] else int(scfg.get("daily_limit", 40))
+    if (health(row) or {}).get("limited"):
+        limit = min(limit, deliverability.LIMITED_CAP)
     w = scfg.get("warmup") or {}
     if not w:
         return limit
@@ -116,3 +119,75 @@ def used_by(conn, mid):
         if mid in ids or (not ids and get(conn, mid) and get(conn, mid)["is_main"]):
             out.append({"id": c["id"], "name": c["name"]})
     return out
+
+
+# ---------------------------------------------------------------- deliverability: DNS health and bounces
+BOUNCE_MIN_SENT = 20       # judge a mailbox only after this many cold emails in the window
+BOUNCE_MAX_RATE = 0.05     # pause above 5% bounces
+BOUNCE_DAYS = 7
+
+
+def health(row):
+    try:
+        return json.loads(row["health"]) if row is not None and "health" in row.keys() and row["health"] else None
+    except (TypeError, ValueError):
+        return None
+
+
+def smtp_host(row):
+    return env("SMTP_HOST") if row["is_main"] else (row["smtp_host"] or "")
+
+
+def check(conn, row, lookup=None):
+    """Check the mailbox's domain now and save the result."""
+    addr = address(row) or ""
+    result = deliverability.check_domain(addr.split("@")[-1] if "@" in addr else "", smtp_host(row), lookup=lookup)
+    conn.execute("UPDATE mailboxes SET health=? WHERE id=?", (json.dumps(result), row["id"]))
+    conn.commit()
+    return result
+
+
+def check_stale(conn, hours=24, lookup=None):
+    """Re-check mailboxes not checked in the last `hours` (run from `work`)."""
+    n = 0
+    for row in all_mailboxes(conn):
+        h = health(row)
+        if h and h.get("checked_at") and h.get("level") != "unknown" and \
+                (datetime.now(timezone.utc) - parse(h["checked_at"])).total_seconds() < hours * 3600:
+            continue
+        check(conn, row, lookup)
+        n += 1
+    return n
+
+
+def bounce_stats(conn, row, now=None, days=BOUNCE_DAYS):
+    """(cold emails sent, bounces) for this mailbox over the last `days`."""
+    from datetime import timedelta
+    since = ((now or datetime.now(timezone.utc)) - timedelta(days=days)).isoformat(timespec="seconds")
+    cond, p = _match(row)
+    sent = conn.execute(f"SELECT COUNT(*) FROM messages WHERE status='sent' AND kind IN ('first','followup','nurture') "
+                        f"AND sent_at >= ? AND {cond}", (since, *p)).fetchone()[0]
+    lead_cond = "(l.mailbox_id=? OR l.mailbox_id IS NULL)" if row["is_main"] else "l.mailbox_id=?"
+    bounced = conn.execute(f"SELECT COUNT(DISTINCT e.lead_id) FROM events e JOIN leads l ON l.id=e.lead_id "
+                           f"WHERE e.type='status:bounced' AND e.created_at >= ? AND {lead_cond}", (since, row["id"])).fetchone()[0]
+    return sent, bounced
+
+
+def auto_pause(conn, cfg, now=None):
+    """Pause any mailbox bouncing more than BOUNCE_MAX_RATE of its recent cold emails, and tell the owner."""
+    paused = []
+    for row in all_mailboxes(conn):
+        if row["status"] != "active":
+            continue
+        sent, bounced = bounce_stats(conn, row, now)
+        if sent >= BOUNCE_MIN_SENT and bounced / sent > BOUNCE_MAX_RATE:
+            reason = f"{bounced} of {sent} cold emails bounced in {BOUNCE_DAYS} days ({bounced / sent:.0%})"
+            conn.execute("UPDATE mailboxes SET status='paused', pause_reason=?, updated_at=? WHERE id=?", (reason, db.now(), row["id"]))
+            conn.commit()
+            db.log_event(conn, None, "mailbox_auto_paused", f"{address(row)}: {reason}")
+            notify.owner(f"Mailbox paused: {address(row)}",
+                         f"Cold emails from {address(row)} stopped because {reason}. High bounces hurt your domain.\n"
+                         "Clean the lead list (or check the audit's email finder), then resume the mailbox in Settings, Mailboxes. "
+                         "Replies and proposals still go out.", cfg)
+            paused.append(row["id"])
+    return paused

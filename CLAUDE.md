@@ -45,6 +45,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 - Mailboxes (`mailboxes.py`): #1 main = Settings; more are shared by all campaigns. A campaign uses one or more;
   cold emails rotate within each mailbox's daily limit and warm-up; a lead keeps the mailbox that first wrote
   to it (`leads.mailbox_id`). Closer reads every active mailbox.
+- Deliverability (`deliverability.py`, `mailboxes.check/auto_pause`, run from `work`): DNS (SPF, DKIM by common
+  selectors, DMARC, MX) checked daily per mailbox domain; failing SPF or DMARC (or a free gmail.com-type address)
+  holds that mailbox to 10 cold emails/day. Bounces > 5% of >= 20 cold emails in 7 days auto-pause the mailbox
+  and alert the owner. Tests stub DNS in conftest (`fake_txt`).
 - `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,
   pages fetched with `net.fetch_page`); AI target suggestions; price file parsing. Nothing is saved there.
 

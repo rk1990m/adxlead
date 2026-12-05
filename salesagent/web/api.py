@@ -7,6 +7,7 @@ multipart for uploads). Data always comes from the database - nothing here is mo
 import csv
 import io
 import json
+import logging
 import secrets
 import threading
 import time
@@ -21,6 +22,7 @@ from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
 
+log = logging.getLogger(__name__)
 bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
 # Pipeline columns in the app (stage -> lead statuses shown there)
@@ -1182,7 +1184,9 @@ def _mailbox_out(row):
             "status": row["status"], "configured": bool(env("SMTP_HOST") and env("SMTP_USER")) if main else bool(row["smtp_host"] and row["smtp_password"]),
             "password_set": bool(row["smtp_password"]), "password_unreadable": bool(row["smtp_password"]) and _unreadable(row["smtp_password"]),
             "sent_today": mailboxes.sent_today(c, row), "cap_today": mailboxes.daily_cap(c, row, cfg()),
-            "campaigns": mailboxes.used_by(c, row["id"])}
+            "campaigns": mailboxes.used_by(c, row["id"]), "health": mailboxes.health(row),
+            "pause_reason": row["pause_reason"] or "", "bounces": dict(zip(("sent", "bounced"), mailboxes.bounce_stats(c, row))),
+            "bounce_limit": {"rate": mailboxes.BOUNCE_MAX_RATE, "min_sent": mailboxes.BOUNCE_MIN_SENT, "days": mailboxes.BOUNCE_DAYS}}
 
 
 def _campaign_out(camp, with_stats=False):
@@ -1419,7 +1423,24 @@ def mailbox_create():
                     (*m.values(), db.now(), db.now())).lastrowid
     c.commit()
     db.log_event(c, None, "mailbox_added", m["smtp_user"])
+    _safe_check(c, mid)
     return jsonify(mailbox=_mailbox_out(mailboxes.get(c, mid))), 201
+
+
+def _safe_check(c, mid):
+    try:
+        mailboxes.check(c, mailboxes.get(c, mid))
+    except Exception as exc:   # DNS trouble must never block saving a mailbox
+        log.warning("Deliverability check failed for mailbox %s: %s", mid, exc)
+
+
+@bp.post("/mailboxes/<int:mid>/check")
+@api_login_required
+def mailbox_check(mid):
+    c = conn()
+    row = mailboxes.get(c, mid) or abort(404)
+    mailboxes.check(c, row)
+    return jsonify(mailbox=_mailbox_out(mailboxes.get(c, mid)))
 
 
 @bp.patch("/mailboxes/<int:mid>")
@@ -1428,6 +1449,12 @@ def mailbox_update(mid):
     c = conn()
     row = mailboxes.get(c, mid) or abort(404)
     d = body()
+    if row["is_main"] and "status" in d and len(d) == 1:
+        if d["status"] not in ("active", "paused"):
+            return jsonify(error="bad_request"), 400
+        c.execute("UPDATE mailboxes SET status=?, pause_reason=NULL, updated_at=? WHERE id=?", (d["status"], db.now(), mid))
+        c.commit()
+        return jsonify(mailbox=_mailbox_out(mailboxes.get(c, mid)))
     if row["is_main"]:
         if "label" in d:
             c.execute("UPDATE mailboxes SET label=?, updated_at=? WHERE id=?", (str(d["label"]).strip()[:80] or "Main mailbox", db.now(), mid))
@@ -1436,13 +1463,15 @@ def mailbox_update(mid):
     if "status" in d and len(d) == 1:
         if d["status"] not in ("active", "paused"):
             return jsonify(error="bad_request"), 400
-        c.execute("UPDATE mailboxes SET status=?, updated_at=? WHERE id=?", (d["status"], db.now(), mid))
+        c.execute("UPDATE mailboxes SET status=?, pause_reason=NULL, updated_at=? WHERE id=?", (d["status"], db.now(), mid))
     else:
         try:
             m = _clean_mailbox(d, row)
         except (ValueError, TypeError) as exc:
             return jsonify(error="bad_request", message=str(exc)), 400
         c.execute(f"UPDATE mailboxes SET {', '.join(k + '=?' for k in m)}, updated_at=? WHERE id=?", (*m.values(), db.now(), mid))
+        c.commit()
+        _safe_check(c, mid)
     c.commit()
     return jsonify(mailbox=_mailbox_out(mailboxes.get(c, mid)))
 

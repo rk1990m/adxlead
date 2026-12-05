@@ -81,8 +81,14 @@ c.commit()
 
 # a second business with its own campaign
 campaigns.ensure_default(c, webapp.cfg())
-from salesagent import mailboxes  # noqa: E402
+from salesagent import crypto, deliverability, mailboxes  # noqa: E402
 mailboxes.ensure_main(c)
+bad = deliverability.check_domain("seo-studio.example", "smtp.gmail.com", lookup=lambda n: [], has_mx=lambda d: True)
+for user, health, status, reason in (("asha@seo-studio.example", bad, "active", None),
+                                     ("sales@seo-studio.example", None, "paused", "3 of 25 cold emails bounced in 7 days (12%)")):
+    c.execute("INSERT INTO mailboxes (is_main, label, from_name, smtp_host, smtp_user, smtp_password, daily_limit, status, pause_reason, health, "
+              "created_at, updated_at) VALUES (0, ?, 'Asha', 'smtp.gmail.com', ?, ?, 40, ?, ?, ?, ?, ?)",
+              (user, user, crypto.encrypt("x"), status, reason, json.dumps(health) if health else None, iso(now), iso(now)))
 seo = c.execute("INSERT INTO campaigns (name, status, is_default, pricing, mode, currency, settings, price_list, payment, mailbox, created_at, updated_at) "
                 "VALUES (?,?,0,'list','manual','GBP',?,?,?,'{}',?,?)",
                 ("Test SEO Studio", "active", json.dumps({"offer": {"one_liner": "Local SEO for clinics, paid monthly.", "sender_name": "Asha"},

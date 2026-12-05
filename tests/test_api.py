@@ -442,3 +442,19 @@ def test_pay_page_opens_a_fresh_stripe_checkout(a):
     page = a.c.get(f"/proposal/{token}").get_data(as_text=True)
     assert "charged automatically" in page and "Start: pay" in page
     assert a.c.get("/pay/nope").status_code == 404
+
+
+def test_mailbox_health_check_and_resume(a, monkeypatch):
+    from salesagent import deliverability
+    monkeypatch.setattr(deliverability, "_txt", lambda name: [])          # domain with no SPF / DMARC
+    box = a.post("/mailboxes", {"smtp_host": "smtp.gmail.com", "smtp_user": "me@bare.example", "smtp_password": "pw"}).get_json()["mailbox"]
+    assert box["health"]["limited"] and box["cap_today"] <= 10 and box["bounces"] == {"sent": 0, "bounced": 0}
+    monkeypatch.setattr(deliverability, "_txt", lambda name: ["v=DMARC1; p=none"] if name.startswith("_dmarc") else
+                        (["v=DKIM1; p=x"] if name.startswith("google._domainkey") else ["v=spf1 include:_spf.google.com ~all"]))
+    box = a.post(f"/mailboxes/{box['id']}/check").get_json()["mailbox"]
+    assert box["health"]["level"] == "ok" and not box["health"]["limited"]
+    c = webapp.conn()
+    c.execute("UPDATE mailboxes SET status='paused', pause_reason='3 of 20 bounced' WHERE id=?", (box["id"],))
+    c.commit()
+    box = a.patch(f"/mailboxes/{box['id']}", {"status": "active"}).get_json()["mailbox"]
+    assert box["status"] == "active" and box["pause_reason"] == ""

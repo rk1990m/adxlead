@@ -156,6 +156,16 @@ with sync_playwright() as p:
     page.get_by_role("dialog").get_by_role("button", name="Stop campaign").click()
     expect(row.get_by_text("Stopped")).to_be_visible()
 
+    # deliverability: a mailbox with missing DNS shows the fixes; a bounced one shows why it paused
+    page.goto(BASE + "/settings?tab=mailboxes")
+    row = page.locator("li", has_text="asha@seo-studio.example").first
+    expect(row.get_by_text("held to 10 a day")).to_be_visible()
+    row.get_by_role("button", name="How to fix").click()
+    expect(row.get_by_text("v=spf1 include:_spf.google.com ~all")).to_be_visible()
+    expect(row.get_by_text("v=DMARC1; p=none; rua=mailto:dmarc@seo-studio.example")).to_be_visible()
+    expect(page.get_by_text("Paused automatically: 3 of 25 cold emails bounced")).to_be_visible()
+    page.screenshot(path=str(OUT / "desktop-mailbox-health.png"), full_page=True)
+
     # a shared mailbox from Settings
     page.goto(BASE + "/settings?tab=mailboxes")
     page.get_by_role("button", name="Add mailbox").click()
@@ -164,7 +174,7 @@ with sync_playwright() as p:
     page.get_by_label("SMTP server").fill("smtp.rank.example")
     page.get_by_role("dialog").get_by_role("button", name="Add mailbox").click()
     expect(page.get_by_text("Any campaign can use it now.")).to_be_visible()
-    expect(page.get_by_text("#2")).to_be_visible()
+    expect(page.get_by_text("#4")).to_be_visible()
 
     page.goto(BASE + "/leads")
     page.get_by_role("combobox", name="Campaign").select_option(label="Test SEO Studio")

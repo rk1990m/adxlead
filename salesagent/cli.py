@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from . import campaigns, mailboxes, auditor, closer, db, deals, hunter, mailer, qualifier, report, sequencer, settings_store
 from .config import ROOT, load_config
 
+log = logging.getLogger(__name__)
 SOURCES = ["maps", "job_boards", "hiring", "funding", "agency_reviews"]
 
 
@@ -41,6 +42,11 @@ def find_and_prepare(conn, cfg, sources=None):
 def work(conn, cfg, send=True):
     """Agents 4-7: Closer (inbox) -> Deals -> Sequencer -> Sender. Safe to run every 15 minutes."""
     out = {"inbox": closer.run(conn, cfg)}
+    try:   # deliverability: DNS once a day, bounce rate every run (pauses a mailbox before it hurts the domain)
+        mailboxes.check_stale(conn)
+        out["mailboxes_paused"] = len(mailboxes.auto_pause(conn, cfg))
+    except Exception as exc:
+        log.warning("Mailbox checks failed: %s", exc)
     out["paid"], out["proposal_followups"] = deals.tick(conn, cfg)
     out["queued"] = sequencer.tick(conn, cfg)
     if send:

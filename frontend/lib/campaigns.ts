@@ -28,6 +28,15 @@ export type Mailbox = {
   smtp_host: string; smtp_port: string; smtp_user: string; imap_host: string; imap_port: string;
   daily_limit: number | null; status: "active" | "paused"; configured: boolean; password_set: boolean; password_unreadable: boolean;
   sent_today: number; cap_today: number; campaigns: { id: number; name: string }[];
+  health: MailboxHealth | null; pause_reason: string;
+  bounces: { sent: number; bounced: number }; bounce_limit: { rate: number; min_sent: number; days: number };
+};
+
+export type MailboxHealth = {
+  domain: string; level: "ok" | "warning" | "bad" | "unknown"; limited: boolean; free: boolean; summary: string; checked_at: string;
+  spf?: { ok: boolean; record: string; warning?: string }; dkim?: { ok: boolean; selector: string };
+  dmarc?: { ok: boolean; record: string; note?: string }; mx?: boolean; provider?: string;
+  fixes?: { what: string; type: string; host: string; value: string; note: string }[];
 };
 
 export type Campaign = CampaignInfo & {

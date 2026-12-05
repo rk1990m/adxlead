@@ -185,6 +185,8 @@ def _migrate(conn):
     _add_column(conn, "campaigns", "payment", "TEXT NOT NULL DEFAULT '{}'")      # provider + keys (encrypted)
     _add_column(conn, "deals", "payment_provider", "TEXT")
     _add_column(conn, "deals", "payment_meta", "TEXT NOT NULL DEFAULT '{}'")   # checkout sessions, subscription id, renewals
+    _add_column(conn, "mailboxes", "health", "TEXT")            # deliverability.check_domain() result (JSON)
+    _add_column(conn, "mailboxes", "pause_reason", "TEXT")      # set when paused automatically (bounces)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_messages_mailbox ON messages(mailbox_id, sent_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_leads_campaign ON leads(campaign_id, status)")
     conn.commit()

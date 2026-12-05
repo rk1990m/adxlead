@@ -9,6 +9,7 @@ import type { Campaign, CampaignsResponse, PriceItem } from "@/lib/campaigns";
 import { Badge, Button, Checkbox, Field, Input, Panel, PasswordInput, Select, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { MailboxDialog } from "@/components/mailbox-dialog";
+import { HealthTag } from "@/components/mailbox-health";
 
 const lines = (v?: string[]) => (v || []).join("\n");
 const split = (v: string) => v.split(/\n|,/).map((x) => x.trim()).filter(Boolean);
@@ -448,6 +449,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
                       {!b.configured && <Badge tone="bg-amber-tint text-amber">Not set up</Badge>}
                       {b.status === "paused" && <Badge tone="bg-amber-tint text-amber">Paused</Badge>}</span>
                     <span className="block truncate text-[12.5px] text-muted">{b.address || "No address yet"}</span>
+                    <HealthTag m={b} />
                   </label>
                   <span className="num shrink-0 text-[12.5px] text-muted">{b.cap_today}/day</span>
                 </li>
