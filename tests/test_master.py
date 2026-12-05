@@ -229,3 +229,24 @@ def test_cold_email_has_link_and_one_click_header(conn, cfg, monkeypatch):
     mailer.send("a@acme.example", "hi", "body", unsubscribe_url="https://adx.example/u/1.abc")
     assert sent["msg"]["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
     assert "https://adx.example/u/1.abc" in sent["msg"]["List-Unsubscribe"]
+
+
+def test_ceo_writes_back_after_info_unsubscribed(conn, cfg, monkeypatch):
+    leads = two_accounts(conn, cfg)
+    optout.unsubscribe(conn, db.get_lead(conn, leads["a1"]), "link")          # info@ opted out
+    monkeypatch.setattr(closer, "analyse", lambda *a, **k: {"category": "interested", "reply": "Great, here is my calendar.",
+                                                             "needs_human": False, "confidence": 0.99, "reason": ""})
+    monkeypatch.setattr(closer.notify, "owner", lambda *a, **k: True)
+    msg = {"from": "ceo@cust-a.example", "subject": "Re: your website", "body": "Interested, let's talk",
+           "message_id": "<c1>", "in_reply_to": None}
+    lead = closer.find_lead(conn, msg)
+    assert lead is not None and lead["domain"] == "cust-a.example"
+    closer.handle_reply(conn, lead, msg, cfg, None)
+    lead = db.get_lead(conn, lead["id"])
+    assert lead["email"] == "ceo@cust-a.example" and lead["status"] == "interested"
+    reply = conn.execute("SELECT * FROM messages WHERE lead_id=? AND kind='reply'", (lead["id"],)).fetchone()
+    assert reply["status"] == "escalated" and "unsubscribed earlier" in reply["note"]   # owner decides
+    assert not db.is_suppressed(conn, "ceo@cust-a.example", 1)                    # the CEO can be answered
+    assert db.is_suppressed(conn, "info@cust-a.example", 1)                       # info@ stays blocked
+    master.add_email(conn, lead["company_id"], "hr@cust-a.example")
+    assert db.is_suppressed(conn, "hr@cust-a.example", 1)                         # rest of the company stays blocked

@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS suppression (   -- per account: who must not get this
     company_id INTEGER,                      -- set on unsubscribe: the whole company is stopped for this account
     campaign_id INTEGER,                     -- the campaign they opted out from (for stats)
     reason TEXT,
+    allowed INTEGER NOT NULL DEFAULT 0,      -- 1 = this person wrote back on their own after a company-wide opt-out
     created_at TEXT NOT NULL,
     PRIMARY KEY (account_id, email)
 );
@@ -286,7 +287,8 @@ def _rebuild_suppression(conn):
 def _migrate(conn):
     _rebuild_leads(conn)
     _rebuild_suppression(conn)
-    _add_column(conn, "campaigns", "account_id", "INTEGER NOT NULL DEFAULT 1")   # SaaS: the account that owns it
+    _add_column(conn, "campaigns", "account_id", "INTEGER NOT NULL DEFAULT 1")
+    _add_column(conn, "suppression", "allowed", "INTEGER NOT NULL DEFAULT 0")   # SaaS: the account that owns it
     _add_column(conn, "leads", "campaign_id", "INTEGER REFERENCES campaigns(id)")
     _add_column(conn, "leads", "mailbox_id", "INTEGER")          # the mailbox that wrote to this lead first
     _add_column(conn, "leads", "company_id", "INTEGER REFERENCES master_companies(id)")
@@ -437,8 +439,12 @@ def is_suppressed(conn, email, account_id=1):
     if not email:
         return False
     email = email.lower()
+    if conn.execute("SELECT 1 FROM master_emails WHERE email=? AND status='invalid'", (email,)).fetchone():
+        return True
+    if conn.execute("SELECT 1 FROM suppression WHERE account_id=? AND email=? AND allowed=1", (account_id, email)).fetchone():
+        return False     # wrote back themselves after their company opted out
     row = conn.execute(
-        "SELECT 1 FROM suppression WHERE account_id=? AND (email=? OR company_id IN "
+        "SELECT 1 FROM suppression WHERE account_id=? AND allowed=0 AND (email=? OR company_id IN "
         "(SELECT company_id FROM master_emails WHERE email=? AND company_id IS NOT NULL)) "
         "UNION ALL SELECT 1 FROM master_emails WHERE email=? AND status='invalid' LIMIT 1",
         (account_id, email, email, email)).fetchone()
@@ -450,7 +456,15 @@ def suppress(conn, email, reason, account_id=1, company_id=None, campaign_id=Non
         return
     conn.execute("INSERT INTO suppression (account_id, email, company_id, campaign_id, reason, created_at) VALUES (?,?,?,?,?,?) "
                  "ON CONFLICT(account_id, email) DO UPDATE SET company_id=COALESCE(excluded.company_id, company_id), "
-                 "reason=excluded.reason", (account_id, email.lower(), company_id, campaign_id, reason, now()))
+                 "reason=excluded.reason, allowed=0", (account_id, email.lower(), company_id, campaign_id, reason, now()))
+    conn.commit()
+
+
+def allow(conn, email, account_id=1, reason="wrote back after opt-out"):
+    """One person at an opted-out company may be answered again (their own reply, newer than the opt-out)."""
+    conn.execute("INSERT INTO suppression (account_id, email, reason, allowed, created_at) VALUES (?,?,?,1,?) "
+                 "ON CONFLICT(account_id, email) DO UPDATE SET allowed=1, reason=excluded.reason",
+                 (account_id, email.lower(), reason, now()))
     conn.commit()
 
 

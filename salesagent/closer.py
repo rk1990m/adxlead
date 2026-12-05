@@ -15,6 +15,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 
+from .deliverability import FREE
 from . import campaigns, db, llm, mailboxes, mailer, notify, pricing, master, optout
 from .schedule import iso
 from .writer import short_signature
@@ -124,8 +125,16 @@ def find_lead(conn, msg):
                            (msg["in_reply_to"].strip(),)).fetchone()
         if row:
             return row
-    return conn.execute("SELECT * FROM leads WHERE email=? AND status NOT IN ('new','audited','ready','disqualified')",
-                        (msg["from"],)).fetchone()
+    row = conn.execute("SELECT * FROM leads WHERE lower(email)=? AND status NOT IN ('new','audited','ready','disqualified')",
+                       ((msg["from"] or "").lower(),)).fetchone()
+    if row:
+        return row
+    # someone else at a company we wrote to (e.g. the CEO after info@ forwarded it): match on the website domain
+    domain = (msg["from"] or "").lower().rpartition("@")[2]
+    if domain and domain not in FREE:
+        return conn.execute("SELECT * FROM leads WHERE domain=? AND status NOT IN ('new','audited','ready','disqualified') "
+                            "ORDER BY updated_at DESC LIMIT 1", (domain,)).fetchone()
+    return None
 
 
 def handle_reply(conn, lead, msg, cfg, now):
@@ -136,9 +145,21 @@ def handle_reply(conn, lead, msg, cfg, now):
     db.add_message(conn, lead["id"], "inbound", msg["subject"], msg["body"], status="received",
                    category=cat, message_id=msg["message_id"], in_reply_to=msg["in_reply_to"])
     db.log_event(conn, lead["id"], f"reply:{cat}", msg["body"][:200])
-    master.email_event(conn, lead["email"], "replied")   # a person answered: the address works, for everyone
+    sender = (msg.get("from") or lead["email"] or "").lower()
+    master.email_event(conn, sender, "replied")   # a person answered: the address works, for everyone
     if cat != "out_of_office":
         db.cancel_pending(conn, lead["id"])
+    account = db.account_of(conn, lead)
+    opted_out = lead["status"] == "unsubscribed" or db.is_suppressed(conn, sender, account)
+    if opted_out and cat in ("interested", "question", "other", "not_now"):
+        # Their company opted out earlier, but this person wrote back on their own. Answer them (only them,
+        # the rest of the company stays blocked), and let the owner write that answer - never automatic.
+        db.allow(conn, sender, account)
+        if lead["company_id"]:
+            master.add_email(conn, lead["company_id"], sender, "reply")
+        db.update_lead(conn, lead["id"], email=sender, status="replied")
+        db.log_event(conn, lead["id"], "opt_in_by_reply", f"{sender} wrote back after the company unsubscribed")
+        lead = db.get_lead(conn, lead["id"])
 
     if cat == "unsubscribe":
         optout.unsubscribe(conn, lead, "reply")
@@ -162,7 +183,7 @@ def handle_reply(conn, lead, msg, cfg, now):
     escalate = (not ccfg.get("auto_reply", True) or not cfg.get("autopilot", True) or a["needs_human"] or topics or not a["reply"]
                 or a["confidence"] < float(ccfg.get("min_confidence", 0.75))
                 or llm.contains_banned(a["reply"], cfg["offer"].get("banned_phrases", []))
-                or db.autopilot_paused(conn))
+                or db.autopilot_paused(conn) or opted_out)
     if cat == "not_now" and not escalate:
         a["reply"] = a["reply"] or "No problem at all - I'll check back in a few months."
     subject = msg["subject"] if (msg["subject"] or "").lower().startswith("re:") else f"Re: {msg['subject']}"
@@ -172,6 +193,8 @@ def handle_reply(conn, lead, msg, cfg, now):
         note = a["reason"] or "needs your review"
         if topics:
             note = f"mentions {', '.join(topics)}; " + note
+        if opted_out:
+            note = "this company unsubscribed earlier; this person wrote back themselves, so you decide; " + note
     db.add_message(conn, lead["id"], "reply", subject, body, status="escalated" if escalate else "approved",
                    category=cat, in_reply_to=msg["message_id"], note=note)
     if escalate or cat in ccfg.get("notify_on", []):
