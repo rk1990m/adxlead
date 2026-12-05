@@ -114,6 +114,7 @@ def test_tool_endpoints_need_no_login_and_are_rate_limited(client, monkeypatch):
 def test_tools_are_public_site_pages():
     from salesagent.web import app as webapp
     assert webapp._is_site_page("/tools") and webapp._is_site_page("/tools/dmarc-checker")
+    assert webapp._is_site_page("/blog") and webapp._is_site_page("/blog/what-is-dmarc")
 
 
 def test_missing_domain_or_dns_outage_is_never_reported_as_missing_records(monkeypatch):

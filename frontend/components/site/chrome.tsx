@@ -88,7 +88,7 @@ export function SiteFooter() {
     ["Product", [["/features", "Features"], ["/pricing", "Pricing"], ["/agencies", "For agencies"], ["/safety", "Safety and control"], ["/security", "Security"]]],
     ["Who it's for", SOLUTIONS.map((s) => [`/solutions/${s.slug}`, s.menu] as [string, string])],
     ["Free tools", [...TOOLS.map((t) => [`/tools/${t.slug}`, t.menu] as [string, string]), ["/tools", "All tools"]]],
-    ["Help", [["/help", "Help centre"], ...GUIDE_LINKS, ["/contact", "Contact"]]],
+    ["Help", [["/help", "Help centre"], ["/blog", "Blog"], ...GUIDE_LINKS, ["/contact", "Contact"]]],
     ["Company", [["/about", "About"], ["/terms", "Terms"], ["/privacy", "Privacy"], ["/acceptable-use", "Acceptable use"], ["/cookies", "Cookies"], ["/refunds", "Refunds"]]],
   ];
   return (
