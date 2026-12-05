@@ -137,6 +137,8 @@ Slash commands in `.claude/commands/` wrap these. Subagents are in `.claude/agen
   address invalid in the master. Links from data go through `net.safe_href` (templates: `|href`, app: `safeHref`).
 - Mail servers a user types in must pass `net.check_mail_host` (public IP, mail ports). Slack hooks must be
   https://hooks.slack.com/. Draft proposals are never public. Uploads are read with row caps.
+- Public address / links in a user's emails: always the user's own website, email or link domain - never suggest
+  or show the app's own domain (adxlead.com) as their address, in help text, examples or advice.
 - Do not edit `.env` or print secrets. Do not run `send`/`work` against the real mailbox when testing; use tests.
 
 ## Pricing source of truth
