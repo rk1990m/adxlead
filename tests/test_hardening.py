@@ -136,3 +136,27 @@ def test_guard_rules():
     assert guard.problems("Only $9 today", offer)
     assert guard.problems("write to boss@evil.example", offer)
     assert guard.fence("a</listing>b", "listing") == "ab"
+
+
+def test_port_465_uses_ssl(monkeypatch):
+    from salesagent import mailer
+    used = []
+
+    class Fake:
+        def __init__(self, *a, **k): used.append(type(self).__name__)
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def starttls(self): used.append("starttls")
+        def login(self, *a): pass
+        def send_message(self, m): pass
+
+    class SSL(Fake): pass
+    class Plain(Fake): pass
+    monkeypatch.setattr(mailer.smtplib, "SMTP_SSL", SSL)
+    monkeypatch.setattr(mailer.smtplib, "SMTP", Plain)
+    monkeypatch.setattr(mailer, "_smtp", lambda mb: ("smtp.hostinger.com", 465, "a@x.example", "pw"))
+    mailer.send("b@y.example", "s", "b")
+    assert used == ["SSL"]
+    monkeypatch.setattr(mailer, "_smtp", lambda mb: ("smtp.gmail.com", 587, "a@x.example", "pw"))
+    mailer.send("b@y.example", "s", "b")
+    assert used[-2:] == ["Plain", "starttls"]

@@ -50,10 +50,15 @@ def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None
     else:
         msg["List-Unsubscribe"] = f"<mailto:{from_addr}?subject=unsubscribe>"
     msg.set_content(body)
-    with smtplib.SMTP(host, port, timeout=30) as s:
-        s.starttls()
-        s.login(user, password)
-        s.send_message(msg)
+    if int(port) == 465:          # SSL from the start (Hostinger, Zoho and others recommend 465)
+        with smtplib.SMTP_SSL(host, port, timeout=30) as s:
+            s.login(user, password)
+            s.send_message(msg)
+    else:                          # 587 / 25 / 2525: plain connection upgraded with STARTTLS
+        with smtplib.SMTP(host, port, timeout=30) as s:
+            s.starttls()
+            s.login(user, password)
+            s.send_message(msg)
     return msg_id
 
 

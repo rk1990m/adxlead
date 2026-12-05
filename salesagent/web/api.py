@@ -1690,9 +1690,15 @@ def mailbox_test(mid):
     mb = mailboxes.creds(row)
     import smtplib
     try:
-        with smtplib.SMTP(mb["smtp_host"], int(mb["smtp_port"] or 587), timeout=20) as s:
-            s.starttls()
-            s.login(mb["smtp_user"], mb["smtp_password"])
+        port = int(mb["smtp_port"] or 587)
+        net.check_mail_host(mb["smtp_host"], port, "smtp")
+        if port == 465:
+            with smtplib.SMTP_SSL(mb["smtp_host"], port, timeout=20) as s:
+                s.login(mb["smtp_user"], mb["smtp_password"])
+        else:
+            with smtplib.SMTP(mb["smtp_host"], port, timeout=20) as s:
+                s.starttls()
+                s.login(mb["smtp_user"], mb["smtp_password"])
     except Exception as exc:
         return jsonify(ok=False, message=f"Sign-in failed: {str(exc)[:200]}"), 400
     return jsonify(ok=True, message=f"Signed in to {mb['smtp_host']} as {mb['smtp_user']}.")
