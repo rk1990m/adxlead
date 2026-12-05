@@ -132,3 +132,9 @@ deals:
 
 report:
   send_daily: true          # daily summary email to OWNER_EMAIL
+
+# Who checks the AI's emails (quality.py): rules on every email + a second AI if a key is set + you.
+quality:
+  min_score: 60        # 0-100. Below this a cold email is rewritten once, then the template is used; a reply waits for you
+  approve_first: 10    # the first N cold emails of every campaign wait for your approval (0 = off)
+  ai_review: true      # a second AI (another provider when you have two keys) scores each email

@@ -15,7 +15,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import guard
+from . import guard, quality
 from .deliverability import FREE
 from . import campaigns, db, llm, mailboxes, mailer, notify, pricing, master, optout
 from .schedule import iso
@@ -213,6 +213,14 @@ def handle_reply(conn, lead, msg, cfg, now):
 
     topics = [t for t in ccfg.get("escalate_topics", []) if t.lower() in msg["body"].lower()]
     risky = reply_problems(a["reply"], cfg, msg["body"]) if a["reply"] else []
+    review = None
+    if a["reply"] and not risky:
+        facts = (pricing.price_summary_text() if campaigns.uses_cloudesk_pricing(cfg) else "") + " " + \
+            "; ".join(cfg.get("offer", {}).get("proof_points", []))
+        review = quality.review("", a["reply"], cfg, lead, "reply", facts,
+                                f"{lead['company']}; their message: {msg['body'][:400]}")
+        if not review["ok"]:
+            risky = [quality.note(review)]
     if risky:
         a["reason"] = "auto-reply held: " + ", ".join(risky[:3]) + ("; " + a["reason"] if a["reason"] else "")
     escalate = (not ccfg.get("auto_reply", True) or not cfg.get("autopilot", True) or a["needs_human"] or topics or not a["reply"] or risky
@@ -231,7 +239,8 @@ def handle_reply(conn, lead, msg, cfg, now):
         if opted_out:
             note = "this company unsubscribed earlier; this person wrote back themselves, so you decide; " + note
     db.add_message(conn, lead["id"], "reply", subject, body, status="escalated" if escalate else "approved",
-                   category=cat, in_reply_to=msg["message_id"], note=note)
+                   category=cat, in_reply_to=msg["message_id"], note=note,
+                   quality=review["score"] if review else None)
     if escalate or cat in ccfg.get("notify_on", []):
         notify.owner(f"{'Needs you' if escalate else cat.title()}: {lead['company']}",
                      f"{lead['company']} ({lead['email']}) replied [{cat}]:\n\n{msg['body'][:1500]}\n\n"

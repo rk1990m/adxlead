@@ -152,6 +152,7 @@ def test_interested_reply_auto_answered_with_booking_link(conn, cfg, monkeypatch
         rsps.post(llm.API_URL, json=claude({"category": "interested", "confidence": 0.95, "needs_human": False,
                                             "reason": "wants a call",
                                             "reply": f"Great - pick a time here: {cfg['offer']['booking_link']}"}))
+        rsps.post(llm.API_URL, json=claude({"score": 9, "notes": []}))       # the quality reviewer
         assert closer.run(conn, cfg, fetch=lambda: [reply("Sounds interesting, let's talk"), reply("dup")]) == 1
     assert db.get_lead(conn, lid)["status"] == "interested"
     r = conn.execute("SELECT * FROM messages WHERE kind='reply'").fetchone()

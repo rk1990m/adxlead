@@ -34,6 +34,8 @@ export function EmailCard({ m, showLead = false, invalidate = [] }: { m: Message
         <Badge tone="bg-surface border border-line text-ink">{messageLabel(m)}</Badge>
         <StatusBadge status={m.status} label={m.status === "escalated" ? "Needs you" : m.status === "approved" ? "Scheduled" : undefined} />
         {m.category && <Badge>{CATEGORY_LABEL[m.category] || m.category}</Badge>}
+        {m.quality != null && <span title="Quality score from the automatic checks and a second AI (0-100)">
+          <Badge tone={m.quality >= 75 ? "bg-pine-tint text-pine" : m.quality >= 60 ? "bg-amber-tint text-amber" : "bg-danger-tint text-danger"}>Quality {m.quality}</Badge></span>}
         {showLead && m.company && <Link href={`/leads/view?id=${m.lead_id}`} className="text-[13px] font-medium hover:text-pine">{m.company}</Link>}
         <span className="ml-auto text-[12px] text-muted">
           {m.status === "sent" ? `Sent ${dateTime(m.sent_at)}` : m.scheduled_at && m.status === "approved" ? `Sends ${dateTime(m.scheduled_at)}` : dateTime(m.created_at)}

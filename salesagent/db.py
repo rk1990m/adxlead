@@ -325,7 +325,8 @@ def _migrate(conn):
     _rebuild_leads(conn)
     _rebuild_suppression(conn)
     _add_column(conn, "campaigns", "account_id", "INTEGER NOT NULL DEFAULT 1")
-    _add_column(conn, "suppression", "allowed", "INTEGER NOT NULL DEFAULT 0")   # SaaS: the account that owns it
+    _add_column(conn, "suppression", "allowed", "INTEGER NOT NULL DEFAULT 0")
+    _add_column(conn, "messages", "quality", "INTEGER")          # 0-100 from quality.review   # SaaS: the account that owns it
     _add_column(conn, "leads", "campaign_id", "INTEGER REFERENCES campaigns(id)")
     _add_column(conn, "leads", "mailbox_id", "INTEGER")          # the mailbox that wrote to this lead first
     _add_column(conn, "leads", "company_id", "INTEGER REFERENCES master_companies(id)")

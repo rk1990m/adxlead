@@ -8,7 +8,7 @@ Replies, bounces and unsubscribes stop the sequence (handled by the inbox/closer
 import logging
 from datetime import datetime, timedelta, timezone
 
-from . import campaigns, db, writer
+from . import campaigns, db, quality, writer
 from .schedule import iso, lead_tz, next_send_time, parse
 
 log = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ def _first_sent(conn, lead_id):
 
 def queue_step(conn, lead, step, cfg, now):
     cfg = campaigns.for_lead(conn, cfg, lead)
-    subject, body = writer.write(conn, lead, step, cfg, _previous_text(conn, lead["id"]))
+    subject, body, review = writer.write_reviewed(conn, lead, step, cfg, _previous_text(conn, lead["id"]))
     first = _first_sent(conn, lead["id"])
     kind = "first" if step == 1 else ("nurture" if step == 5 else "followup")
     in_reply_to = None
@@ -43,9 +43,21 @@ def queue_step(conn, lead, step, cfg, now):
         subject = first["subject"] if (first["subject"] or "").lower().startswith("re:") else f"Re: {first['subject']}"
         in_reply_to = first["message_id"]
     status = "approved" if cfg.get("autopilot", True) else "draft"
+    note = quality.note(review) if review else None
+    qs = quality.settings(cfg)
+    if status == "approved" and step == 1 and lead["campaign_id"] and qs["approve_first"] > 0:
+        done = conn.execute("SELECT COUNT(*) FROM messages m JOIN leads l ON l.id=m.lead_id WHERE l.campaign_id=? "
+                            "AND m.kind='first' AND m.status IN ('approved','sent')", (lead["campaign_id"],)).fetchone()[0]
+        if done < qs["approve_first"]:
+            status = "draft"         # the first emails of a new campaign wait for you to read them
+            note = f"First emails of this campaign ({done + 1} of {qs['approve_first']}): please check. " + (note or "")
+    if status == "approved" and review and not review["ok"]:
+        status = "draft"
+        note = "Low quality score, please check. " + (note or "")
     when = next_send_time(cfg, lead_tz(cfg, lead), now)
     db.add_message(conn, lead["id"], kind, subject, body, status=status, step=step,
-                   in_reply_to=in_reply_to, scheduled_at=iso(when))
+                   in_reply_to=in_reply_to, scheduled_at=iso(when), note=note,
+                   quality=review["score"] if review else None)
     db.update_lead(conn, lead["id"], seq_step=step, status="in_sequence", next_action_at=None)
     db.log_event(conn, lead["id"], f"email_queued:{step}", f"{subject} (send {iso(when)})")
 

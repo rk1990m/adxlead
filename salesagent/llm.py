@@ -1,4 +1,12 @@
-"""Small Claude API client (no SDK needed)."""
+"""AI client for Claude, OpenAI, Google Gemini and OpenRouter (no SDKs needed).
+
+Every agent calls `ask` / `ask_json`. The providers are tried in the order set in Settings (AI_PROVIDERS,
+e.g. "claude,openai,gemini,openrouter"); a provider without a key is skipped, and if one fails (error, no
+credits) the next one is used. Only the four fixed API hosts below are ever called.
+
+`review_provider()` picks a different provider than the writer when one is available, so a second AI checks
+the first one's emails (quality.py).
+"""
 import json
 import logging
 import re
@@ -9,30 +17,111 @@ from .config import env
 log = logging.getLogger(__name__)
 
 API_URL = "https://api.anthropic.com/v1/messages"
+OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+PROVIDERS = ("claude", "openai", "gemini", "openrouter")
+LABELS = {"claude": "Claude", "openai": "OpenAI", "gemini": "Gemini", "openrouter": "OpenRouter"}
+KEY_ENV = {"claude": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY",
+           "openrouter": "OPENROUTER_API_KEY"}
+# Defaults can be changed in Settings (models are renamed and retired often).
+DEFAULT_MODEL = {"openai": "gpt-5.4-mini", "gemini": "gemini-3.5-flash", "openrouter": "openai/gpt-5.4-mini"}
+MODEL_ENV = {"openai": "OPENAI_MODEL", "gemini": "GEMINI_MODEL", "openrouter": "OPENROUTER_MODEL"}
 
 
 class LLMError(RuntimeError):
     pass
 
 
+def order():
+    """Providers that have a key, in the order chosen in Settings."""
+    chosen = [p.strip().lower() for p in (env("AI_PROVIDERS") or ",".join(PROVIDERS)).split(",")]
+    chosen = [p for p in chosen if p in PROVIDERS] + [p for p in PROVIDERS if p not in chosen]
+    return [p for p in chosen if env(KEY_ENV[p])]
+
+
 def available():
-    return bool(env("ANTHROPIC_API_KEY"))
+    return bool(order())
 
 
-def ask(prompt, system="", model="claude-haiku-5-5", max_tokens=800):
-    if not available():
-        raise LLMError("ANTHROPIC_API_KEY is not set")
-    r = net.post(
-        API_URL,
-        headers={"x-api-key": env("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01",
-                 "content-type": "application/json"},
-        json={"model": model, "max_tokens": max_tokens, "system": system,
-              "messages": [{"role": "user", "content": prompt}]},
-        timeout=60,
-    )
+def review_provider():
+    """A provider for checking emails: a different one than the writer if there is one."""
+    o = order()
+    return o[1] if len(o) > 1 else (o[0] if o else None)
+
+
+def _model(provider, claude_model):
+    if provider == "claude":
+        return claude_model or "claude-haiku-5-5"
+    return env(MODEL_ENV[provider]) or DEFAULT_MODEL[provider]
+
+
+def _claude(prompt, system, model, max_tokens):
+    r = net.post(API_URL, headers={"x-api-key": env("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01",
+                                   "content-type": "application/json"},
+                 json={"model": model, "max_tokens": max_tokens, "system": system,
+                       "messages": [{"role": "user", "content": prompt}]}, timeout=60)
     if r.status_code != 200:
         raise LLMError(f"Claude API error {r.status_code}: {r.text[:300]}")
     return "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
+
+
+def _openai_style(url, key, prompt, system, model, max_tokens, extra_headers=None):
+    msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+    r = net.post(url, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", **(extra_headers or {})},
+                 json={"model": model, "messages": msgs, "max_completion_tokens": max_tokens}, timeout=60)
+    if r.status_code != 200:
+        raise LLMError(f"API error {r.status_code}: {r.text[:300]}")
+    choices = r.json().get("choices") or []
+    return (choices[0].get("message") or {}).get("content") or "" if choices else ""
+
+
+def _gemini(prompt, system, model, max_tokens):
+    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"maxOutputTokens": max_tokens}}
+    if system:
+        body["systemInstruction"] = {"parts": [{"text": system}]}
+    r = net.post(GEMINI_URL.format(model=re.sub(r"[^a-zA-Z0-9.\-]", "", model)),
+                 headers={"x-goog-api-key": env("GEMINI_API_KEY"), "Content-Type": "application/json"}, json=body, timeout=60)
+    if r.status_code != 200:
+        raise LLMError(f"Gemini API error {r.status_code}: {r.text[:300]}")
+    cands = r.json().get("candidates") or []
+    parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+    return "".join(p.get("text", "") for p in parts)
+
+
+def call(provider, prompt, system="", model=None, max_tokens=800):
+    m = _model(provider, model)
+    if provider == "claude":
+        return _claude(prompt, system, m, max_tokens)
+    if provider == "openai":
+        return _openai_style(OPENAI_URL, env("OPENAI_API_KEY"), prompt, system, m, max_tokens)
+    if provider == "openrouter":
+        return _openai_style(OPENROUTER_URL, env("OPENROUTER_API_KEY"), prompt, system, m, max_tokens,
+                             {"X-Title": "AdxLead"})
+    if provider == "gemini":
+        return _gemini(prompt, system, m, max_tokens)
+    raise LLMError(f"unknown AI provider {provider}")
+
+
+def ask(prompt, system="", model="claude-haiku-5-5", max_tokens=800, provider=None):
+    """Ask the first working provider (or exactly `provider`). `model` is the Claude model; the others use
+    the model set for them in Settings."""
+    tried = [provider] if provider else order()
+    if not tried:
+        raise LLMError("No AI key is set (Claude, OpenAI, Gemini or OpenRouter)")
+    errors = []
+    for p in tried:
+        try:
+            text = call(p, prompt, system, model, max_tokens)
+            if text.strip():
+                return text
+            errors.append(f"{LABELS[p]}: empty answer")
+        except Exception as exc:          # next provider
+            errors.append(f"{LABELS.get(p, p)}: {str(exc)[:200]}")
+            log.warning("AI provider %s failed: %s", p, str(exc)[:200])
+    raise LLMError("; ".join(errors))
 
 
 def ask_json(prompt, **kw):

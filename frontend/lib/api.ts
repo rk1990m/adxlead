@@ -130,6 +130,7 @@ export type Message = {
   status: string;
   category: string | null;
   note: string | null;
+  quality?: number | null;
   scheduled_at: string | null;
   created_at: string;
   sent_at: string | null;

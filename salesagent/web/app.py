@@ -458,9 +458,19 @@ def run_integration_test(what):
     """Returns (ok, message)."""
     from .. import llm, mailer, net
     try:
-        if what == "claude":
-            llm.ask("Reply with the single word OK.", model=cfg().get("model", "claude-haiku-5-5"), max_tokens=5)
-            msg = "Claude works."
+        if what in ("claude", "ai"):
+            ok_list, bad = [], []
+            for p in llm.order():
+                try:
+                    llm.ask("Reply with the single word OK.", model=cfg().get("model", "claude-haiku-5-5"), max_tokens=16, provider=p)
+                    ok_list.append(llm.LABELS[p])
+                except Exception as exc:
+                    bad.append(f"{llm.LABELS[p]}: {str(exc)[:120]}")
+            if not ok_list and not bad:
+                raise RuntimeError("No AI key is set.")
+            if bad and not ok_list:
+                raise RuntimeError("; ".join(bad))
+            msg = f"Working: {', '.join(ok_list)}." + (f" Not working: {'; '.join(bad)}" if bad else "")
         elif what == "email":
             to = env("OWNER_EMAIL") or env("SMTP_USER")
             mailer.send(to, "Sales Agent test email", "If you can read this, sending works.")
@@ -488,7 +498,7 @@ def run_integration_test(what):
 @app.post("/classic/settings/test/<what>")
 @login_required
 def settings_test(what):
-    if what not in ("claude", "email", "inbox", "razorpay"):
+    if what not in ("claude", "ai", "email", "inbox", "razorpay"):
         abort(404)
     ok, msg = run_integration_test(what)
     flash(("✓ " if ok else "✗ ") + msg)

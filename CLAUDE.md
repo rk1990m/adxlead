@@ -77,6 +77,11 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   recovered, waiting) and the page `/campaigns/results?id=`.
 - Backups: `python -m salesagent backup` (no migrations), nightly in cron, and `deploy/update.sh` copies the DB
   before new code is installed.
+- AI providers (`llm.py`): Claude, OpenAI, Gemini, OpenRouter. Order from Settings `AI_PROVIDERS`; a provider
+  without a key is skipped, a failing one falls through to the next. Models per provider in Settings.
+- Quality (`quality.py`): rules on every email + a second AI (`llm.review_provider`, a different provider when
+  possible) score 0-100, saved in `messages.quality`. Weak cold drafts are rewritten once then templated, weak
+  replies wait for the owner, and the first `quality.approve_first` cold emails of each campaign wait for approval.
 - `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,
   pages fetched with `net.fetch_page`); AI target suggestions; price file parsing. Nothing is saved there.
 

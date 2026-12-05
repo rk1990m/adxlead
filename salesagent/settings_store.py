@@ -21,6 +21,13 @@ log = logging.getLogger(__name__)
 # (env name, label, help, is_secret, group)
 ENV_FIELDS = [
     ("ANTHROPIC_API_KEY", "Claude API key", "console.anthropic.com -> API Keys. Used by every agent to write and read emails.", True, "AI"),
+    ("OPENAI_API_KEY", "OpenAI API key (optional)", "platform.openai.com -> API keys", True, "AI"),
+    ("OPENAI_MODEL", "OpenAI model", "Empty = gpt-5.4-mini", False, "AI"),
+    ("GEMINI_API_KEY", "Google Gemini API key (optional)", "aistudio.google.com -> Get API key", True, "AI"),
+    ("GEMINI_MODEL", "Gemini model", "Empty = gemini-3.5-flash", False, "AI"),
+    ("OPENROUTER_API_KEY", "OpenRouter API key (optional)", "openrouter.ai -> Keys. One key for many models.", True, "AI"),
+    ("OPENROUTER_MODEL", "OpenRouter model", "Empty = openai/gpt-5.4-mini", False, "AI"),
+    ("AI_PROVIDERS", "Which AI first", "Order to try, e.g. claude,openai,gemini,openrouter. If one fails the next is used.", False, "AI"),
     ("SMTP_HOST", "SMTP server", "Google Workspace / Gmail: smtp.gmail.com", False, "Email"),
     ("SMTP_PORT", "SMTP port", "Usually 587", False, "Email"),
     ("SMTP_USER", "Email login", "The mailbox address that sends emails", False, "Email"),

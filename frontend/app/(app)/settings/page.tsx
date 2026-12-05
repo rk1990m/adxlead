@@ -29,7 +29,7 @@ const BIZ_TAB: Record<string, string[]> = {
   hunter: ["hunter.maps.niches", "hunter.maps.cities", "hunter.maps.scraper.concurrency", "hunter.job_boards.search_terms", "hunter.job_boards.countries"],
 };
 const GROUP_TEST: Record<string, { id: string; label: string }[]> = {
-  AI: [{ id: "claude", label: "Test Claude" }],
+  AI: [{ id: "ai", label: "Test AI keys" }],
   Email: [{ id: "email", label: "Send test email" }, { id: "inbox", label: "Test inbox" }],
   Payments: [{ id: "razorpay", label: "Test Razorpay" }],
 };

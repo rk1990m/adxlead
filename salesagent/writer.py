@@ -8,7 +8,7 @@ Step 5: nurture check-in after ~90 days
 """
 import logging
 
-from . import campaigns, db, guard, llm, pricing
+from . import campaigns, db, guard, llm, pricing, quality
 from .config import env
 
 log = logging.getLogger(__name__)
@@ -181,30 +181,49 @@ def template(lead, audit, step, offer, cloudesk=True):
 
 def write(conn, lead, step, cfg, previous=""):
     """Returns (subject, body). Subject is None for in-thread follow-ups (steps 2-4)."""
+    subject, body, _ = write_reviewed(conn, lead, step, cfg, previous)
+    return subject, body
+
+
+def write_reviewed(conn, lead, step, cfg, previous=""):
+    """Returns (subject, body, review). The AI's draft is checked (guard + quality rules + a second AI); a weak
+    draft is rewritten once with the reviewer's notes, then the plain template is used."""
     cfg = campaigns.for_lead(conn, cfg, lead)
     cloudesk = campaigns.uses_cloudesk_pricing(cfg)
     offer = cfg.get("offer", {})
     audit = db.latest_audit(conn, lead["id"])
     banned = offer.get("banned_phrases", [])
-    subject = body = None
+    facts = (pricing.price_summary_text() if cloudesk else "") + " " + "; ".join(offer.get("proof_points", []))
+    about = f"{lead['company']} ({lead['niche'] or lead['source']}, {lead['city'] or ''}); contact {lead['contact_name'] or 'unknown'}"
+    kind = "first" if step == 1 else "followup"
+    subject = body = review = None
     if llm.available():
         prompt = build_prompt(lead, audit, step, offer, cfg.get("sequence", {}).get("max_words", 120), previous, cloudesk)
+        feedback = ""
         for _ in range(2):
             try:
-                out = llm.ask_json(prompt, system=SYSTEM, model=cfg.get("model", "claude-haiku-5-5"))
+                out = llm.ask_json(prompt + feedback, system=SYSTEM, model=cfg.get("model", "claude-haiku-5-5"))
                 s, b = (out.get("subject") or "").strip(), (out.get("body") or "").strip()
                 bad = guard.problems(f"{s}\n{b}", offer, pricing.price_summary_text() if cloudesk else "",
                                      extra_urls=(audit_url(lead),), outside_text=lead["signal"] or "")
                 if bad:
-                    log.warning("Writer: Claude's email for %s held back (%s); using the template", lead["company"], "; ".join(bad[:3]))
+                    log.warning("Writer: AI email for %s held back (%s); using the template", lead["company"], "; ".join(bad[:3]))
                     break
-                if b and not llm.contains_banned(f"{s} {b}", banned):
-                    subject, body = s or None, b
+                if not b or llm.contains_banned(f"{s} {b}", banned):
+                    continue
+                r = quality.review(s, b, cfg, lead, kind, facts, about)
+                if r["ok"]:
+                    subject, body, review = s or None, b, r
                     break
+                log.info("Writer: draft for %s scored %s, rewriting", lead["company"], r["score"])
+                feedback = ("\n\nA reviewer found these problems in your last draft, fix them: "
+                            + "; ".join(r["notes"][:4]))
             except Exception as exc:
-                log.warning("Writer: Claude failed for %s step %d: %s", lead["company"], step, exc)
+                log.warning("Writer: AI failed for %s step %d: %s", lead["company"], step, exc)
     if not body:
         subject, body = template(lead, audit, step, offer, cloudesk)
+        review = quality.review(subject, body, cfg, lead, kind, use_ai=False)
+        review["notes"] = ["plain template (no AI draft passed the checks)"] + review["notes"]
     if step in (1, 5) and not subject:
         subject = template(lead, audit, step, offer, cloudesk)[0]
-    return subject, body + signature(offer, lead)
+    return subject, body + signature(offer, lead), review
