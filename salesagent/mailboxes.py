@@ -92,6 +92,31 @@ def reply_mailbox(conn):
     return None
 
 
+def reply_pool(conn, ids=None):
+    """Hot leads mailboxes a campaign answers from: the ones it picked, else every active 'replies' mailbox."""
+    if ids:
+        return [r for r in (get(conn, int(i)) for i in ids) if r is not None and r["status"] == "active"]
+    return conn.execute("SELECT * FROM mailboxes WHERE role='replies' AND status='active' ORDER BY is_main DESC, id").fetchall()
+
+
+def pick_reply(conn, lead, ids=None):
+    """The hot leads mailbox for this lead. A lead keeps the one that first answered it (same person, same thread);
+    a new hot lead goes to the mailbox with the fewest hot leads, so several people share the work. None = no
+    hot leads mailbox, the cold mailbox answers."""
+    pool = reply_pool(conn, ids)
+    if not pool:
+        return None
+    current = lead["reply_mailbox_id"] if "reply_mailbox_id" in lead.keys() else None
+    for r in pool:
+        if r["id"] == current:
+            return r
+    counts = dict(conn.execute("SELECT reply_mailbox_id, COUNT(*) FROM leads WHERE reply_mailbox_id IS NOT NULL GROUP BY reply_mailbox_id").fetchall())
+    box = min(pool, key=lambda r: (counts.get(r["id"], 0), r["id"]))
+    conn.execute("UPDATE leads SET reply_mailbox_id=? WHERE id=?", (box["id"], lead["id"]))
+    conn.commit()
+    return box
+
+
 def for_campaign(conn, camp):
     """Active cold-email mailboxes this campaign sends from (the main mailbox, or every cold mailbox, when none
     are picked). Hot-leads mailboxes (role 'replies') never send cold emails."""

@@ -44,12 +44,14 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   interval per subscription (`quote.warning`). Deal extras live in `deals.payment_meta`.
 - Mailboxes (`mailboxes.py`): #1 main = Settings; more are shared by all campaigns. A campaign uses one or more;
   cold emails rotate within each mailbox's daily limit and warm-up; a lead keeps the mailbox that first wrote
-  to it (`leads.mailbox_id`). Closer reads every active mailbox. Each mailbox has a role
-  (`mailboxes.role`, set by the user in Settings, Mailboxes): `cold` (sends cold emails) or `replies` (the hot leads
-  email, e.g. a person's main-domain address). Replies, proposals and payment emails go from the campaign's
-  `settings.sending.reply_mailbox_id`, else the first active `replies` mailbox (`mailboxes.reply_mailbox`), else the
-  lead's cold mailbox, in the same thread. A `replies` mailbox is never in a cold pool (`for_campaign`) and is skipped
-  by bounce auto-pause.
+  to it (`leads.mailbox_id`). Closer reads every active mailbox. Mailboxes are set up only on the `/mailboxes` page (left menu;
+  `components/mailboxes-manager.tsx`, main mailbox server below it) - campaigns only pick from them. Each mailbox has a
+  role (`mailboxes.role`): `cold` (sends cold emails) or `replies` (a hot leads email, e.g. a person's main-domain
+  address). A campaign picks one or more cold mailboxes (`campaigns.mailbox_ids`) and one or more hot leads mailboxes
+  (`settings.sending.reply_mailbox_ids`; empty = every active `replies` mailbox). Replies, proposals and payment
+  emails go from `mailboxes.pick_reply`: the lead keeps the one that first answered it (`leads.reply_mailbox_id`),
+  a new hot lead goes to the one with the fewest hot leads; none = the lead's cold mailbox. A campaign's hot leads
+  mailboxes never send its cold emails, `replies` mailboxes are never in a cold pool and skip bounce auto-pause.
 - Deliverability (`deliverability.py`, `mailboxes.check/auto_pause`, run from `work`): DNS (SPF, DKIM by common
   selectors, DMARC, MX) checked daily per mailbox domain; failing SPF or DMARC (or a free gmail.com-type address)
   holds that mailbox to 10 cold emails/day. Bounces > 5% of >= 20 cold emails in 7 days auto-pause the mailbox

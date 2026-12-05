@@ -5,10 +5,9 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, ChevronDown, Circle, Globe, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { api } from "@/lib/api";
-import type { BusinessProfile, Campaign, CampaignsResponse, PlaybookDraft, PriceItem, ProfileResponse } from "@/lib/campaigns";
+import type { BusinessProfile, Campaign, Mailbox, CampaignsResponse, PlaybookDraft, PriceItem, ProfileResponse } from "@/lib/campaigns";
 import { Badge, Button, Checkbox, Field, Input, Panel, PasswordInput, Select, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
-import { MailboxDialog } from "@/components/mailbox-dialog";
 import { HealthTag } from "@/components/mailbox-health";
 
 const lines = (v?: string[]) => (v || []).join("\n");
@@ -24,7 +23,7 @@ type Form = {
   provider: string; link_url: string; instructions: string; razorpay_key_id: string; razorpay_key_secret: string; stripe_secret: string; stripe_webhook_secret: string; razorpay_webhook_secret: string;
   markets: string; niches: string; cities: string; search_terms: string; countries: string; hiring_keywords: string; funding: boolean; agency_reviews: boolean;
   ideal_customer: string; min_score: string; d1: string; d2: string; d3: string;
-  mailbox_ids: number[]; from_name: string; checks: string[]; reply_mailbox_id: string;
+  mailbox_ids: number[]; from_name: string; checks: string[]; reply_mailbox_ids: number[];
   pb_type: string; contact_roles: string; angle: string; report: boolean; answers: BusinessProfile;
 };
 const ANSWER_KEYS = ["customers", "deal_size", "regions", "buyers", "not_fit", "when_needed"] as const;
@@ -46,7 +45,7 @@ function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
     min_score: s.qualifier?.min_score != null ? String(s.qualifier.min_score) : "",
     d1: d[0] ? String(d[0]) : "", d2: d[1] ? String(d[1]) : "", d3: d[2] ? String(d[2]) : "",
     mailbox_ids: c?.mailbox_ids || [], from_name: s.sending?.from_name || "", checks: s.auditor?.checks || [],
-    reply_mailbox_id: s.sending?.reply_mailbox_id ? String(s.sending.reply_mailbox_id) : "",
+    reply_mailbox_ids: s.sending?.reply_mailbox_ids?.length ? s.sending.reply_mailbox_ids : s.sending?.reply_mailbox_id ? [s.sending.reply_mailbox_id] : [],
     pb_type: c?.playbook?.type || "", contact_roles: lines(c?.playbook?.contact_roles), angle: c?.playbook?.angle || "",
     report: c?.playbook ? !!c.playbook.report : false, answers: { ...(c?.profile || {}) },
   };
@@ -67,7 +66,7 @@ function toPayload(f: Form) {
         hiring: { keywords: split(f.hiring_keywords) }, funding: { enabled: f.funding }, agency_reviews: { enabled: f.agency_reviews } },
       qualifier: { ideal_customer: f.ideal_customer, min_score: f.min_score },
       sequence: { followup_days: f.d1 && f.d2 && f.d3 ? [f.d1, f.d2, f.d3] : [] },
-      sending: { from_name: f.from_name, reply_mailbox_id: f.reply_mailbox_id || null },
+      sending: { from_name: f.from_name, reply_mailbox_ids: f.reply_mailbox_ids },
       auditor: { checks: f.checks },
     },
     ...(f.pb_type ? { playbook: { type: f.pb_type, contact_roles: byLine(f.contact_roles), angle: f.angle, report: f.report, buyer: f.ideal_customer } } : {}),
@@ -153,7 +152,6 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
   const isDefault = !!campaign?.is_default;
   const [step, setStep] = useState(0);
   const [f, setF] = useState<Form>(() => toForm(campaign, isDefault ? "settings" : "manual"));
-  const [boxOpen, setBoxOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const topRef = useRef<HTMLDivElement>(null);
   useEffect(() => { setF(toForm(campaign, isDefault ? "settings" : "manual")); }, [campaign, isDefault]);
@@ -259,7 +257,8 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
   const show = (n: number) => step === n;
   const boxes = data.mailboxes.filter((b) => b.role !== "replies");            // cold email mailboxes
   const hotBoxes = data.mailboxes.filter((b) => b.role === "replies");
-  const defaultHot = hotBoxes.find((b) => b.status === "active") ?? null;
+  const hotChoices = [...hotBoxes, ...boxes.filter((b) => f.reply_mailbox_ids.includes(b.id))];   // an older pick of a cold one stays visible
+  const chosenHot = f.reply_mailbox_ids.length ? hotChoices.filter((b) => f.reply_mailbox_ids.includes(b.id)) : hotBoxes.filter((b) => b.status === "active");
   const defaultBoxes = boxes.some((b) => b.is_main) ? boxes.filter((b) => b.is_main) : boxes.filter((b) => b.status === "active");
   const chosenBoxes = f.mailbox_ids.length ? boxes.filter((b) => f.mailbox_ids.includes(b.id)) : defaultBoxes;
 
@@ -484,55 +483,32 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
           </More>
         </Panel>}
 
-        {show(2) && <Panel title="Mailboxes" action={<Button type="button" size="sm" icon={<Plus className="size-3.5" />} onClick={() => setBoxOpen(true)}>Add a new mailbox</Button>}>
-          <p className="mb-4 max-w-[72ch] text-[13px] text-muted">Cold email mailboxes: pick one or more. Cold emails are spread across them, each within its own daily limit; a lead always hears from the same mailbox. Mailboxes you add here are saved in Settings, Mailboxes for other campaigns too.</p>
-          <ul className="divide-y divide-line rounded-[var(--radius-control)] border border-line">
-            {boxes.map((b, n) => {
-              const on = f.mailbox_ids.length ? f.mailbox_ids.includes(b.id) : defaultBoxes.some((m) => m.id === b.id);
-              return (
-                <li key={b.id} className="flex items-center gap-3 px-3 py-2.5">
-                  <input type="checkbox" id={`mb-${b.id}`} checked={on} className="size-4 accent-[var(--color-pine)]"
-                    onChange={(e) => setF((x) => {
-                      const cur = x.mailbox_ids.length ? x.mailbox_ids : defaultBoxes.map((m) => m.id);
-                      return { ...x, mailbox_ids: e.target.checked ? [...new Set([...cur, b.id])] : cur.filter((i) => i !== b.id) };
-                    })} />
-                  <label htmlFor={`mb-${b.id}`} className="min-w-0 flex-1 cursor-pointer">
-                    <span className="flex flex-wrap items-center gap-2 text-[13.5px] font-medium"><span className="num text-faint">#{n + 1}</span>{b.label}
-                      {b.is_main && <Badge tone="bg-sunken text-muted">From Settings</Badge>}
-                      {!b.configured && <Badge tone="bg-amber-tint text-amber">Not set up</Badge>}
-                      {b.status === "paused" && <Badge tone="bg-amber-tint text-amber">Paused</Badge>}</span>
-                    <span className="block truncate text-[12.5px] text-muted">{b.address || "No address yet"}</span>
-                    <HealthTag m={b} />
-                  </label>
-                  <span className="num shrink-0 text-[12.5px] text-muted">{b.cap_today}/day</span>
-                </li>
-              );
-            })}
-          </ul>
-          {!boxes.length && <p className="px-3 py-2.5 text-[13px] text-muted">No cold email mailbox yet. Add one to send cold emails.</p>}
-          {!chosenBoxes.length && <p className="mt-2 text-[13px] text-danger">Pick at least one cold email mailbox, or this campaign can&apos;t send.</p>}
+        {show(2) && <Panel title="Mailboxes" action={<Link href="/mailboxes" className="text-[13px] font-medium text-pine underline underline-offset-2">Add or edit mailboxes</Link>}>
+          <p className="mb-4 max-w-[72ch] text-[13px] text-muted">Email accounts are set up once in Mailboxes (left menu). Here you only pick which ones this campaign uses, so each campaign or business can have its own.</p>
+          <BoxPicker title="Cold email mailboxes" hint="Pick one or more. Cold emails are spread across them, each within its own daily limit; a lead always hears from the same one."
+            items={boxes} chosen={chosenBoxes} perDay
+            onToggle={(id, on) => setF((x) => { const cur = x.mailbox_ids.length ? x.mailbox_ids : defaultBoxes.map((m) => m.id);
+              return { ...x, mailbox_ids: on ? [...new Set([...cur, id])] : cur.filter((i) => i !== id) }; })}
+            empty="No cold email mailbox yet. Add one in Mailboxes to send cold emails." />
+          {!chosenBoxes.length && boxes.length > 0 && <p className="mt-2 text-[13px] text-danger">Pick at least one cold email mailbox, or this campaign can&apos;t send.</p>}
           {chosenBoxes.some((b) => b.is_main) && (
             <div className="mt-4 max-w-md"><Field label="From name on the main mailbox" htmlFor="c-from" hint="What people see for this campaign, e.g. Asha from Rank Studio.">
               <Input id="c-from" value={f.from_name} onChange={set("from_name")} placeholder={main.sender_name || ""} /></Field></div>
           )}
-          <div className="mt-4 max-w-xl">
-            <Field label="Hot leads email: when someone replies, answer from" htmlFor="c-reply-box"
-              hint="Replies, proposals and payment emails go from this address in the same thread. It never sends cold emails. Set your usual one once in Settings, Mailboxes, Hot leads email.">
-              <Select id="c-reply-box" value={f.reply_mailbox_id} onChange={set("reply_mailbox_id")}>
-                <option value="">{defaultHot ? `Hot leads email from Settings (${defaultHot.address || defaultHot.label})` : "The cold mailbox that first wrote to the lead"}</option>
-                {[...hotBoxes, ...boxes].filter((b) => b.id !== defaultHot?.id).map((b) => <option key={b.id} value={String(b.id)}>{b.label || b.address}{b.role === "replies" ? " (hot leads)" : f.mailbox_ids.includes(b.id) ? " (also ticked for cold emails)" : ""}</option>)}
-              </Select>
-            </Field>
-            {f.reply_mailbox_id && f.mailbox_ids.includes(Number(f.reply_mailbox_id)) &&
-              <p className="mt-1 text-[12.5px] text-amber">This mailbox is also ticked for cold emails above. In this campaign it answers hot leads only.</p>}
+          <div className="mt-6">
+            <BoxPicker title="Hot leads emails" hint="When someone replies, answers, proposals and payment emails come from these, in the same thread. With more than one, new hot leads are shared between them and each lead keeps the person who first answered. They never send this campaign's cold emails."
+              items={hotChoices} chosen={chosenHot}
+              onToggle={(id, on) => setF((x) => { const cur = x.reply_mailbox_ids.length ? x.reply_mailbox_ids : hotBoxes.filter((b) => b.status === "active").map((b) => b.id);
+                return { ...x, reply_mailbox_ids: on ? [...new Set([...cur, id])] : cur.filter((i) => i !== id) }; })}
+              empty="No hot leads email yet. Replies go from the cold mailbox that first wrote to the lead. Add one in Mailboxes, Hot leads email." />
+            {hotChoices.length > 0 && !chosenHot.length && <p className="mt-2 text-[12.5px] text-muted">None picked: replies go from the cold mailbox that first wrote to the lead.</p>}
+            {chosenHot.some((b) => b.role !== "replies") && <p className="mt-2 text-[12.5px] text-amber">A cold email mailbox is picked for hot leads. In this campaign it answers hot leads only.</p>}
           </div>
           <More label="Follow-up timing">
             <Row label="Days between follow-ups" hint="After email 1, follow-up 1 and follow-up 2. Empty: Settings.">
               <div className="flex items-center gap-2">{(["d1", "d2", "d3"] as const).map((k) => <div key={k} className="w-20"><Input aria-label={`Gap ${k.slice(1)}`} type="number" min={1} max={60} value={f[k]} onChange={set(k)} placeholder={{ d1: "3", d2: "4", d3: "7" }[k]} /></div>)}</div>
             </Row>
           </More>
-          <MailboxDialog open={boxOpen} onClose={() => setBoxOpen(false)}
-            onSaved={(m) => m.role === "replies" ? undefined : setF((x) => ({ ...x, mailbox_ids: [...new Set([...(x.mailbox_ids.length ? x.mailbox_ids : defaultBoxes.map((b) => b.id)), m.id])] }))} />
         </Panel>}
 
         {show(2) && <Panel title="Autopilot or manual">
@@ -653,5 +629,36 @@ function AnswerBox({ questions, answers, onChange }: { questions: { id: string; 
         ))}
       </div>}
     </div>
+  );
+}
+
+function BoxPicker({ title, hint, items, chosen, onToggle, empty, perDay }: {
+  title: string; hint: string; items: Mailbox[]; chosen: Mailbox[]; onToggle: (id: number, on: boolean) => void; empty: string; perDay?: boolean;
+}) {
+  const picked = new Set(chosen.map((b) => b.id));
+  return (
+    <fieldset>
+      <legend className="text-[14px] font-semibold">{title} <span className="num font-normal text-muted">{picked.size ? `${picked.size} picked` : ""}</span></legend>
+      <p className="mb-2 max-w-[72ch] text-[13px] text-muted">{hint}</p>
+      {items.length ? (
+        <ul className="divide-y divide-line rounded-[var(--radius-control)] border border-line">
+          {items.map((b) => (
+            <li key={b.id} className="flex items-center gap-3 px-3 py-2.5">
+              <input type="checkbox" id={`${perDay ? "mb" : "hot"}-${b.id}`} checked={picked.has(b.id)} className="size-4 accent-[var(--color-pine)]"
+                onChange={(e) => onToggle(b.id, e.target.checked)} />
+              <label htmlFor={`${perDay ? "mb" : "hot"}-${b.id}`} className="min-w-0 flex-1 cursor-pointer">
+                <span className="flex flex-wrap items-center gap-2 text-[13.5px] font-medium">{b.label}
+                  {b.is_main && <Badge tone="bg-sunken text-muted">Main</Badge>}
+                  {!b.configured && <Badge tone="bg-amber-tint text-amber">Not set up</Badge>}
+                  {b.status === "paused" && <Badge tone="bg-amber-tint text-amber">Paused</Badge>}</span>
+                <span className="block truncate text-[12.5px] text-muted">{b.address || "No address yet"}</span>
+                {perDay && <HealthTag m={b} />}
+              </label>
+              {perDay && <span className="num shrink-0 text-[12.5px] text-muted">{b.cap_today}/day</span>}
+            </li>
+          ))}
+        </ul>
+      ) : <p className="rounded-[var(--radius-control)] border border-dashed border-line px-3 py-3 text-[13px] text-muted">{empty}</p>}
+    </fieldset>
   );
 }

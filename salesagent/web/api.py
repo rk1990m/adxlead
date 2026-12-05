@@ -1179,16 +1179,23 @@ def _num(v, lo, hi):
     return n
 
 
-def _reply_box(v):
-    if v in (None, "", 0, "0"):
-        return None
-    try:
-        mid = int(v)
-    except (TypeError, ValueError):
-        raise ValueError("Pick a mailbox for replies.")
-    if not mailboxes.get(conn(), mid):
-        raise ValueError("That mailbox for replies doesn't exist.")
-    return mid
+def _reply_boxes(ids, single=None):
+    """The campaign's hot leads mailboxes. Empty = every hot leads mailbox from Mailboxes."""
+    if not isinstance(ids, list):
+        ids = [] if ids in (None, "") else [ids]
+    if not ids and single not in (None, "", 0, "0"):
+        ids = [single]
+    out = []
+    for v in ids[:20]:
+        try:
+            mid = int(v)
+        except (TypeError, ValueError):
+            raise ValueError("Pick hot leads mailboxes from the list.")
+        if not mailboxes.get(conn(), mid):
+            raise ValueError("That hot leads mailbox doesn't exist.")
+        if mid not in out:
+            out.append(mid)
+    return out
 
 
 def _clean_settings(data):
@@ -1213,7 +1220,7 @@ def _clean_settings(data):
             "qualifier": {"ideal_customer": str(q.get("ideal_customer") or "").strip()[:1500], "min_score": _num(q.get("min_score"), 0, 100)},
             "sequence": {"followup_days": days if len(days) == 3 else []},
             "sending": {"daily_limit": _num(snd.get("daily_limit"), 1, 500), "from_name": str(snd.get("from_name") or "").strip()[:100],
-                        "reply_mailbox_id": _reply_box(snd.get("reply_mailbox_id"))},
+                        "reply_mailbox_ids": _reply_boxes(snd.get("reply_mailbox_ids"), snd.get("reply_mailbox_id"))},
             "auditor": {"checks": [x for x in ((data.get("auditor") or {}).get("checks") or []) if x in auditor.ALL_CHECKS]}}
 
 

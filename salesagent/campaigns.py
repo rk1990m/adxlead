@@ -117,8 +117,11 @@ def merged(base, camp):
         out.setdefault("sending", {})["daily_limit"] = int(snd["daily_limit"])
     if snd.get("from_name"):
         out.setdefault("sending", {})["from_name"] = snd["from_name"]
-    if snd.get("reply_mailbox_id"):
-        out.setdefault("sending", {})["reply_mailbox_id"] = int(snd["reply_mailbox_id"])
+    reply_ids = [int(i) for i in (snd.get("reply_mailbox_ids") or []) if str(i).isdigit()]
+    if not reply_ids and snd.get("reply_mailbox_id"):
+        reply_ids = [int(snd["reply_mailbox_id"])]      # older campaigns saved one hot leads mailbox
+    if reply_ids:
+        out.setdefault("sending", {})["reply_mailbox_ids"] = reply_ids
     checks = (s.get("auditor") or {}).get("checks") or []
     from . import playbook as _pb
     pb = _pb.for_campaign(camp)

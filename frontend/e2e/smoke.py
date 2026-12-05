@@ -12,7 +12,7 @@ BASE = "http://127.0.0.1:43199"
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/adx-shots")
 OUT.mkdir(parents=True, exist_ok=True)
 PAGES = [("/overview", "Overview"), ("/today", "Today"), ("/hunter", "Lead Hunter"), ("/auditor", "Website Auditor"),
-         ("/leads", "Leads"), ("/leads/view?id=4", "Test SaaS Startup"), ("/emails", "Emails"), ("/campaigns", "Campaigns"), ("/campaigns/edit?id=2", "Test SEO Studio"), ("/campaigns/new", "Create a campaign"),  ("/settings?tab=mailboxes", "Settings"),
+         ("/leads", "Leads"), ("/leads/view?id=4", "Test SaaS Startup"), ("/emails", "Emails"), ("/campaigns", "Campaigns"), ("/campaigns/edit?id=2", "Test SEO Studio"), ("/campaigns/new", "Create a campaign"),  ("/mailboxes", "Mailboxes"),
          ("/inbox", "Inbox"), ("/pipeline", "Sales Pipeline"), ("/proposals", "Proposals"),
          ("/proposals/edit?id=1", "Proposal for"), ("/reports", "Reports"), ("/settings?tab=integrations", "Settings"),
          ("/settings?tab=general", "Settings"), ("/settings?tab=security", "Settings")]
@@ -157,7 +157,7 @@ with sync_playwright() as p:
     expect(row.get_by_text("Stopped")).to_be_visible()
 
     # deliverability: a mailbox with missing DNS shows the fixes; a bounced one shows why it paused
-    page.goto(BASE + "/settings?tab=mailboxes")
+    page.goto(BASE + "/mailboxes")
     row = page.locator("li", has_text="asha@seo-studio.example").first
     expect(row.get_by_text("held to 10 a day")).to_be_visible()
     row.get_by_role("button", name="How to fix").click()
@@ -167,7 +167,7 @@ with sync_playwright() as p:
     page.screenshot(path=str(OUT / "desktop-mailbox-health.png"), full_page=True)
 
     # a shared mailbox from Settings
-    page.goto(BASE + "/settings?tab=mailboxes")
+    page.goto(BASE + "/mailboxes")
     page.get_by_role("button", name="Add cold mailbox").click()
     page.get_by_label("Login (email address)").fill(f"e2e{int(time.time())}@rank.example")
     page.get_by_role("textbox", name="App password").fill("app-pass-123")
@@ -184,11 +184,25 @@ with sync_playwright() as p:
     page.get_by_label("SMTP server").fill("smtp.rank.example")
     page.get_by_role("dialog").get_by_role("button", name="Add mailbox").click()
     expect(page.get_by_text("Hot leads get answers from it now.")).to_be_visible()
-    expect(page.get_by_text("answers every campaign's hot leads", exact=False)).to_be_visible()
+    expect(page.get_by_text("answers hot leads for campaigns", exact=False)).to_be_visible()
     page.screenshot(path=str(OUT / "desktop-mailbox-roles.png"), full_page=True)
     page.goto(BASE + "/campaigns/edit?id=2")
     page.get_by_role("button", name="Sending", exact=False).first.click()
-    expect(page.get_by_label("Hot leads email: when someone replies, answer from")).to_contain_text("Hot leads email from Settings")
+    expect(page.get_by_role("group", name="Hot leads emails")).to_contain_text("hot")
+    expect(page.get_by_role("button", name="Add a new mailbox")).to_have_count(0)        # mailboxes are set up in the left menu only
+    # an agency with several people: tick a second hot leads email for this campaign
+    page.goto(BASE + "/mailboxes")
+    page.get_by_role("button", name="Use for hot leads").nth(1).click()
+    expect(page.get_by_text("now answers hot leads", exact=False)).to_be_visible()
+    page.goto(BASE + "/campaigns/edit?id=2")
+    page.get_by_role("button", name="Sending", exact=False).first.click()
+    hot = page.get_by_role("group", name="Hot leads emails")
+    expect(hot.get_by_role("checkbox")).to_have_count(2)
+    expect(hot).to_contain_text("2 picked")
+    hot.get_by_role("checkbox").first.uncheck()
+    expect(hot).to_contain_text("1 picked")
+    page.goto(BASE + "/settings?tab=mailboxes")
+    expect(page).to_have_url(BASE + "/mailboxes")
 
     page.goto(BASE + "/leads")
     page.get_by_role("combobox", name="Campaign").select_option(label="Test SEO Studio")

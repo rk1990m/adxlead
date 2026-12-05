@@ -369,3 +369,48 @@ def test_hot_leads_mailbox_from_settings(conn, cfg, monkeypatch):
     conn.execute("UPDATE campaigns SET mailbox_ids='[]' WHERE id=?", (c,))
     conn.commit()
     assert mailboxes.for_campaign(conn, campaigns.get(conn, c)) == []
+
+
+def test_campaign_shares_hot_leads_across_several_mailboxes(conn, cfg, monkeypatch):
+    """A campaign can pick several hot leads mailboxes (an agency with 2-3 people): new hot leads are shared out,
+    each lead keeps the person who first answered it, and none of them sends that campaign's cold emails."""
+    from salesagent import crypto, mailboxes, mailer
+    import json as _json
+    c = campaigns.ensure_default(conn, cfg)
+    main = mailboxes.ensure_main(conn)
+
+    def box(addr, role="cold"):
+        return conn.execute("INSERT INTO mailboxes (is_main, label, from_email, smtp_host, smtp_port, smtp_user, smtp_password, role, status, created_at, updated_at) "
+                            "VALUES (0, ?, ?, 'smtp.example.com', '587', ?, ?, ?, 'active', ?, ?)",
+                            (addr, addr, addr, crypto.encrypt("pw"), role, db.now(), db.now())).lastrowid
+    asha, ravi = box("asha@agency.example", "replies"), box("ravi@agency.example")
+    camp = campaigns.get(conn, c)
+    s = _json.loads(camp["settings"] or "{}")
+    s.setdefault("sending", {})["reply_mailbox_ids"] = [asha, ravi]
+    conn.execute("UPDATE campaigns SET settings=?, mailbox_ids=? WHERE id=?", (_json.dumps(s), f"[{main}, {ravi}]", c))
+    conn.commit()
+    assert campaigns.for_lead(conn, cfg, {"campaign_id": c})["sending"]["reply_mailbox_ids"] == [asha, ravi]
+    leads = []
+    for n in range(4):
+        lid = make_lead(conn, campaign_id=c, domain=f"hot{n}.example", website=f"http://hot{n}.example", email=f"a@hot{n}.example", company=f"Hot {n}")
+        db.update_lead(conn, lid, mailbox_id=main)
+        db.add_message(conn, lid, "reply", "Re: hi", "Thanks!", status="approved", in_reply_to=f"<{n}@them>")
+        leads.append(lid)
+    used = []
+    monkeypatch.setattr(mailer.net, "check_mail_host", lambda *a, **k: None)
+    send = lambda to, s, b, irt=None, mailbox=None, **kw: used.append(mailbox["from_email"]) or "<id>"
+    mailer.send_due(conn, cfg, sender=send, sleep=lambda *_: None)
+    assert sorted(used) == ["asha@agency.example"] * 2 + ["ravi@agency.example"] * 2
+    first = {lid: db.get_lead(conn, lid)["reply_mailbox_id"] for lid in leads}
+    for lid in leads:
+        db.add_message(conn, lid, "reply", "Re: hi", "More", status="approved", in_reply_to="<y@them>")
+    used.clear()
+    mailer.send_due(conn, cfg, sender=send, sleep=lambda *_: None)
+    assert {lid: db.get_lead(conn, lid)["reply_mailbox_id"] for lid in leads} == first     # same person keeps the thread
+    # ravi is ticked for cold emails too, but answers hot leads in this campaign, so the cold pool is main only
+    cold = make_lead(conn, campaign_id=c, domain="cold.example", website="http://cold.example", email="b@cold.example", company="Cold Co")
+    db.add_message(conn, cold, "first", "Hello", "Hi", status="approved")
+    used.clear()
+    monkeypatch.setattr(mailer, "in_window", lambda *a, **k: True)
+    mailer.send_due(conn, cfg, sender=lambda to, s, b, irt=None, mailbox=None, **kw: used.append(mailbox) or "<id>", sleep=lambda *_: None)
+    assert db.get_lead(conn, cold)["mailbox_id"] == main
