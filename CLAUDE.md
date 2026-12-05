@@ -49,6 +49,13 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   selectors, DMARC, MX) checked daily per mailbox domain; failing SPF or DMARC (or a free gmail.com-type address)
   holds that mailbox to 10 cold emails/day. Bounces > 5% of >= 20 cold emails in 7 days auto-pause the mailbox
   and alert the owner. Tests stub DNS in conftest (`fake_txt`).
+- Master database (`master.py`, tables `master_*`, backend only - no screen shows it): every company any search
+  found, once (same domain, or same name + city without a website). Finding it again adds only the keyword and
+  source. A lead = company x campaign (`leads.company_id`, unique per campaign; `db.add_lead` puts the company in
+  the master first). Email status is learned from all sending: delivered on send, valid on reply, invalid on
+  bounce (never used again; the lead moves to the company's next email). Website audits reused 30 days; a maps
+  keyword + city scraped in the last 30 days is answered from the master (`hunter._from_master`). One company gets
+  one cold sequence at a time (`sequencer.busy_elsewhere`). No global unsubscribe block in the master.
 - `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,
   pages fetched with `net.fetch_page`); AI target suggestions; price file parsing. Nothing is saved there.
 

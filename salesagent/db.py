@@ -38,8 +38,9 @@ CREATE TABLE IF NOT EXISTS leads (
     audit_views INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    UNIQUE(domain),
-    UNIQUE(company, source)
+    campaign_id INTEGER REFERENCES campaigns(id),
+    mailbox_id INTEGER,                  -- the mailbox that wrote to this lead first
+    company_id INTEGER REFERENCES master_companies(id)   -- the company in the master database
 );
 CREATE TABLE IF NOT EXISTS audits (
     id INTEGER PRIMARY KEY,
@@ -142,6 +143,69 @@ CREATE TABLE IF NOT EXISTS mailboxes (   -- every sending address; #1 is the mai
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+-- Master database (backend only): every company any search found, once. Users never see these tables;
+-- their leads (company x campaign) are built from them. See master.py.
+CREATE TABLE IF NOT EXISTS master_companies (
+    id INTEGER PRIMARY KEY,
+    domain TEXT UNIQUE,                  -- website domain; NULL when the company has no website
+    name_key TEXT,                       -- normalised name|city, matches companies without a website
+    name TEXT NOT NULL,
+    website TEXT,
+    phone TEXT,
+    address TEXT,
+    city TEXT,
+    country TEXT,
+    category TEXT,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS master_keywords (   -- every search keyword (+ place) the company was found for
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES master_companies(id),
+    keyword TEXT NOT NULL,
+    location TEXT NOT NULL DEFAULT '',
+    source TEXT,
+    first_seen TEXT NOT NULL,
+    UNIQUE(company_id, keyword, location)
+);
+CREATE TABLE IF NOT EXISTS master_sources (    -- where it was found: maps, linkedin, indeed, manual, import...
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES master_companies(id),
+    source TEXT NOT NULL,
+    ref TEXT,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    UNIQUE(company_id, source)
+);
+CREATE TABLE IF NOT EXISTS master_emails (     -- status learned from every user's sending
+    id INTEGER PRIMARY KEY,
+    company_id INTEGER REFERENCES master_companies(id),
+    email TEXT UNIQUE NOT NULL,
+    status TEXT NOT NULL DEFAULT 'unknown',    -- unknown | valid (replied) | invalid (bounced)
+    origin TEXT,
+    delivered INTEGER NOT NULL DEFAULT 0,
+    replied INTEGER NOT NULL DEFAULT 0,
+    bounced INTEGER NOT NULL DEFAULT 0,
+    first_seen TEXT NOT NULL,
+    last_event_at TEXT
+);
+CREATE TABLE IF NOT EXISTS master_audits (     -- website audit reused for 30 days
+    company_id INTEGER PRIMARY KEY REFERENCES master_companies(id),
+    issues TEXT NOT NULL,
+    facts TEXT NOT NULL,
+    audited_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS master_searches (   -- when a source last scraped a keyword + place
+    source TEXT NOT NULL,
+    keyword TEXT NOT NULL,
+    location TEXT NOT NULL DEFAULT '',
+    searched_at TEXT NOT NULL,
+    found INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (source, keyword, location)
+);
+CREATE INDEX IF NOT EXISTS ix_master_name ON master_companies(name_key);
+CREATE INDEX IF NOT EXISTS ix_master_kw ON master_keywords(keyword, location);
+CREATE INDEX IF NOT EXISTS ix_master_email_co ON master_emails(company_id);
 CREATE INDEX IF NOT EXISTS ix_messages_due ON messages(status, scheduled_at);
 CREATE INDEX IF NOT EXISTS ix_leads_status ON leads(status);
 """
@@ -174,9 +238,38 @@ def _add_column(conn, table, col, decl):
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
 
+def _rebuild_leads(conn):
+    """Old databases had UNIQUE(domain) and UNIQUE(company, source) on leads: one lead per company for the
+    whole system. Now a lead is company x campaign, so rebuild the table without those (SQLite can't drop a
+    constraint). Standard SQLite procedure: foreign keys off, copy, drop, rename, foreign keys back on."""
+    sql = (conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='leads'").fetchone() or [""])[0] or ""
+    if "UNIQUE(domain)" not in sql.replace(" ", ""):
+        return
+    create = SCHEMA.split("CREATE TABLE IF NOT EXISTS leads (", 1)[1].split(");", 1)[0]
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.execute("BEGIN")
+        conn.execute(f"CREATE TABLE leads_new ({create})")
+        new_cols = {r[1] for r in conn.execute("PRAGMA table_info(leads_new)")}
+        cols = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(leads)") if r[1] in new_cols)
+        conn.execute(f"INSERT INTO leads_new ({cols}) SELECT {cols} FROM leads")
+        conn.execute("DROP TABLE leads")
+        conn.execute("ALTER TABLE leads_new RENAME TO leads")
+        conn.execute("CREATE INDEX IF NOT EXISTS ix_leads_status ON leads(status)")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def _migrate(conn):
+    _rebuild_leads(conn)
     _add_column(conn, "leads", "campaign_id", "INTEGER REFERENCES campaigns(id)")
     _add_column(conn, "leads", "mailbox_id", "INTEGER")          # the mailbox that wrote to this lead first
+    _add_column(conn, "leads", "company_id", "INTEGER REFERENCES master_companies(id)")
     _add_column(conn, "messages", "mailbox_id", "INTEGER")       # the mailbox that sent this message
     _add_column(conn, "campaigns", "mode", "TEXT NOT NULL DEFAULT 'settings'")   # settings | auto | manual
     _add_column(conn, "campaigns", "mailbox_ids", "TEXT NOT NULL DEFAULT '[]'")  # [] = main mailbox
@@ -189,6 +282,13 @@ def _migrate(conn):
     _add_column(conn, "mailboxes", "pause_reason", "TEXT")      # set when paused automatically (bounces)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_messages_mailbox ON messages(mailbox_id, sent_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_leads_campaign ON leads(campaign_id, status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_leads_domain ON leads(domain)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_leads_email ON leads(email)")
+    from . import master
+    master.backfill(conn)
+    # One lead per company per campaign. A company can be in several campaigns of the same user.
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_leads_campaign_company ON leads(campaign_id, company_id) "
+                 "WHERE company_id IS NOT NULL")
     conn.commit()
 
 
@@ -196,20 +296,46 @@ def get_lead(conn, lead_id):
     return conn.execute("SELECT * FROM leads WHERE id=?", (lead_id,)).fetchone()
 
 
-def add_lead(conn, **fields):
-    """Insert a lead; returns id, or None if it already exists (dedupe on domain / company+source)."""
+def existing_lead(conn, campaign_id, company_id=None, email=None):
+    """The lead this campaign already has for a company (or an email), if any."""
+    if company_id:
+        row = conn.execute("SELECT * FROM leads WHERE campaign_id IS ? AND company_id=?", (campaign_id, company_id)).fetchone()
+        if row:
+            return row
+    if email:
+        return conn.execute("SELECT * FROM leads WHERE campaign_id IS ? AND lower(email)=?", (campaign_id, email.lower())).fetchone()
+    return None
+
+
+def add_lead(conn, keyword=None, location=None, **fields):
+    """Add a lead to a campaign; returns id, or None if that campaign already has this company.
+
+    The company goes into the master database first (or is found there - then only the new keyword and
+    source are added). The same company can be a lead in several campaigns, never twice in one.
+    """
+    from . import master
     fields = {k: v for k, v in fields.items() if v not in (None, "")}
     if not fields.get("company"):
         return None
     if fields.get("domain"):
-        if conn.execute("SELECT 1 FROM leads WHERE domain=?", (fields["domain"],)).fetchone():
-            return None
-    if fields.get("email") and conn.execute("SELECT 1 FROM leads WHERE email=?", (fields["email"],)).fetchone():
-        return None
+        fields["domain"] = fields["domain"].lower()
     if not fields.get("campaign_id"):
         row = conn.execute("SELECT id FROM campaigns WHERE is_default=1").fetchone()
         if row:
             fields["campaign_id"] = row["id"]
+    if not fields.get("company_id"):
+        fields["company_id"] = master.upsert_company(conn, fields, source=fields.get("source"),
+                                                     keyword=keyword or fields.get("niche"),
+                                                     location=location if location is not None else fields.get("city"))
+    if fields.get("email") and master.email_status(conn, fields["email"]) == "invalid":
+        fields.pop("email")          # bounced for someone before: the auditor looks for another one
+    if not fields.get("email") and fields.get("company_id"):
+        best = master.best_email(conn, fields["company_id"])
+        if best:
+            fields["email"] = best
+    if existing_lead(conn, fields.get("campaign_id"), fields.get("company_id"), fields.get("email")):
+        conn.commit()                # keep the new keyword / source in the master
+        return None
     ts = now()
     fields.update(created_at=ts, updated_at=ts)
     cols = ", ".join(fields)

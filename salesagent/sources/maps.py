@@ -114,8 +114,10 @@ def hunt(cfg):
     limit = int(mcfg.get("per_search", 20))
     engine = pick_engine(mcfg)
     log.info("Maps engine: %s", engine)
+    # "searches" ([niche, city] pairs) is set by the Hunter to skip searches the master database already has.
+    searches = [tuple(s) for s in mcfg["searches"]] if "searches" in mcfg else \
+        [(n, c) for c in mcfg.get("cities", []) for n in mcfg.get("niches", [])]
     if engine == "scraper":
-        searches = [(n, c) for c in mcfg.get("cities", []) for n in mcfg.get("niches", [])]
         try:
             for row in gmaps_scraper.scrape(searches, mcfg.get("scraper", {})):
                 row.update(source="maps", country=guess_country(row.get("city") or ""))
@@ -125,13 +127,12 @@ def hunt(cfg):
             log.warning("Google Maps scraper failed (%s); using OpenStreetMap instead", exc)
             engine = "osm"
     use_google = engine == "google_places"
-    for city in mcfg.get("cities", []):
-        for niche in mcfg.get("niches", []):
-            try:
-                rows = search_google(niche, city, limit) if use_google else search_osm(niche, city, limit)
-            except Exception as exc:  # one bad search should not stop the run
-                log.warning("maps search failed for %s / %s: %s", niche, city, exc)
-                continue
-            for row in rows:
-                row.update(source="maps", niche=niche, city=city, country=guess_country(city))
-                yield row
+    for niche, city in searches:
+        try:
+            rows = search_google(niche, city, limit) if use_google else search_osm(niche, city, limit)
+        except Exception as exc:  # one bad search should not stop the run
+            log.warning("maps search failed for %s / %s: %s", niche, city, exc)
+            continue
+        for row in rows:
+            row.update(source="maps", niche=niche, city=city, country=guess_country(city))
+            yield row

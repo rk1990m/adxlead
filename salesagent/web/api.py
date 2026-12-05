@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import auditor, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, net, notify, payments, pricing, qualifier, report, site_import
+from .. import auditor, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, payments, pricing, qualifier, report, site_import
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -478,13 +478,14 @@ def lead_create():
         return jsonify(error="missing", message="Company or website is required."), 400
     domain = net.domain_of(website) if website else None
     email = (data.get("email") or "").strip().lower() or None
-    dup = conn().execute("SELECT id, company FROM leads WHERE (domain IS NOT NULL AND domain=?) OR (email IS NOT NULL AND email=?)",
-                         (domain, email)).fetchone()
-    if dup:
-        return jsonify(error="duplicate", message=f"Already in your leads as {dup['company']}.", lead_id=dup["id"]), 409
     cid = _campaign_arg(data.get("campaign_id"))
     if cid is False:
         return jsonify(error="bad_campaign", message="That campaign doesn't exist."), 400
+    camp = cid or campaigns.default_id(conn())
+    co = master.find_company(conn(), domain, company, data.get("city"))
+    dup = db.existing_lead(conn(), camp, co["id"] if co else None, email)
+    if dup:
+        return jsonify(error="duplicate", message=f"Already in this campaign as {dup['company']}.", lead_id=dup["id"]), 409
     lid = db.add_lead(conn(), source="manual", company=company or domain, website=website, domain=domain, email=email,
                       contact_name=data.get("contact_name"), city=data.get("city"), country=data.get("country"),
                       signal="Added by hand", campaign_id=cid)

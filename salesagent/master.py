@@ -1,0 +1,185 @@
+"""Master database: every company any search has found, once.
+
+Backend only - users never browse it. A user's own leads are built from it: when a campaign searches a
+keyword + place, companies already in the master come straight in, and only what's missing is scraped.
+
+- A company is the same company if it has the same website domain, or (without a website) the same
+  name in the same city. Finding it again adds only the new keyword and source.
+- Emails carry a status learned from every user's sending: valid (delivered and replied), invalid (bounced),
+  or unknown. Invalid emails are never used again by anyone.
+- Who replied, who unsubscribed, prices, notes: that's each user's private data and never stored here.
+- A website audit is reused for AUDIT_DAYS so the same site isn't fetched again for every user.
+"""
+import json
+import re
+from datetime import datetime, timedelta, timezone
+
+AUDIT_DAYS = 30
+SEARCH_DAYS = 30
+VALID_AFTER = ("replied",)
+_STRIP = re.compile(r"\b(the|ltd|limited|llc|inc|co|company|pvt|private|plc|gmbh|llp|corp|corporation)\b|[^a-z0-9]+")
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def name_key(name, city=""):
+    """'The Smile Dental Ltd.' in 'Leeds, UK' -> 'smiledental|leeds'."""
+    n = _STRIP.sub("", (name or "").lower())
+    c = re.sub(r"[^a-z0-9]+", "", (city or "").lower().split(",")[0])
+    return f"{n}|{c}" if n else ""
+
+
+def norm(s):
+    return " ".join((s or "").lower().split())
+
+
+def find_company(conn, domain=None, name=None, city=None):
+    if domain:
+        row = conn.execute("SELECT * FROM master_companies WHERE domain=?", (domain.lower(),)).fetchone()
+        if row:
+            return row
+    key = name_key(name, city)
+    if key:
+        return conn.execute("SELECT * FROM master_companies WHERE name_key=? ORDER BY domain IS NULL, id LIMIT 1", (key,)).fetchone()
+    return None
+
+
+def upsert_company(conn, row, source=None, keyword=None, location=None, ref=None):
+    """Find or create the company for a scraped/imported row; add keyword + source. Returns its id."""
+    domain = (row.get("domain") or "").lower() or None
+    found = find_company(conn, domain, row.get("company") or row.get("name"), row.get("city"))
+    ts = _now()
+    if found:
+        cid = found["id"]
+        fill = {k: row.get(src) for k, src in (("website", "website"), ("phone", "phone"), ("address", "address"),
+                                                ("city", "city"), ("country", "country"), ("category", "category"))
+                if row.get(src) and not found[k]}
+        if domain and not found["domain"] and not conn.execute("SELECT 1 FROM master_companies WHERE domain=?", (domain,)).fetchone():
+            fill["domain"] = domain
+        sets = ", ".join(f"{k}=?" for k in fill)
+        conn.execute(f"UPDATE master_companies SET {sets + ', ' if sets else ''}last_seen=? WHERE id=?", (*fill.values(), ts, cid))
+    else:
+        cid = conn.execute(
+            "INSERT INTO master_companies (domain, name_key, name, website, phone, address, city, country, category, first_seen, last_seen) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (domain, name_key(row.get("company") or row.get("name"), row.get("city")), (row.get("company") or row.get("name"))[:200],
+             row.get("website"), row.get("phone"), row.get("address"), row.get("city"), row.get("country"), row.get("category"), ts, ts)).lastrowid
+    if keyword:
+        conn.execute("INSERT OR IGNORE INTO master_keywords (company_id, keyword, location, source, first_seen) VALUES (?,?,?,?,?)",
+                     (cid, norm(keyword), norm(location), source, ts))
+    if source:
+        conn.execute("INSERT INTO master_sources (company_id, source, ref, first_seen, last_seen) VALUES (?,?,?,?,?) "
+                     "ON CONFLICT(company_id, source) DO UPDATE SET last_seen=excluded.last_seen, ref=COALESCE(excluded.ref, ref)",
+                     (cid, source, ref, ts, ts))
+    if row.get("email"):
+        add_email(conn, cid, row["email"], source)
+    return cid
+
+
+def add_email(conn, company_id, email, origin=None):
+    email = (email or "").strip().lower()
+    if "@" not in email:
+        return
+    conn.execute("INSERT OR IGNORE INTO master_emails (company_id, email, status, origin, first_seen) VALUES (?,?, 'unknown', ?, ?)",
+                 (company_id, email, origin, _now()))
+    conn.execute("UPDATE master_emails SET company_id=? WHERE email=? AND company_id IS NULL", (company_id, email))
+
+
+def email_status(conn, email):
+    row = conn.execute("SELECT status FROM master_emails WHERE email=?", ((email or "").lower(),)).fetchone()
+    return row["status"] if row else "unknown"
+
+
+def email_event(conn, email, event):
+    """delivered | replied | bounced, learned from any user's sending."""
+    email = (email or "").strip().lower()
+    if "@" not in email:
+        return
+    col = {"delivered": "delivered", "replied": "replied", "bounced": "bounced"}[event]
+    status = {"bounced": "invalid", "replied": "valid"}.get(event)
+    conn.execute("INSERT OR IGNORE INTO master_emails (company_id, email, status, first_seen) VALUES (NULL, ?, 'unknown', ?)", (email, _now()))
+    conn.execute(f"UPDATE master_emails SET {col}={col}+1, last_event_at=?{', status=?' if status else ''} WHERE email=?",
+                 (_now(), *((status,) if status else ()), email))
+    conn.commit()
+
+
+def best_email(conn, company_id, exclude=()):
+    """The company's best email: valid first, then unknown; never invalid."""
+    rows = conn.execute("SELECT email, status FROM master_emails WHERE company_id=? AND status!='invalid' "
+                        "ORDER BY status='valid' DESC, replied DESC, delivered DESC, id", (company_id,)).fetchall()
+    return next((r["email"] for r in rows if r["email"] not in exclude), None)
+
+
+def cached_audit(conn, company_id):
+    row = conn.execute("SELECT * FROM master_audits WHERE company_id=?", (company_id,)).fetchone()
+    if not row:
+        return None
+    try:
+        when = datetime.fromisoformat(row["audited_at"])
+    except ValueError:
+        return None
+    if datetime.now(timezone.utc) - when > timedelta(days=AUDIT_DAYS):
+        return None
+    return {"issues": json.loads(row["issues"]), "facts": json.loads(row["facts"]), "audited_at": row["audited_at"]}
+
+
+def save_audit(conn, company_id, issues, facts):
+    conn.execute("INSERT INTO master_audits (company_id, issues, facts, audited_at) VALUES (?,?,?,?) "
+                 "ON CONFLICT(company_id) DO UPDATE SET issues=excluded.issues, facts=excluded.facts, audited_at=excluded.audited_at",
+                 (company_id, json.dumps(issues), json.dumps({k: v for k, v in facts.items() if k != "emails_found"}), _now()))
+
+
+def companies_for(conn, keyword, location=""):
+    """Companies the master already knows for a keyword (+ place)."""
+    return conn.execute("SELECT c.* FROM master_companies c JOIN master_keywords k ON k.company_id=c.id "
+                        "WHERE k.keyword=? AND k.location=?", (norm(keyword), norm(location))).fetchall()
+
+
+def recently_searched(conn, source, keyword, location="", days=SEARCH_DAYS):
+    row = conn.execute("SELECT searched_at FROM master_searches WHERE source=? AND keyword=? AND location=?",
+                       (source, norm(keyword), norm(location))).fetchone()
+    return bool(row) and datetime.now(timezone.utc) - datetime.fromisoformat(row["searched_at"]) < timedelta(days=days)
+
+
+def record_search(conn, source, keyword, location, found):
+    conn.execute("INSERT INTO master_searches (source, keyword, location, searched_at, found) VALUES (?,?,?,?,?) "
+                 "ON CONFLICT(source, keyword, location) DO UPDATE SET searched_at=excluded.searched_at, found=excluded.found",
+                 (source, norm(keyword), norm(location), _now(), found))
+    conn.commit()
+
+
+def lead_row(conn, company, source="maps", niche=None, city=None):
+    """A lead row for db.add_lead from a master company."""
+    src = conn.execute("SELECT source FROM master_sources WHERE company_id=? ORDER BY first_seen LIMIT 1", (company["id"],)).fetchone()
+    return {"company_id": company["id"], "source": src["source"] if src else source, "company": company["name"], "website": company["website"],
+            "domain": company["domain"], "phone": company["phone"], "city": city or company["city"], "country": company["country"],
+            "niche": niche, "email": best_email(conn, company["id"]), "signal": f"{niche or company['category'] or 'Business'}"
+            f"{' in ' + (city or company['city']) if (city or company['city']) else ''} (already in database)"}
+
+
+def backfill(conn):
+    """Put leads saved before the master existed into it (company, source, keyword, email status, audit)."""
+    rows = conn.execute("SELECT * FROM leads WHERE company_id IS NULL AND NOT EXISTS "
+                        "(SELECT 1 FROM events e WHERE e.lead_id=leads.id AND e.type='master_duplicate')").fetchall()
+    for lead in rows:
+        d = dict(lead)
+        cid = upsert_company(conn, d, source=d["source"], keyword=d.get("niche"), location=d.get("city"))
+        if d.get("email"):
+            status = "invalid" if d["status"] == "bounced" else \
+                "valid" if d["status"] in ("replied", "interested", "meeting_booked", "proposal_sent", "won") else None
+            if status:
+                conn.execute("UPDATE master_emails SET status=? WHERE email=?", (status, d["email"].lower()))
+        a = conn.execute("SELECT issues, facts, created_at FROM audits WHERE lead_id=? ORDER BY id DESC LIMIT 1", (d["id"],)).fetchone()
+        if a and not conn.execute("SELECT 1 FROM master_audits WHERE company_id=?", (cid,)).fetchone():
+            conn.execute("INSERT INTO master_audits (company_id, issues, facts, audited_at) VALUES (?,?,?,?)",
+                         (cid, a["issues"], a["facts"], a["created_at"]))
+        if conn.execute("SELECT 1 FROM leads WHERE campaign_id IS ? AND company_id=? AND id!=?", (d["campaign_id"], cid, d["id"])).fetchone():
+            # an old duplicate (same company saved twice before the master existed): keep it, but unlinked
+            conn.execute("INSERT INTO events (lead_id, type, detail, created_at) VALUES (?, 'master_duplicate', ?, ?)",
+                         (d["id"], f"same company as another lead (master #{cid})", _now()))
+            continue
+        conn.execute("UPDATE leads SET company_id=? WHERE id=?", (cid, d["id"]))
+    conn.commit()
+    return len(rows)

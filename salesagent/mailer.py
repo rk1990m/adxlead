@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 
-from . import campaigns, db, mailboxes
+from . import campaigns, db, mailboxes, master
 from .config import env
 from .schedule import in_window, iso, lead_tz, next_send_time, parse
 
@@ -144,6 +144,7 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
         if box is not None and not lead["mailbox_id"]:
             conn.execute("UPDATE leads SET mailbox_id=? WHERE id=?", (box["id"], lead["id"]))
         conn.commit()
+        master.email_event(conn, m["to_email"], "delivered")
         db.log_event(conn, m["lead_id"], f"sent:{m['kind']}", m["subject"])
         n += 1
         if cold:

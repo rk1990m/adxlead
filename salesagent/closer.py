@@ -15,7 +15,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import campaigns, db, llm, mailboxes, mailer, notify, pricing
+from . import campaigns, db, llm, mailboxes, mailer, notify, pricing, master
 from .schedule import iso
 from .writer import short_signature
 
@@ -136,6 +136,7 @@ def handle_reply(conn, lead, msg, cfg, now):
     db.add_message(conn, lead["id"], "inbound", msg["subject"], msg["body"], status="received",
                    category=cat, message_id=msg["message_id"], in_reply_to=msg["in_reply_to"])
     db.log_event(conn, lead["id"], f"reply:{cat}", msg["body"][:200])
+    master.email_event(conn, lead["email"], "replied")   # a person answered: the address works, for everyone
     if cat != "out_of_office":
         db.cancel_pending(conn, lead["id"])
 
@@ -202,13 +203,26 @@ def handle_calendly(conn, msg, cfg):
 
 
 def handle_bounce(conn, msg):
+    """A bounced address is marked invalid in the master database (nobody will use it again). Every lead
+    that had it moves to the company's next best email and starts again; without one it ends 'bounced'."""
     n = 0
     for addr in bounced_addresses(msg):
-        lead = conn.execute("SELECT * FROM leads WHERE email=?", (addr,)).fetchone()
-        if lead:
-            db.suppress(conn, addr, "bounced")
+        leads = conn.execute("SELECT * FROM leads WHERE lower(email)=?", (addr.lower(),)).fetchall()
+        master.email_event(conn, addr, "bounced")
+        db.suppress(conn, addr, "bounced")
+        for lead in leads:
             db.cancel_pending(conn, lead["id"])
-            db.set_status(conn, lead["id"], "bounced", msg["subject"])
+            other = master.best_email(conn, lead["company_id"], exclude=(addr.lower(),)) if lead["company_id"] else None
+            if other and not db.is_suppressed(conn, other):
+                change = {"email": other}
+                if lead["status"] == "in_sequence":
+                    change.update(status="ready", seq_step=0)     # start again: the first email never arrived
+                db.update_lead(conn, lead["id"], **change)
+                db.log_event(conn, lead["id"], "bounce_recovered", f"{addr} bounced; trying {other}")
+            elif lead["status"] in ("new", "audited"):
+                db.update_lead(conn, lead["id"], email=None)      # not written to yet: the auditor looks again
+            else:
+                db.set_status(conn, lead["id"], "bounced", msg["subject"])
             n += 1
     return n
 

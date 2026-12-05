@@ -8,7 +8,7 @@ from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
-from . import db, net
+from . import db, net, master
 from .config import env
 
 log = logging.getLogger(__name__)
@@ -215,13 +215,21 @@ def audit_lead(conn, lead, cfg):
         if website:
             facts["website_guessed"] = True
             domain = net.domain_of(website)
-            if conn.execute("SELECT 1 FROM leads WHERE domain=? AND id<>?", (domain, lead["id"])).fetchone():
+            if conn.execute("SELECT 1 FROM leads WHERE domain=? AND id<>? AND campaign_id IS ?",
+                            (domain, lead["id"], lead["campaign_id"])).fetchone():
                 db.update_lead(conn, lead["id"], status="skipped")  # duplicate of another lead
                 return None
             db.update_lead(conn, lead["id"], website=website, domain=domain)
 
     emails = []
-    if not website:
+    cached = master.cached_audit(conn, lead["company_id"]) if lead["company_id"] and website else None
+    if cached:
+        # another search (maybe another user's) checked this website recently: reuse it, don't fetch again
+        issues, facts = cached["issues"], dict(cached["facts"], from_cache=cached["audited_at"])
+        emails += [r["email"] for r in conn.execute(
+            "SELECT email FROM master_emails WHERE company_id=? AND status!='invalid' ORDER BY status='valid' DESC, id",
+            (lead["company_id"],))]
+    elif not website:
         issues.append({"code": "no_website", "text": "We could not find a website for this company."})
     else:
         try:
@@ -265,6 +273,12 @@ def audit_lead(conn, lead, cfg):
         if bad:
             facts["emails_rejected_no_mx"] = bad[:5]
         emails = [e for e, ok in checked if ok is not False]
+    emails = [e for e in emails if master.email_status(conn, e) != "invalid"]   # bounced for someone before
+    if lead["company_id"]:
+        for e in emails:
+            master.add_email(conn, lead["company_id"], e, "website")
+        if website and not cached and not facts.get("error"):
+            master.save_audit(conn, lead["company_id"], issues, facts)
     facts["emails_found"] = emails[:5]
     score = score_lead(lead["source"], issues)
     db.save_audit(conn, lead["id"], score, issues, facts)

@@ -50,6 +50,18 @@ def queue_step(conn, lead, step, cfg, now):
     db.log_event(conn, lead["id"], f"email_queued:{step}", f"{subject} (send {iso(when)})")
 
 
+ACTIVE = ("in_sequence", "replied", "interested", "meeting_booked", "proposal_sent")
+
+
+def busy_elsewhere(conn, lead):
+    """True while another campaign has an open conversation with the same company, so one company never
+    gets two cold sequences at once."""
+    if not lead["company_id"]:
+        return False
+    return bool(conn.execute(f"SELECT 1 FROM leads WHERE company_id=? AND id!=? AND status IN ({','.join('?' * len(ACTIVE))})",
+                             (lead["company_id"], lead["id"], *ACTIVE)).fetchone())
+
+
 def tick(conn, cfg, now=None):
     """Queue every email that is due. Returns number queued."""
     if db.autopilot_paused(conn):
@@ -70,6 +82,8 @@ def tick(conn, cfg, now=None):
         if db.is_suppressed(conn, lead["email"]):
             db.set_status(conn, lead["id"], "unsubscribed")
             continue
+        if busy_elsewhere(conn, lead):
+            continue   # another campaign is talking to this company right now; start when it's done
         queue_step(conn, lead, 1, cfg, now)
         queued += 1
 

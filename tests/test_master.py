@@ -1,0 +1,155 @@
+"""Master database: one company once, keywords + sources added, email status learned from sending."""
+import sqlite3
+
+import responses
+
+from salesagent import auditor, campaigns, closer, db, hunter, master, sequencer
+
+
+def camp(conn, name):
+    cur = conn.execute("INSERT INTO campaigns (name, status, is_default, pricing, settings, mailbox, created_at, updated_at) "
+                       "VALUES (?, 'active', 0, 'none', '{}', '{}', ?, ?)", (name, db.now(), db.now()))
+    conn.commit()
+    return cur.lastrowid
+
+
+def test_same_company_twice_adds_only_keyword_and_source(conn, cfg):
+    c = campaigns.ensure_default(conn, cfg)
+    a = db.add_lead(conn, source="maps", company="Smile Dental", website="https://smile.example", domain="smile.example",
+                    niche="dentist", city="Leeds", campaign_id=c)
+    b = db.add_lead(conn, source="linkedin", company="Smile Dental Ltd", domain="smile.example",
+                    niche="dental clinic", city="Leeds", campaign_id=c)
+    assert a and b is None
+    assert conn.execute("SELECT COUNT(*) FROM master_companies").fetchone()[0] == 1
+    cid = db.get_lead(conn, a)["company_id"]
+    kws = {r["keyword"] for r in conn.execute("SELECT keyword FROM master_keywords WHERE company_id=?", (cid,))}
+    srcs = {r["source"] for r in conn.execute("SELECT source FROM master_sources WHERE company_id=?", (cid,))}
+    assert kws == {"dentist", "dental clinic"} and srcs == {"maps", "linkedin"}
+
+
+def test_company_can_be_lead_in_two_campaigns(conn, cfg):
+    c1, c2 = campaigns.ensure_default(conn, cfg), camp(conn, "AI agents")
+    a = db.add_lead(conn, source="maps", company="Smile Dental", domain="smile.example", email="hi@smile.example", campaign_id=c1)
+    b = db.add_lead(conn, source="maps", company="Smile Dental", domain="smile.example", campaign_id=c2)
+    assert a and b and a != b
+    assert db.get_lead(conn, a)["company_id"] == db.get_lead(conn, b)["company_id"]
+    assert db.get_lead(conn, b)["email"] == "hi@smile.example"      # the second campaign gets the known email
+
+
+def test_without_website_matched_by_name_and_city(conn, cfg):
+    c = campaigns.ensure_default(conn, cfg)
+    assert db.add_lead(conn, source="maps", company="The Corner Bakery Ltd.", city="Leeds, UK", campaign_id=c)
+    assert db.add_lead(conn, source="osm", company="Corner Bakery", city="Leeds", campaign_id=c) is None
+    assert db.add_lead(conn, source="osm", company="Corner Bakery", city="York", campaign_id=c)   # another shop
+    assert conn.execute("SELECT COUNT(*) FROM master_companies").fetchone()[0] == 2
+
+
+def test_old_database_is_rebuilt_and_backfilled(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript("""
+    CREATE TABLE leads (id INTEGER PRIMARY KEY, source TEXT NOT NULL, company TEXT NOT NULL, website TEXT, domain TEXT,
+      email TEXT, contact_name TEXT, contact_role TEXT, phone TEXT, city TEXT, country TEXT, niche TEXT, signal TEXT,
+      signal_url TEXT, status TEXT NOT NULL DEFAULT 'new', score INTEGER, fit_reason TEXT, seq_step INTEGER NOT NULL DEFAULT 0,
+      next_action_at TEXT, audit_token TEXT UNIQUE, audit_views INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL, UNIQUE(domain), UNIQUE(company, source));
+    CREATE TABLE audits (id INTEGER PRIMARY KEY, lead_id INTEGER NOT NULL REFERENCES leads(id), score INTEGER NOT NULL,
+      issues TEXT NOT NULL, facts TEXT NOT NULL, created_at TEXT NOT NULL);
+    INSERT INTO leads (id, source, company, domain, email, niche, city, status, created_at, updated_at) VALUES
+      (1, 'maps', 'Acme Plumbing', 'acme.example', 'x@acme.example', 'plumber', 'Austin', 'bounced', '2026-01-01', '2026-01-01'),
+      (2, 'jobs', 'Beta Labs', 'beta.example', 'cto@beta.example', 'saas', '', 'replied', '2026-01-01', '2026-01-01'),
+      (3, 'osm', 'Acme Plumbing Ltd', NULL, NULL, 'plumber', 'Austin', 'new', '2026-01-01', '2026-01-01');
+    INSERT INTO audits (lead_id, score, issues, facts, created_at) VALUES (2, 40, '[]', '{}', '2026-12-01T00:00:00+00:00');
+    """)
+    old.commit()
+    old.close()
+    conn = db.connect(str(path))
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='leads'").fetchone()[0]
+    assert "UNIQUE(domain)" not in sql
+    assert conn.execute("SELECT COUNT(*) FROM leads WHERE company_id IS NOT NULL").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0] == 3    # the old duplicate is kept, unlinked
+    assert master.email_status(conn, "x@acme.example") == "invalid"
+    assert master.email_status(conn, "cto@beta.example") == "valid"
+    assert conn.execute("SELECT COUNT(*) FROM master_audits").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM audits WHERE lead_id=2").fetchone()[0] == 1   # foreign keys still fine
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    conn.close()
+    db.connect(str(path)).close()        # second start: nothing to do, no error
+
+
+def test_bounce_marks_invalid_and_moves_to_next_email(conn, cfg):
+    c1, c2 = campaigns.ensure_default(conn, cfg), camp(conn, "AI agents")
+    a = db.add_lead(conn, source="maps", company="Acme", domain="acme.example", email="old@acme.example", campaign_id=c1)
+    b = db.add_lead(conn, source="maps", company="Acme", domain="acme.example", campaign_id=c2)
+    master.add_email(conn, db.get_lead(conn, a)["company_id"], "sales@acme.example", "website")
+    db.update_lead(conn, a, status="in_sequence", seq_step=1)
+    closer.handle_bounce(conn, {"subject": "Undelivered", "body": "Final-Recipient: rfc822; old@acme.example"})
+    assert master.email_status(conn, "old@acme.example") == "invalid"
+    for lid in (a, b):
+        lead = db.get_lead(conn, lid)
+        assert lead["email"] == "sales@acme.example"
+    assert db.get_lead(conn, a)["status"] == "ready" and db.get_lead(conn, a)["seq_step"] == 0
+    # a later search can't bring the bad address back
+    c3 = camp(conn, "Third")
+    lid = db.add_lead(conn, source="import", company="Acme", domain="acme.example", email="old@acme.example", campaign_id=c3)
+    assert db.get_lead(conn, lid)["email"] == "sales@acme.example"
+
+
+def test_bounce_without_other_email_ends_bounced(conn, cfg):
+    c = campaigns.ensure_default(conn, cfg)
+    a = db.add_lead(conn, source="maps", company="Solo", domain="solo.example", email="me@solo.example", campaign_id=c)
+    db.update_lead(conn, a, status="in_sequence", seq_step=1)
+    closer.handle_bounce(conn, {"subject": "Undelivered", "body": "Final-Recipient: rfc822; me@solo.example"})
+    assert db.get_lead(conn, a)["status"] == "bounced"
+
+
+def test_audit_is_reused_for_the_same_website(conn, cfg):
+    c1, c2 = campaigns.ensure_default(conn, cfg), camp(conn, "AI agents")
+    a = db.add_lead(conn, source="maps", company="Old Plumbing", website="http://oldplumbing.com/", domain="oldplumbing.com", campaign_id=c1)
+    b = db.add_lead(conn, source="maps", company="Old Plumbing", website="http://oldplumbing.com/", domain="oldplumbing.com", campaign_id=c2)
+    with responses.RequestsMock() as rs:
+        rs.get("http://oldplumbing.com/", body="<html><title>Plumbing</title><p>info@oldplumbing.com</p></html>")
+        auditor.audit_lead(conn, db.get_lead(conn, a), cfg)
+    with responses.RequestsMock():          # no request allowed: comes from the master
+        auditor.audit_lead(conn, db.get_lead(conn, b), cfg)
+    assert db.get_lead(conn, b)["email"] == "info@oldplumbing.com"
+    assert db.latest_audit(conn, b)["facts"].get("from_cache")
+
+
+def test_hunter_answers_repeat_search_from_master(conn, cfg, monkeypatch):
+    calls = []
+
+    def fake_maps(c):
+        searches = c["hunter"]["maps"]["searches"]
+        calls.append(searches)
+        for niche, city in searches:
+            yield {"source": "maps", "company": f"{niche} co", "website": f"https://{niche}-co.example", "niche": niche, "city": city}
+
+    monkeypatch.setattr(hunter, "SOURCES", {"maps": fake_maps})
+    cfg["hunter"]["maps"].update(niches=["dentist"], cities=["Leeds"], enabled=True)
+    c1, c2 = campaigns.ensure_default(conn, cfg), camp(conn, "AI agents")
+    assert hunter._run_one(conn, cfg, None, c1) == 1
+    assert hunter._run_one(conn, cfg, None, c2) == 1       # same search, other campaign: from the master
+    assert calls == [[["dentist", "Leeds"]]]                # scraped once
+    assert conn.execute("SELECT COUNT(*) FROM master_companies").fetchone()[0] == 1
+
+
+def test_reply_marks_email_valid(conn, cfg, monkeypatch):
+    c = campaigns.ensure_default(conn, cfg)
+    a = db.add_lead(conn, source="maps", company="Acme", domain="acme.example", email="ceo@acme.example", campaign_id=c)
+    db.update_lead(conn, a, status="in_sequence")
+    monkeypatch.setattr(closer, "analyse", lambda *a, **k: {"category": "out_of_office", "reply": "", "needs_human": False,
+                                                             "confidence": 1, "reason": ""})
+    closer.handle_reply(conn, db.get_lead(conn, a), {"subject": "Re: hi", "body": "Away", "message_id": "<m1>",
+                                                    "in_reply_to": None}, cfg, None)
+    assert master.email_status(conn, "ceo@acme.example") == "valid"
+
+
+def test_one_company_gets_one_sequence_at_a_time(conn, cfg):
+    c1, c2 = campaigns.ensure_default(conn, cfg), camp(conn, "AI agents")
+    a = db.add_lead(conn, source="maps", company="Acme", domain="acme.example", email="ceo@acme.example", campaign_id=c1)
+    b = db.add_lead(conn, source="maps", company="Acme", domain="acme.example", campaign_id=c2)
+    db.update_lead(conn, a, status="in_sequence")
+    assert sequencer.busy_elsewhere(conn, db.get_lead(conn, b))
+    db.update_lead(conn, a, status="lost")
+    assert not sequencer.busy_elsewhere(conn, db.get_lead(conn, b))
