@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Logo } from "@/components/logo";
 import { JourneyDemo } from "@/components/landing/journey-demo";
 import { EarlyAccessForm, NavActions, Pricing } from "@/components/landing/parts";
+import { GoogleTagManager } from "@/components/landing/google-tag-manager";
 
 export const metadata: Metadata = {
   title: { absolute: "AdxLead: the sales agent that finds clients and follows up until they pay" },
@@ -41,6 +42,7 @@ const FAQ = [
 export default function Home() {
   return (
     <div className="min-h-dvh bg-canvas text-ink">
+      <GoogleTagManager />
       <header className="sticky top-0 z-30 border-b border-line/70 bg-canvas/90 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
           <Link href="/" className="flex items-center gap-2" aria-label="AdxLead home"><Logo /><span className="text-[16px] font-semibold tracking-[-0.01em]">AdxLead</span></Link>
@@ -137,7 +139,7 @@ export default function Home() {
       <footer className="border-t border-line">
         <div className="mx-auto flex max-w-6xl flex-col gap-3 px-5 py-8 text-[13.5px] text-muted sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <span className="flex items-center gap-2"><Logo className="size-5" /> AdxLead</span>
-          <span className="flex gap-5"><Link href="/login" className="hover:text-ink">Log in</Link><a href="#faq" className="hover:text-ink">FAQ</a><a href="/privacy" className="hover:text-ink">Privacy</a><span>© {new Date().getFullYear()} AdxLead</span></span>
+          <span className="flex gap-5"><a href="/login" className="hover:text-ink">Log in</a><a href="#faq" className="hover:text-ink">FAQ</a><a href="/privacy" className="hover:text-ink">Privacy</a><span>© {new Date().getFullYear()} AdxLead</span></span>
         </div>
       </footer>
     </div>

@@ -1,5 +1,4 @@
 "use client";
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCircle2 } from "lucide-react";
@@ -12,11 +11,11 @@ type Plan = { id: string; name: string; price_usd: number; for: string; features
 export function NavActions() {
   const { me } = useAuth();
   if (me?.authenticated) {
-    return <Link href="/overview" className="inline-flex h-9 items-center rounded-[var(--radius-control)] bg-ink px-3.5 text-[14px] font-medium text-white hover:bg-ink/85">Open the app</Link>;
+    return <a href="/overview" className="inline-flex h-9 items-center rounded-[var(--radius-control)] bg-ink px-3.5 text-[14px] font-medium text-white hover:bg-ink/85">Open the app</a>;
   }
   return (
     <div className="flex items-center gap-1 sm:gap-2">
-      <Link href="/login" className="inline-flex h-9 items-center rounded-[var(--radius-control)] px-3 text-[14px] font-medium text-ink hover:bg-sunken">Log in</Link>
+      <a href="/login" className="inline-flex h-9 items-center rounded-[var(--radius-control)] px-3 text-[14px] font-medium text-ink hover:bg-sunken">Log in</a>
       <a href="#early-access" className="inline-flex h-9 items-center rounded-[var(--radius-control)] bg-pine px-3.5 text-[14px] font-medium text-white hover:bg-pine-deep">
         <span className="sm:hidden">Get access</span><span className="hidden sm:inline">Request early access</span>
       </a>

@@ -2,6 +2,7 @@
 
 Run:  python frontend/e2e/server.py 43199 &   then   python frontend/e2e/smoke.py [out_dir]
 """
+import re
 import sys
 import time
 from pathlib import Path
@@ -30,11 +31,14 @@ with sync_playwright() as p:
     # public home page, logged out, desktop + mobile
     for vp, size in (("desktop", {"width": 1440, "height": 900}), ("mobile", {"width": 390, "height": 844})):
         ctx = browser.new_context(viewport=size, reduced_motion="reduce")
+        ctx.route(re.compile(r"https://[^/]*(googletagmanager|google-analytics)\.com/.*"), lambda r: r.fulfill(body="", content_type="application/javascript"))  # no outside calls in tests
         page = ctx.new_page()
         watch(page, f"home-{vp}")
         page.goto(BASE + "/")
         expect(page.get_by_role("heading", level=1)).to_contain_text("finds your next clients")
         expect(page.get_by_text("$149").first).to_be_visible()
+        if page.evaluate("!(window.dataLayer || []).some(e => e && e.event === 'gtm.js')"):
+            problems.append(f"home {vp}: Google Tag Manager didn't start")
         page.get_by_role("tab", name="Proposal").click()
         expect(page.get_by_text("Sent only after you press Send.")).to_be_visible()
         overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
@@ -53,6 +57,7 @@ with sync_playwright() as p:
         ctx.close()
     for vp, size in (("desktop", {"width": 1440, "height": 900}), ("mobile", {"width": 390, "height": 844})):
         ctx = browser.new_context(viewport=size)
+        ctx.route(re.compile(r"https://[^/]*(googletagmanager|google-analytics)\.com/.*"), lambda r: r.fulfill(body="", content_type="application/javascript"))  # no outside calls in tests
         page = ctx.new_page()
         watch(page, vp)
         page.goto(BASE + "/login")
@@ -77,6 +82,7 @@ with sync_playwright() as p:
 
     # functional checks on desktop
     ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+    ctx.route(re.compile(r"https://[^/]*(googletagmanager|google-analytics)\.com/.*"), lambda r: r.fulfill(body="", content_type="application/javascript"))  # no outside calls in tests
     page = ctx.new_page()
     watch(page, "flow")
     page.goto(BASE + "/login")
@@ -122,6 +128,8 @@ with sync_playwright() as p:
     expect(page).to_have_url(BASE + "/campaigns")
 
     # admin panel: owner only, AI keys live here (not in Integrations)
+    if page.evaluate("typeof window.dataLayer !== 'undefined'"):
+        problems.append("Google Tag Manager runs inside the app")
     page.goto(BASE + "/admin")
     expect(page.get_by_role("heading", name="AI for all accounts")).to_be_visible()
     expect(page.get_by_role("cell", name="You", exact=False).first).to_be_visible()

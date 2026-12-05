@@ -152,7 +152,7 @@ def headers(resp):
     resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
     resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
-    resp.headers.setdefault("Content-Security-Policy", CSP)
+    resp.headers.setdefault("Content-Security-Policy", CSP_LANDING if request.path in LANDING_PATHS else CSP)
     # HSTS is sent by nginx (deploy/nginx.conf), so it is not added here twice
     if request.path.startswith(("/api/", "/classic/")) and resp.mimetype == "application/json":
         resp.headers.setdefault("Cache-Control", "no-store")
@@ -164,6 +164,17 @@ def headers(resp):
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
        "base-uri 'self'; form-action 'self'; object-src 'none'")
+
+# The public landing page alone also loads Google Tag Manager (and the Google tags it runs). The app, login,
+# audit, proposal and unsubscribe pages keep the strict policy above, so no lead data reaches Google.
+LANDING_PATHS = ("/", "/index.html")
+_GOOGLE = ("https://www.googletagmanager.com https://*.googletagmanager.com https://*.google-analytics.com "
+           "https://*.analytics.google.com https://*.g.doubleclick.net https://www.googleadservices.com "
+           "https://www.google.com https://*.google.co.in")
+CSP_LANDING = ("default-src 'self'; script-src 'self' 'unsafe-inline' " + _GOOGLE + "; style-src 'self' 'unsafe-inline'; "
+               "img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' " + _GOOGLE + "; "
+               "frame-src https://www.googletagmanager.com https://td.doubleclick.net; frame-ancestors 'none'; "
+               "base-uri 'self'; form-action 'self'; object-src 'none'")
 
 
 app.jinja_env.filters["href"] = net.safe_href

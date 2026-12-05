@@ -160,3 +160,11 @@ def test_port_465_uses_ssl(monkeypatch):
     monkeypatch.setattr(mailer, "_smtp", lambda mb: ("smtp.gmail.com", 587, "a@x.example", "pw"))
     mailer.send("b@y.example", "s", "b")
     assert used[-2:] == ["Plain", "starttls"]
+
+
+def test_google_tag_manager_only_on_the_landing_page(client):
+    landing = client.get("/").headers.get("Content-Security-Policy", "")
+    app_page = client.get("/login").headers.get("Content-Security-Policy", "")
+    api = client.get("/api/v1/auth/me").headers.get("Content-Security-Policy", "")
+    assert "googletagmanager.com" in landing
+    assert "googletagmanager.com" not in app_page and "googletagmanager.com" not in api

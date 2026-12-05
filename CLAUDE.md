@@ -171,6 +171,9 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
 `tests/` · `deploy/` install script, systemd, cron, nginx · `config.example.yaml` · `.env.example`.
 
 ## Frontend rules
+- Google Tag Manager (GTM-WGBP4KCH, `components/landing/google-tag-manager.tsx`) runs on the public landing page
+  only (`/`, CSP `CSP_LANDING` in web/app.py). Never in the app, login, audit, proposal or unsubscribe pages;
+  landing links into the app are plain `<a>` (full page load) so GTM is not carried into the dashboard.
 - Every screen reads real data from `/api/v1`; no hardcoded numbers or demo data. Loading, error and empty states.
 - Writes send the `X-CSRF-Token` header (`lib/api.ts` does it). Proposals are only sent after a confirm dialog
   (`POST /deals/<id>/send {confirm:true}`), never in tests.
