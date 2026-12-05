@@ -69,10 +69,13 @@ def short_signature(offer):
     return f"\n\n{offer.get('sender_name', '')}\n{offer.get('sender_title', '')}\n{offer.get('website', '')}"
 
 
-def signature(offer):
+def signature(offer, lead=None):
     """Cold-email signature: postal address + opt-out line (CAN-SPAM / PECR)."""
-    return (short_signature(offer) +
-            f"\n\n{offer.get('postal_address', '')}\nNot relevant? Reply \"unsubscribe\" and I won't email again.")
+    from . import optout
+    link = optout.url(lead) if lead is not None else None
+    stop = (f"Not relevant? Unsubscribe here: {link} (or reply \"unsubscribe\") and I won't email again." if link
+            else "Not relevant? Reply \"unsubscribe\" and I won't email again.")
+    return short_signature(offer) + f"\n\n{offer.get('postal_address', '')}\n{stop}"
 
 
 def greeting(lead):
@@ -198,4 +201,4 @@ def write(conn, lead, step, cfg, previous=""):
         subject, body = template(lead, audit, step, offer, cloudesk)
     if step in (1, 5) and not subject:
         subject = template(lead, audit, step, offer, cloudesk)[0]
-    return subject, body + signature(offer)
+    return subject, body + signature(offer, lead)

@@ -89,10 +89,14 @@ CREATE TABLE IF NOT EXISTS events (
     detail TEXT,
     created_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS suppression (
-    email TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS suppression (   -- per account: who must not get this account's emails
+    account_id INTEGER NOT NULL DEFAULT 1,   -- the AdxLead account (1 = owner until SaaS accounts exist)
+    email TEXT NOT NULL,
+    company_id INTEGER,                      -- set on unsubscribe: the whole company is stopped for this account
+    campaign_id INTEGER,                     -- the campaign they opted out from (for stats)
     reason TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (account_id, email)
 );
 CREATE TABLE IF NOT EXISTS notes (
     id INTEGER PRIMARY KEY,
@@ -265,8 +269,24 @@ def _rebuild_leads(conn):
         conn.execute("PRAGMA foreign_keys = ON")
 
 
+def _rebuild_suppression(conn):
+    """Old suppression was one global list (email primary key). Now it's per account."""
+    if "account_id" in {r[1] for r in conn.execute("PRAGMA table_info(suppression)")}:
+        return
+    conn.commit()
+    conn.execute("ALTER TABLE suppression RENAME TO suppression_old")
+    create = SCHEMA.split("CREATE TABLE IF NOT EXISTS suppression (", 1)[1].split(");", 1)[0]
+    conn.execute(f"CREATE TABLE suppression ({create})")
+    conn.execute("INSERT OR IGNORE INTO suppression (account_id, email, reason, created_at) "
+                 "SELECT 1, email, reason, created_at FROM suppression_old")
+    conn.execute("DROP TABLE suppression_old")
+    conn.commit()
+
+
 def _migrate(conn):
     _rebuild_leads(conn)
+    _rebuild_suppression(conn)
+    _add_column(conn, "campaigns", "account_id", "INTEGER NOT NULL DEFAULT 1")   # SaaS: the account that owns it
     _add_column(conn, "leads", "campaign_id", "INTEGER REFERENCES campaigns(id)")
     _add_column(conn, "leads", "mailbox_id", "INTEGER")          # the mailbox that wrote to this lead first
     _add_column(conn, "leads", "company_id", "INTEGER REFERENCES master_companies(id)")
@@ -402,17 +422,35 @@ def cancel_pending(conn, lead_id, kinds=("first", "followup", "nurture")):
     conn.commit()
 
 
-def is_suppressed(conn, email):
+def account_of(conn, lead):
+    """The AdxLead account a lead belongs to (through its campaign)."""
+    if lead is not None and lead["campaign_id"]:
+        row = conn.execute("SELECT account_id FROM campaigns WHERE id=?", (lead["campaign_id"],)).fetchone()
+        if row:
+            return row["account_id"]
+    return 1
+
+
+def is_suppressed(conn, email, account_id=1):
+    """True if this account must not email the address: it (or its company) unsubscribed from this account,
+    or the address bounced for anyone (invalid in the master database)."""
     if not email:
         return False
-    return conn.execute("SELECT 1 FROM suppression WHERE email=?", (email.lower(),)).fetchone() is not None
+    email = email.lower()
+    row = conn.execute(
+        "SELECT 1 FROM suppression WHERE account_id=? AND (email=? OR company_id IN "
+        "(SELECT company_id FROM master_emails WHERE email=? AND company_id IS NOT NULL)) "
+        "UNION ALL SELECT 1 FROM master_emails WHERE email=? AND status='invalid' LIMIT 1",
+        (account_id, email, email, email)).fetchone()
+    return row is not None
 
 
-def suppress(conn, email, reason):
+def suppress(conn, email, reason, account_id=1, company_id=None, campaign_id=None):
     if not email:
         return
-    conn.execute("INSERT OR IGNORE INTO suppression (email, reason, created_at) VALUES (?,?,?)",
-                 (email.lower(), reason, now()))
+    conn.execute("INSERT INTO suppression (account_id, email, company_id, campaign_id, reason, created_at) VALUES (?,?,?,?,?,?) "
+                 "ON CONFLICT(account_id, email) DO UPDATE SET company_id=COALESCE(excluded.company_id, company_id), "
+                 "reason=excluded.reason", (account_id, email.lower(), company_id, campaign_id, reason, now()))
     conn.commit()
 
 

@@ -76,7 +76,7 @@ def test_qualifier_uses_claude_for_fit_and_contact(conn, cfg, monkeypatch):
 
 # ---------------------------------------------------------------- sequencer + sender
 def run_sender(conn, cfg, now, sent):
-    return mailer.send_due(conn, cfg, now=now, sender=lambda to, s, b, irt=None: sent.append((to, s, b, irt)) or f"<id{len(sent)}@x>",
+    return mailer.send_due(conn, cfg, now=now, sender=lambda to, s, b, irt=None, **kw: sent.append((to, s, b, irt)) or f"<id{len(sent)}@x>",
                            sleep=lambda s: None)
 
 

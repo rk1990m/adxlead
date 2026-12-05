@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 
-from . import campaigns, db, mailboxes, master
+from . import campaigns, db, mailboxes, master, optout
 from .config import env
 from .schedule import in_window, iso, lead_tz, next_send_time, parse
 
@@ -27,7 +27,7 @@ def _smtp(mailbox):
     return env("SMTP_HOST"), int(env("SMTP_PORT", "587")), env("SMTP_USER"), env("SMTP_PASSWORD")
 
 
-def send(to, subject, body, in_reply_to=None, mailbox=None):
+def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None):
     msg = EmailMessage()
     host, port, user, password = _smtp(mailbox)
     mb = mailbox or {}
@@ -41,7 +41,12 @@ def send(to, subject, body, in_reply_to=None, mailbox=None):
     if in_reply_to:
         msg["In-Reply-To"] = in_reply_to
         msg["References"] = in_reply_to
-    msg["List-Unsubscribe"] = f"<mailto:{from_addr}?subject=unsubscribe>"
+    if unsubscribe_url:
+        # RFC 8058 one-click: Gmail/Yahoo show an Unsubscribe button that POSTs to this URL
+        msg["List-Unsubscribe"] = f"<{unsubscribe_url}>, <mailto:{from_addr}?subject=unsubscribe>"
+        msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    else:
+        msg["List-Unsubscribe"] = f"<mailto:{from_addr}?subject=unsubscribe>"
     msg.set_content(body)
     with smtplib.SMTP(host, port, timeout=30) as s:
         s.starttls()
@@ -98,7 +103,7 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
     n = 0
     for m in rows:
         lead = db.get_lead(conn, m["lead_id"])
-        if not m["to_email"] or db.is_suppressed(conn, m["to_email"]):
+        if not m["to_email"] or (m["kind"] in WINDOWED and db.is_suppressed(conn, m["to_email"], db.account_of(conn, lead))):
             conn.execute("UPDATE messages SET status='skipped', note='suppressed or no email' WHERE id=?", (m["id"],))
             conn.commit()
             continue
@@ -131,11 +136,14 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
             if legacy["used"] >= legacy["room"]:
                 continue
         details = mailboxes.creds(box, lead_cfg.get("sending", {}).get("from_name")) if box is not None else None
+        extra = {}
+        if details:
+            extra["mailbox"] = details
+        unsub = optout.url(lead) if cold else None
+        if unsub:
+            extra["unsubscribe_url"] = unsub
         try:
-            if details:
-                msg_id = sender(m["to_email"], m["subject"], m["body"], m["in_reply_to"], mailbox=details)
-            else:
-                msg_id = sender(m["to_email"], m["subject"], m["body"], m["in_reply_to"])
+            msg_id = sender(m["to_email"], m["subject"], m["body"], m["in_reply_to"], **extra)
         except Exception as exc:
             log.error("send failed to %s: %s", m["to_email"], exc)
             continue

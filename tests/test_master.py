@@ -60,6 +60,8 @@ def test_old_database_is_rebuilt_and_backfilled(tmp_path):
       (2, 'jobs', 'Beta Labs', 'beta.example', 'cto@beta.example', 'saas', '', 'replied', '2026-01-01', '2026-01-01'),
       (3, 'osm', 'Acme Plumbing Ltd', NULL, NULL, 'plumber', 'Austin', 'new', '2026-01-01', '2026-01-01');
     INSERT INTO audits (lead_id, score, issues, facts, created_at) VALUES (2, 40, '[]', '{}', '2026-12-01T00:00:00+00:00');
+    CREATE TABLE suppression (email TEXT PRIMARY KEY, reason TEXT, created_at TEXT NOT NULL);
+    INSERT INTO suppression VALUES ('no@thanks.example', 'asked to unsubscribe', '2026-01-01');
     """)
     old.commit()
     old.close()
@@ -73,6 +75,7 @@ def test_old_database_is_rebuilt_and_backfilled(tmp_path):
     assert conn.execute("SELECT COUNT(*) FROM master_audits").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM audits WHERE lead_id=2").fetchone()[0] == 1   # foreign keys still fine
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert db.is_suppressed(conn, "no@thanks.example", 1) and not db.is_suppressed(conn, "no@thanks.example", 2)
     conn.close()
     db.connect(str(path)).close()        # second start: nothing to do, no error
 
@@ -153,3 +156,76 @@ def test_one_company_gets_one_sequence_at_a_time(conn, cfg):
     assert sequencer.busy_elsewhere(conn, db.get_lead(conn, b))
     db.update_lead(conn, a, status="lost")
     assert not sequencer.busy_elsewhere(conn, db.get_lead(conn, b))
+
+
+# ---- unsubscribe: per account, every campaign of that account, whole company ----
+from salesagent import mailer, optout  # noqa: E402
+
+
+def two_accounts(conn, cfg):
+    a1 = campaigns.ensure_default(conn, cfg)            # account 1 (e.g. one user)
+    a2 = camp(conn, "Account 1, second offer")
+    b1 = camp(conn, "Other account")
+    conn.execute("UPDATE campaigns SET account_id=2 WHERE id=?", (b1,))
+    conn.commit()
+    leads = {k: db.add_lead(conn, source="maps", company="Customer A", domain="cust-a.example", email="info@cust-a.example",
+                            campaign_id=c) for k, c in (("a1", a1), ("a2", a2), ("b1", b1))}
+    for lid in leads.values():
+        db.update_lead(conn, lid, status="in_sequence")
+    return leads
+
+
+def test_unsubscribe_stops_that_account_only(conn, cfg):
+    leads = two_accounts(conn, cfg)
+    optout.unsubscribe(conn, db.get_lead(conn, leads["a1"]), "link")
+    assert db.get_lead(conn, leads["a1"])["status"] == "unsubscribed"
+    assert db.get_lead(conn, leads["a2"])["status"] == "unsubscribed"      # all campaigns of that account
+    assert db.get_lead(conn, leads["b1"])["status"] == "in_sequence"       # the other account continues
+    assert db.is_suppressed(conn, "info@cust-a.example", 1)
+    assert db.is_suppressed(conn, "ceo@cust-a.example", 1) is False         # unknown address: not linked yet
+    master.add_email(conn, db.get_lead(conn, leads["a1"])["company_id"], "ceo@cust-a.example")
+    assert db.is_suppressed(conn, "ceo@cust-a.example", 1)                  # same company: stopped too
+    assert not db.is_suppressed(conn, "info@cust-a.example", 2)
+    assert conn.execute("SELECT COUNT(*) FROM master_emails WHERE status='invalid'").fetchone()[0] == 0   # master untouched
+
+
+def test_unsubscribe_link_needs_post_and_valid_token(conn, cfg, monkeypatch):
+    from salesagent.web import app as webapp
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://adx.example")
+    leads = two_accounts(conn, cfg)
+    monkeypatch.setattr(webapp, "conn", lambda: conn)
+    client = webapp.app.test_client()
+    lead = db.get_lead(conn, leads["a1"])
+    url = optout.url(lead)
+    assert url.startswith("https://adx.example/u/")
+    path = url.replace("https://adx.example", "")
+    assert client.get(path).status_code == 200
+    assert db.get_lead(conn, leads["a1"])["status"] == "in_sequence"       # opening the link does nothing
+    assert client.get(path[:-1] + "x").status_code == 404                  # forged token
+    r = client.post(path, data={"List-Unsubscribe": "One-Click"})        # Gmail button
+    assert r.status_code == 200
+    assert db.get_lead(conn, leads["a2"])["status"] == "unsubscribed"
+    assert db.get_lead(conn, leads["b1"])["status"] == "in_sequence"
+
+
+def test_cold_email_has_link_and_one_click_header(conn, cfg, monkeypatch):
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://adx.example")
+    from salesagent import writer
+    c = campaigns.ensure_default(conn, cfg)
+    lid = db.add_lead(conn, source="maps", company="Acme", domain="acme.example", email="a@acme.example", campaign_id=c)
+    assert "https://adx.example/u/" in writer.signature(cfg["offer"], db.get_lead(conn, lid))
+    sent = {}
+
+    class FakeSMTP:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def starttls(self): pass
+        def login(self, *a): pass
+        def send_message(self, msg): sent["msg"] = msg
+
+    monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(mailer, "_smtp", lambda mb: ("h", 587, "me@x.example", "pw"))
+    mailer.send("a@acme.example", "hi", "body", unsubscribe_url="https://adx.example/u/1.abc")
+    assert sent["msg"]["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+    assert "https://adx.example/u/1.abc" in sent["msg"]["List-Unsubscribe"]

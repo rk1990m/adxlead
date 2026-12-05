@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% include "_public_head.html" %}
+<title>Unsubscribe</title>
+<style>
+  .box { max-width:520px; margin:12vh auto 0; }
+  button { font:inherit; font-weight:600; background:var(--ink); color:#fff; border:0; border-radius:10px; padding:12px 20px; cursor:pointer; }
+  button:focus-visible { outline:3px solid var(--acc); outline-offset:2px; }
+</style>
+</head>
+<body>
+<div class="wrap"><div class="box card">
+{% if state == 'invalid' %}
+  <h1>This link doesn't work</h1>
+  <p class="lede">It may be incomplete. Reply "unsubscribe" to the email and you won't hear from the sender again.</p>
+{% elif state == 'done' or done %}
+  <h1>You're unsubscribed</h1>
+  <p class="lede">You won't get any more emails from {{ sender }}. This applies to every address at your company.</p>
+{% else %}
+  <h1>Stop emails from {{ sender }}?</h1>
+  <p class="lede">You won't get any more emails from {{ sender }}, about this or anything else. This applies to every address at your company.</p>
+  <form method="post" action="/u/{{ token }}"><button type="submit">Unsubscribe</button></form>
+{% endif %}
+</div></div>
+</body>
+</html>

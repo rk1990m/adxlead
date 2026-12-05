@@ -79,7 +79,7 @@ def tick(conn, cfg, now=None):
     for lead in conn.execute("SELECT * FROM leads WHERE status='ready' ORDER BY score DESC").fetchall():
         if lead["campaign_id"] in paused:
             continue
-        if db.is_suppressed(conn, lead["email"]):
+        if db.is_suppressed(conn, lead["email"], db.account_of(conn, lead)):
             db.set_status(conn, lead["id"], "unsubscribed")
             continue
         if busy_elsewhere(conn, lead):
@@ -109,7 +109,7 @@ def tick(conn, cfg, now=None):
     for lead in conn.execute("SELECT * FROM leads WHERE status='nurture' AND next_action_at IS NOT NULL").fetchall():
         if lead["campaign_id"] in paused:
             continue
-        if now >= parse(lead["next_action_at"]) and not db.is_suppressed(conn, lead["email"]):
+        if now >= parse(lead["next_action_at"]) and not db.is_suppressed(conn, lead["email"], db.account_of(conn, lead)):
             queue_step(conn, lead, 5, cfg, now)
             queued += 1
 

@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import auditor, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, payments, pricing, qualifier, report, site_import
+from .. import auditor, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, pricing, qualifier, report, site_import
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -439,7 +439,7 @@ def _set_status(c, lead, status, why):
     if status in ("meeting_booked", "won", "lost", "unsubscribed", "disqualified"):
         db.cancel_pending(c, lead["id"])
     if status == "unsubscribed":
-        db.suppress(c, lead["email"], "marked by owner")
+        optout.unsubscribe(c, lead, "owner")
     db.set_status(c, lead["id"], status, why)
 
 

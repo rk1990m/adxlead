@@ -14,7 +14,7 @@ from functools import wraps
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from .. import campaigns, cli, db, deals, mailboxes, payments, pricing
+from .. import campaigns, cli, db, deals, mailboxes, optout, payments, pricing
 from .. import settings_store as ss
 from ..config import env, load_config
 
@@ -30,7 +30,7 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 MAX_FAILS, WINDOW = 5, 15 * 60
 _fails = defaultdict(deque)
 
-PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static"}
+PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static", "unsubscribe_page"}
 BOARD = ["in_sequence", "replied", "interested", "meeting_booked", "proposal_sent", "won", "nurture"]
 
 _conn = None
@@ -249,7 +249,7 @@ def lead_update(lead_id):
         if status in ("meeting_booked", "won", "lost", "unsubscribed"):
             db.cancel_pending(c, lead_id)
         if status == "unsubscribed":
-            db.suppress(c, db.get_lead(c, lead_id)["email"], "marked by owner")
+            optout.unsubscribe(c, db.get_lead(c, lead_id), "owner")
         db.set_status(c, lead_id, status, "changed by owner")
     return redirect(url_for("lead", lead_id=lead_id))
 
@@ -488,6 +488,25 @@ def audit_page(token):
     lcfg = campaigns.for_lead(conn(), cfg(), row)
     return render_template("audit_public.html", lead=row, audit=db.latest_audit(conn(), row["id"]), offer=lcfg["offer"],
                            cloudesk=campaigns.uses_cloudesk_pricing(lcfg))
+
+
+@app.route("/u/<token>", methods=["GET", "POST"])
+def unsubscribe_page(token):
+    """Opt-out link from cold emails. GET shows a confirm button (mail scanners open links; they must not
+    unsubscribe anyone); POST unsubscribes - also the RFC 8058 one-click POST from Gmail/Yahoo."""
+    c = conn()
+    lid = optout.lead_id_from(token)
+    lead = db.get_lead(c, lid) if lid else None
+    if lead is None:
+        return render_template("unsubscribe.html", state="invalid", sender=None), 404
+    sender = campaigns.for_lead(c, cfg(), lead)["offer"].get("company") or "us"
+    if request.method == "POST":
+        how = "one-click" if request.form.get("List-Unsubscribe") == "One-Click" else "link"
+        if lead["status"] != "unsubscribed":
+            optout.unsubscribe(c, lead, how)
+        return render_template("unsubscribe.html", state="done", sender=sender, token=token)
+    return render_template("unsubscribe.html", state="ask", sender=sender, token=token,
+                           done=lead["status"] == "unsubscribed")
 
 
 @app.route("/proposal/<token>")

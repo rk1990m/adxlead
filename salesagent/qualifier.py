@@ -78,7 +78,7 @@ def qualify_lead(conn, lead, cfg):
         reasons.append("no email found")
     if (lead["score"] or 0) < int(qcfg.get("min_score", 30)):
         reasons.append(f"score {lead['score']} below minimum")
-    if db.is_suppressed(conn, lead["email"]):
+    if db.is_suppressed(conn, lead["email"], db.account_of(conn, lead)):
         reasons.append("email is on the do-not-contact list")
     if is_recruiter(lead["company"]):
         reasons.append("recruiter/staffing company")

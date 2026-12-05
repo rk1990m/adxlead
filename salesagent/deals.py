@@ -341,7 +341,7 @@ def renewals(conn, cfg, now=None):
         deal = get_deal(conn, row["id"])
         meta = deal["payment_meta"]
         lead = db.get_lead(conn, deal["lead_id"])
-        if lead is None or lead["status"] in ("lost", "unsubscribed") or db.is_suppressed(conn, lead["email"]):
+        if lead is None or lead["status"] in ("lost", "unsubscribed") or db.is_suppressed(conn, lead["email"], db.account_of(conn, lead)):
             continue
         lcfg = campaigns.for_lead(conn, cfg, lead)
         camp = campaigns.get(conn, lead["campaign_id"] or campaigns.default_id(conn))

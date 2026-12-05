@@ -123,7 +123,7 @@ def test_campaign_rotates_its_mailboxes_and_keeps_one_per_lead(conn, cfg):
     cid = add_campaign(conn, mailboxes_=[a, b])
     leads = queue_cold(conn, cid, 3, "r")
     calls = []
-    sender = lambda to, s, body, irt=None, mailbox=None: calls.append((to, mailbox["smtp_user"], mailbox["smtp_password"])) or f"<{len(calls)}>"
+    sender = lambda to, s, body, irt=None, mailbox=None, **kw: calls.append((to, mailbox["smtp_user"], mailbox["smtp_password"])) or f"<{len(calls)}>"
     assert mailer.send_due(conn, cfg, TUE_9AM_CHICAGO, sleep=lambda *_: None, sender=sender) == 2   # each mailbox: 1 a day
     assert sorted(c[1] for c in calls) == ["a@rank.example", "b@rank.example"] and calls[0][2].startswith("pw-")
     first_lead = db.get_lead(conn, leads[0])

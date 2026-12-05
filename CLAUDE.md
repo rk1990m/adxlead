@@ -56,6 +56,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   bounce (never used again; the lead moves to the company's next email). Website audits reused 30 days; a maps
   keyword + city scraped in the last 30 days is answered from the master (`hunter._from_master`). One company gets
   one cold sequence at a time (`sequencer.busy_elsewhere`). No global unsubscribe block in the master.
+- Unsubscribe (`optout.py`): per account (`campaigns.account_id`, 1 = owner until SaaS accounts). Link `/u/<token>`
+  (HMAC token, GET = confirm page, POST = unsubscribe, also RFC 8058 one-click from Gmail/Yahoo), reply
+  "unsubscribe", or owner marking it - all stop every campaign of that account for that address and its company.
+  Other accounts keep going. `db.is_suppressed(conn, email, account_id)` also blocks master-invalid addresses.
 - `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,
   pages fetched with `net.fetch_page`); AI target suggestions; price file parsing. Nothing is saved there.
 

@@ -15,7 +15,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import campaigns, db, llm, mailboxes, mailer, notify, pricing, master
+from . import campaigns, db, llm, mailboxes, mailer, notify, pricing, master, optout
 from .schedule import iso
 from .writer import short_signature
 
@@ -141,8 +141,7 @@ def handle_reply(conn, lead, msg, cfg, now):
         db.cancel_pending(conn, lead["id"])
 
     if cat == "unsubscribe":
-        db.suppress(conn, lead["email"], "asked to unsubscribe")
-        db.set_status(conn, lead["id"], "unsubscribed")
+        optout.unsubscribe(conn, lead, "reply")
         return cat
     if cat == "not_interested":
         db.set_status(conn, lead["id"], "lost", "not interested")
