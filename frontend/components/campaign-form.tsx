@@ -24,7 +24,7 @@ type Form = {
   provider: string; link_url: string; instructions: string; razorpay_key_id: string; razorpay_key_secret: string; stripe_secret: string; stripe_webhook_secret: string; razorpay_webhook_secret: string;
   markets: string; niches: string; cities: string; search_terms: string; countries: string; hiring_keywords: string; funding: boolean; agency_reviews: boolean;
   ideal_customer: string; min_score: string; d1: string; d2: string; d3: string;
-  mailbox_ids: number[]; from_name: string; checks: string[];
+  mailbox_ids: number[]; from_name: string; checks: string[]; reply_mailbox_id: string;
   pb_type: string; contact_roles: string; angle: string; report: boolean; answers: BusinessProfile;
 };
 const ANSWER_KEYS = ["customers", "deal_size", "regions", "buyers", "not_fit", "when_needed"] as const;
@@ -46,6 +46,7 @@ function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
     min_score: s.qualifier?.min_score != null ? String(s.qualifier.min_score) : "",
     d1: d[0] ? String(d[0]) : "", d2: d[1] ? String(d[1]) : "", d3: d[2] ? String(d[2]) : "",
     mailbox_ids: c?.mailbox_ids || [], from_name: s.sending?.from_name || "", checks: s.auditor?.checks || [],
+    reply_mailbox_id: s.sending?.reply_mailbox_id ? String(s.sending.reply_mailbox_id) : "",
     pb_type: c?.playbook?.type || "", contact_roles: lines(c?.playbook?.contact_roles), angle: c?.playbook?.angle || "",
     report: c?.playbook ? !!c.playbook.report : false, answers: { ...(c?.profile || {}) },
   };
@@ -66,7 +67,7 @@ function toPayload(f: Form) {
         hiring: { keywords: split(f.hiring_keywords) }, funding: { enabled: f.funding }, agency_reviews: { enabled: f.agency_reviews } },
       qualifier: { ideal_customer: f.ideal_customer, min_score: f.min_score },
       sequence: { followup_days: f.d1 && f.d2 && f.d3 ? [f.d1, f.d2, f.d3] : [] },
-      sending: { from_name: f.from_name },
+      sending: { from_name: f.from_name, reply_mailbox_id: f.reply_mailbox_id || null },
       auditor: { checks: f.checks },
     },
     ...(f.pb_type ? { playbook: { type: f.pb_type, contact_roles: byLine(f.contact_roles), angle: f.angle, report: f.report, buyer: f.ideal_customer } } : {}),
@@ -510,6 +511,17 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
             <div className="mt-4 max-w-md"><Field label="From name on the main mailbox" htmlFor="c-from" hint="What people see for this campaign, e.g. Asha from Rank Studio.">
               <Input id="c-from" value={f.from_name} onChange={set("from_name")} placeholder={main.sender_name || ""} /></Field></div>
           )}
+          <div className="mt-4 max-w-xl">
+            <Field label="When someone replies, answer from" htmlFor="c-reply-box"
+              hint="Cold emails go from the mailboxes above. Replies, proposals and payment emails can come from your main address, e.g. rohit@cloudesk.work, in the same thread. That mailbox is never used for cold emails.">
+              <Select id="c-reply-box" value={f.reply_mailbox_id} onChange={set("reply_mailbox_id")}>
+                <option value="">The same mailbox that sent the cold email</option>
+                {boxes.map((b) => <option key={b.id} value={String(b.id)}>#{b.id} {b.label || b.address}{f.mailbox_ids.includes(b.id) ? " (also sends cold emails here)" : ""}</option>)}
+              </Select>
+            </Field>
+            {f.reply_mailbox_id && f.mailbox_ids.includes(Number(f.reply_mailbox_id)) &&
+              <p className="mt-1 text-[12.5px] text-amber">This mailbox is also ticked for cold emails above. It will be kept for replies only.</p>}
+          </div>
           <More label="Follow-up timing">
             <Row label="Days between follow-ups" hint="After email 1, follow-up 1 and follow-up 2. Empty: Settings.">
               <div className="flex items-center gap-2">{(["d1", "d2", "d3"] as const).map((k) => <div key={k} className="w-20"><Input aria-label={`Gap ${k.slice(1)}`} type="number" min={1} max={60} value={f[k]} onChange={set(k)} placeholder={{ d1: "3", d2: "4", d3: "7" }[k]} /></div>)}</div>

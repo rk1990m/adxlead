@@ -1179,6 +1179,18 @@ def _num(v, lo, hi):
     return n
 
 
+def _reply_box(v):
+    if v in (None, "", 0, "0"):
+        return None
+    try:
+        mid = int(v)
+    except (TypeError, ValueError):
+        raise ValueError("Pick a mailbox for replies.")
+    if not mailboxes.get(conn(), mid):
+        raise ValueError("That mailbox for replies doesn't exist.")
+    return mid
+
+
 def _clean_settings(data):
     """Whitelist + type-check the campaign settings the app sends."""
     o = data.get("offer") or {}
@@ -1200,7 +1212,8 @@ def _clean_settings(data):
     return {"offer": offer, "hunter": hunter,
             "qualifier": {"ideal_customer": str(q.get("ideal_customer") or "").strip()[:1500], "min_score": _num(q.get("min_score"), 0, 100)},
             "sequence": {"followup_days": days if len(days) == 3 else []},
-            "sending": {"daily_limit": _num(snd.get("daily_limit"), 1, 500), "from_name": str(snd.get("from_name") or "").strip()[:100]},
+            "sending": {"daily_limit": _num(snd.get("daily_limit"), 1, 500), "from_name": str(snd.get("from_name") or "").strip()[:100],
+                        "reply_mailbox_id": _reply_box(snd.get("reply_mailbox_id"))},
             "auditor": {"checks": [x for x in ((data.get("auditor") or {}).get("checks") or []) if x in auditor.ALL_CHECKS]}}
 
 

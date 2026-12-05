@@ -126,14 +126,19 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
                 conn.commit()
                 continue
         box = None
-        if use_boxes:
+        warm_id = (lead_cfg.get("sending") or {}).get("reply_mailbox_id")
+        warm = mailboxes.get(conn, int(warm_id)) if (use_boxes and not cold and warm_id) else None
+        if warm is not None and warm["status"] == "active":
+            box = warm      # a person answered: the conversation continues from the main-domain mailbox
+        elif use_boxes:
             box = mailboxes.get(conn, lead["mailbox_id"]) if lead["mailbox_id"] else None
             if box is not None:
                 if cold and (box["status"] != "active" or room(box) <= 0):
                     continue
-            else:
+            if box is None:
                 pool = mailboxes.for_campaign(conn, camp) if camp is not None else [mailboxes.get(conn, mailboxes.main_id(conn))]
-                pool = [b for b in pool if b is not None and (not cold or room(b) > 0)]
+                pool = [b for b in pool if b is not None and (not cold or room(b) > 0)
+                        and not (cold and warm_id and b["id"] == int(warm_id))]   # the warm mailbox never sends cold emails
                 if not pool:
                     continue  # every mailbox of this campaign is at today's limit
                 box = max(pool, key=room) if cold else pool[0]
@@ -156,7 +161,7 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
             continue
         conn.execute("UPDATE messages SET status='sent', sent_at=?, message_id=?, mailbox_id=? WHERE id=?",
                      (iso(now), msg_id, box["id"] if box is not None else None, m["id"]))
-        if box is not None and not lead["mailbox_id"]:
+        if box is not None and not lead["mailbox_id"] and box is not warm:
             conn.execute("UPDATE leads SET mailbox_id=? WHERE id=?", (box["id"], lead["id"]))
         conn.commit()
         master.email_event(conn, m["to_email"], "delivered")

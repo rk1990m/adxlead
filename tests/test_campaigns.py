@@ -318,3 +318,26 @@ def test_price_file_import_xlsx_and_csv(tmp_path):
         site_import.parse_price_file("p.pdf", b"x")
     with pytest.raises(site_import.ImportError_):
         site_import.parse_price_file("p.csv", b"name,price\nAudit,free\n")
+
+
+def test_replies_go_from_the_warm_mailbox(conn, cfg, monkeypatch):
+    from salesagent import crypto, mailboxes, mailer
+    import json as _json
+    c = campaigns.ensure_default(conn, cfg)
+    mailboxes.ensure_main(conn)
+    warm = conn.execute("INSERT INTO mailboxes (is_main, label, from_email, smtp_host, smtp_port, smtp_user, smtp_password, status, created_at, updated_at) "
+                        "VALUES (0, 'Main domain', 'rohit@cloudesk.example', 'smtp.example.com', '587', 'rohit@cloudesk.example', ?, 'active', ?, ?)",
+                        (crypto.encrypt("pw"), db.now(), db.now())).lastrowid
+    camp = campaigns.get(conn, c)
+    s = _json.loads(camp["settings"] or "{}")
+    s.setdefault("sending", {})["reply_mailbox_id"] = warm
+    conn.execute("UPDATE campaigns SET settings=? WHERE id=?", (_json.dumps(s), c))
+    conn.commit()
+    lid = make_lead(conn, campaign_id=c)
+    db.update_lead(conn, lid, mailbox_id=mailboxes.main_id(conn))
+    db.add_message(conn, lid, "reply", "Re: hi", "Thanks!", status="approved", in_reply_to="<x@them>")
+    used = []
+    monkeypatch.setattr(mailer.net, "check_mail_host", lambda *a, **k: None)
+    mailer.send_due(conn, cfg, sender=lambda to, s, b, irt=None, mailbox=None, **kw: used.append(mailbox) or "<id>", sleep=lambda *_: None)
+    assert used and used[0]["from_email"] == "rohit@cloudesk.example"
+    assert db.get_lead(conn, lid)["mailbox_id"] == mailboxes.main_id(conn)      # cold mailbox stays the lead's own

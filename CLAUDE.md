@@ -44,7 +44,9 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   interval per subscription (`quote.warning`). Deal extras live in `deals.payment_meta`.
 - Mailboxes (`mailboxes.py`): #1 main = Settings; more are shared by all campaigns. A campaign uses one or more;
   cold emails rotate within each mailbox's daily limit and warm-up; a lead keeps the mailbox that first wrote
-  to it (`leads.mailbox_id`). Closer reads every active mailbox.
+  to it (`leads.mailbox_id`). Closer reads every active mailbox. Optional warm mailbox per campaign
+  (`settings.sending.reply_mailbox_id`, e.g. the main-domain address): replies, proposals and payment emails go from
+  it in the same thread; it is never used for cold emails.
 - Deliverability (`deliverability.py`, `mailboxes.check/auto_pause`, run from `work`): DNS (SPF, DKIM by common
   selectors, DMARC, MX) checked daily per mailbox domain; failing SPF or DMARC (or a free gmail.com-type address)
   holds that mailbox to 10 cold emails/day. Bounces > 5% of >= 20 cold emails in 7 days auto-pause the mailbox
