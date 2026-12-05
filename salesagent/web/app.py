@@ -153,8 +153,7 @@ def headers(resp):
     resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
     resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     resp.headers.setdefault("Content-Security-Policy", CSP)
-    if request.is_secure:
-        resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    # HSTS is sent by nginx (deploy/nginx.conf), so it is not added here twice
     if request.path.startswith(("/api/", "/classic/")) and resp.mimetype == "application/json":
         resp.headers.setdefault("Cache-Control", "no-store")
     return resp
