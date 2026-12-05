@@ -54,7 +54,7 @@ def provider_for(smtp_host):
     return next((p for p in PROVIDERS if p[0] in h), None)
 
 
-def check_domain(domain, smtp_host="", lookup=None, has_mx=None):
+def check_domain(domain, smtp_host="", lookup=None, has_mx=None, selectors=()):
     """Returns {domain, level: ok|warning|bad|unknown, limited, free, spf, dkim, dmarc, mx, fixes, summary, checked_at}."""
     domain = (domain or "").lower().strip().rstrip(".")
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -69,7 +69,7 @@ def check_domain(domain, smtp_host="", lookup=None, has_mx=None):
     try:
         spf_records = [t for t in look(domain) if t.lower().startswith("v=spf1")]
         dmarc_records = [t for t in look(f"_dmarc.{domain}") if t.lower().startswith("v=dmarc1")]
-        selectors = ([s for s in ("google",) if prov and prov[2] == "Google Workspace"] + DKIM_SELECTORS)
+        selectors = (list(selectors) + [s for s in ("google",) if prov and prov[2] == "Google Workspace"] + DKIM_SELECTORS)
         dkim = next((s for s in dict.fromkeys(selectors) if any("p=" in t for t in look(f"{s}._domainkey.{domain}"))), None)
     except LookupFailed as exc:
         return {"domain": domain, "level": "unknown", "limited": False, "free": False, "checked_at": now,

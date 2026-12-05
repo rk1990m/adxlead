@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import auditor, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import
+from .. import auditor, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -1835,6 +1835,39 @@ def public_waitlist():
         notify.owner("New early-access request", f"{clip('name', 100)} <{email}>\nCompany: {clip('company', 120)}\n"
                      f"Website: {clip('website', 200)}\nPlan: {plan or '-'}\nSells: {clip('sells', 500)}")
     return jsonify(ok=True)
+
+
+def _tool(name, key, fn):
+    """Free website tools: no sign-in, read-only, limited per IP, answers cached for a few minutes."""
+    try:
+        tools.allow(request.remote_addr or "?")
+    except tools.Limited:
+        return jsonify(error="rate_limited", message="You've used the free tools a lot this hour. Try again later."), 429
+    try:
+        return jsonify(tools.cached((name, key), fn))
+    except tools.ToolError as exc:
+        return jsonify(error="bad_input", message=str(exc)), 400
+    except Exception:
+        log.exception("tool %s failed", name)
+        return jsonify(error="failed", message="Something went wrong on our side. Try again in a minute."), 500
+
+
+@bp.get("/public/tools/dns")
+def tool_dns():
+    q, sel = (request.args.get("domain") or "")[:300], (request.args.get("selector") or "")[:63]
+    return _tool("dns", f"{q.lower()}|{sel.lower()}", lambda: tools.dns_check(q, sel))
+
+
+@bp.get("/public/tools/blacklist")
+def tool_blacklist():
+    q = (request.args.get("q") or "")[:300]
+    return _tool("blacklist", q.lower(), lambda: tools.blacklist_check(q))
+
+
+@bp.get("/public/tools/audit")
+def tool_audit():
+    q = (request.args.get("url") or "")[:500]
+    return _tool("audit", q.lower(), lambda: tools.website_audit(q))
 
 
 @bp.get("/waitlist")

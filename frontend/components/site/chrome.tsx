@@ -6,11 +6,13 @@ import { ChevronDown, Menu, X } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { cx } from "@/components/ui";
 import { SOLUTIONS } from "./content";
+import { TOOLS } from "./tools-list";
 
 const NAV = [
   { href: "/features", label: "Product" },
   { href: "/pricing", label: "Pricing" },
   { href: "/agencies", label: "For agencies" },
+  { href: "/tools", label: "Free tools" },
   { href: "/help", label: "Help" },
 ];
 
@@ -85,12 +87,13 @@ export function SiteFooter() {
   const cols: [string, [string, string][]][] = [
     ["Product", [["/features", "How it works"], ["/pricing", "Pricing"], ["/agencies", "For agencies"], ["/safety", "Safety and control"], ["/security", "Security"]]],
     ["Who it's for", SOLUTIONS.map((s) => [`/solutions/${s.slug}`, s.menu] as [string, string])],
+    ["Free tools", [...TOOLS.map((t) => [`/tools/${t.slug}`, t.menu] as [string, string]), ["/tools", "All tools"]]],
     ["Help", [["/help", "Help centre"], ...GUIDE_LINKS, ["/contact", "Contact"]]],
     ["Company", [["/about", "About"], ["/terms", "Terms"], ["/privacy", "Privacy"], ["/acceptable-use", "Acceptable use"], ["/cookies", "Cookies"], ["/refunds", "Refunds"]]],
   ];
   return (
     <footer className="border-t border-line bg-white">
-      <div className="mx-auto grid max-w-6xl gap-10 px-5 py-14 sm:px-8 md:grid-cols-[1.2fr_repeat(4,1fr)]">
+      <div className="mx-auto grid max-w-6xl gap-10 px-5 py-14 sm:px-8 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[1.2fr_repeat(5,1fr)]">
         <div>
           <Link href="/" className="flex items-center gap-2"><Logo color="var(--color-post)" /><span className="text-[17px] font-semibold">AdxLead</span></Link>
           <p className="mt-3 max-w-[30ch] text-[14px] text-muted">Finds your next clients, writes to them from your own mailbox and follows up until they pay.</p>

@@ -182,6 +182,11 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
   Sora (UI/headings) + Spectral (letters), self-hosted via fontsource. No AI-template tells:
   no eyebrow caps, no gradients/glass, no fake logos/testimonials/numbers, no icon-card grids, no arrows in links.
   One animation moment (hero letter, CSS, reduced-motion safe). /privacy is the Flask page.
+- Free tools (`salesagent/tools.py`, pages `app/(site)/tools/*`, list in `components/site/tools-list.ts`): SPF/DKIM/DMARC
+  checker, blacklist checker, website audit. No sign-in, read-only `GET /api/v1/public/tools/dns|blacklist|audit`,
+  30 uses per IP per hour (all tools together) + a site-wide cap, answers cached 10 min, nothing stored. Websites only
+  through `net.fetch_page`. A missing domain or DNS outage is an error, never "record missing" / "not listed"
+  (`tools.require_domain`). Blacklists: free public DNSBLs only (no Spamhaus - its free use excludes commercial services).
 - Google Tag Manager (GTM-WGBP4KCH, `components/landing/google-tag-manager.tsx`) runs on the public website pages
   only (`web/app.py::_is_site_page` -> `CSP_LANDING`). Never in the app, login, audit, proposal or unsubscribe
   pages; site links into the app are plain `<a>` (full page load) so GTM is not carried into the dashboard.
