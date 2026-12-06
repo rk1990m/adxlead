@@ -71,6 +71,13 @@ def run_accounts(platform_conn, owner_cfg, fn, load_config=load_config):
         try:
             if acct == 1:
                 results["owner"] = fn(platform_conn, owner_cfg)
+                if fn is work:                      # AdxLead's own support inbox (support@), platform only
+                    try:
+                        from . import support
+                        results["support"] = support.run(platform_conn)
+                    except Exception as exc:
+                        log.warning("support inbox failed: %s", exc)
+                        results["support"] = f"failed: {exc}"
                 continue
             tc = db.connect_tenant(acct, db.platform_file(platform_conn))
             try:

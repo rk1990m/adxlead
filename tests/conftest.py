@@ -80,5 +80,5 @@ def platform_outbox(monkeypatch):
     """AdxLead's own emails (verify, reset, account status) are collected here, never sent."""
     from salesagent import platform_mail
     box = []
-    monkeypatch.setattr(platform_mail, "send", lambda to, subject, body: box.append((to, subject, body)) or "<test>")
+    monkeypatch.setattr(platform_mail, "send", lambda to, subject, body, **kw: box.append((to, subject, body)) or "<test>")
     return box

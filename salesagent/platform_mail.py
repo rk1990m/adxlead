@@ -52,11 +52,13 @@ def mailbox():
             "from_email": os.environ.get("FROM_EMAIL") or user, "from_name": FALLBACK_NAME}
 
 
-def send_resend(to, subject, body, http_post=None):
+def send_resend(to, subject, body, http_post=None, in_reply_to=None):
     name = env("PLATFORM_FROM_NAME") or FALLBACK_NAME
     payload = {"from": f"{name} <{env('PLATFORM_FROM_EMAIL')}>", "to": [to], "subject": subject, "text": body}
     if env("PLATFORM_REPLY_TO"):
         payload["reply_to"] = env("PLATFORM_REPLY_TO")
+    if in_reply_to:                        # keep a support answer in the customer's thread
+        payload["headers"] = {"In-Reply-To": in_reply_to, "References": in_reply_to}
     r = (http_post or net.post)(RESEND_URL, json=payload, timeout=20,
                                 headers={"Authorization": f"Bearer {env('PLATFORM_RESEND_API_KEY')}",
                                          "Idempotency-Key": str(uuid.uuid4())})
@@ -69,8 +71,8 @@ def send_resend(to, subject, body, http_post=None):
     return (r.json() or {}).get("id")
 
 
-def send(to, subject, body):
+def send(to, subject, body, in_reply_to=None):
     if resend_ready():
-        return send_resend(to, subject, body)
+        return send_resend(to, subject, body, in_reply_to=in_reply_to)
     from . import mailer
-    return mailer.send(to, subject, body, mailbox=mailbox(), reply_to=env("PLATFORM_REPLY_TO") or None)
+    return mailer.send(to, subject, body, in_reply_to=in_reply_to, mailbox=mailbox(), reply_to=env("PLATFORM_REPLY_TO") or None)

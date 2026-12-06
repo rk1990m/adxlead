@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import abuse, account_data, accounts, platform_mail, team, twofa, auditor, billing, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
+from .. import abuse, account_data, accounts, platform_mail, support, team, twofa, auditor, billing, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -2469,6 +2469,103 @@ def admin_platform_mail_test():
     except Exception as exc:
         return jsonify(error="send_failed", message=f"Couldn't send: {str(exc)[:200]}"), 400
     return jsonify(ok=True, via=platform_mail.provider())
+
+
+# ------------------------------------------------------------------ AdxLead's own support inbox (support@)
+@bp.get("/admin/support")
+@admin_required
+def admin_support():
+    pc = _app().platform_conn()
+    show = request.args.get("show", "open")
+    where = "direction='in' AND status IN ('new','escalated')" if show == "open" else "direction='in' AND status != 'ignored'" \
+        if show == "all" else "direction='in' AND status='ignored'"
+    items = []
+    for q in pc.execute(f"SELECT * FROM support_messages WHERE {where} ORDER BY id DESC LIMIT 100").fetchall():
+        d = dict(q)
+        d["answers"] = rows(pc.execute("SELECT id, subject, body, status, note, category, created_at, sent_at FROM support_messages "
+                                       "WHERE direction='out' AND in_reply_to=? ORDER BY id", (q["id"],)))
+        if q["account_id"]:
+            a = pc.execute("SELECT name, plan, status FROM accounts WHERE id=?", (q["account_id"],)).fetchone()
+            d["account"] = dict(a) if a else None
+        items.append(d)
+    counts = {r["status"]: r["n"] for r in pc.execute("SELECT status, COUNT(*) n FROM support_messages WHERE direction='in' GROUP BY status")}
+    drafts = pc.execute("SELECT COUNT(*) FROM support_messages WHERE direction='out' AND status='draft'").fetchone()[0]
+    return jsonify(items=items, counts=counts, drafts=drafts, autopilot=support.autopilot(pc), configured=support.configured(),
+                   last_run=db.get_setting(pc, "last_run:support"))
+
+
+@bp.post("/admin/support/answers/<int:aid>")
+@admin_required
+def admin_support_answer(aid):
+    """approve (send on the next run, or now), save, or skip a drafted answer."""
+    pc = _app().platform_conn()
+    row = pc.execute("SELECT * FROM support_messages WHERE id=? AND direction='out'", (aid,)).fetchone() or abort(404)
+    if row["status"] not in ("draft", "approved"):
+        return jsonify(error="done", message="This answer was already sent or skipped."), 400
+    data = body()
+    action = data.get("action")
+    if action not in ("approve", "save", "skip"):
+        return jsonify(error="bad_action"), 400
+    text = str(data.get("body", row["body"]) or "").strip()[:8000]
+    subject = str(data.get("subject", row["subject"]) or "").strip()[:300]
+    if action != "skip" and not text:
+        return jsonify(error="empty", message="Write the answer first."), 400
+    status = {"approve": "approved", "save": row["status"], "skip": "skipped"}[action]
+    pc.execute("UPDATE support_messages SET body=?, subject=?, status=? WHERE id=?", (text, subject, status, aid))
+    if action == "skip":
+        pc.execute("UPDATE support_messages SET status='answered', note='handled by the owner' WHERE id=? AND status IN ('new','escalated')",
+                   (row["in_reply_to"],))
+    pc.commit()
+    sent = support.send_approved(pc) if action == "approve" else 0
+    return jsonify(ok=True, sent=sent)
+
+
+@bp.post("/admin/support/<int:qid>/reply")
+@admin_required
+def admin_support_reply(qid):
+    """The owner writes the answer to an email AI didn't draft (sensitive topics)."""
+    pc = _app().platform_conn()
+    q = pc.execute("SELECT * FROM support_messages WHERE id=? AND direction='in'", (qid,)).fetchone() or abort(404)
+    text = str(body().get("body") or "").strip()[:8000]
+    if not text:
+        return jsonify(error="empty", message="Write the answer first."), 400
+    subject = q["subject"] if (q["subject"] or "").lower().startswith("re:") else f"Re: {q['subject'] or 'your email'}"
+    pc.execute("INSERT INTO support_messages (direction, thread, in_reply_to, to_email, account_id, user_id, subject, body, "
+               "category, status, created_at) VALUES ('out',?,?,?,?,?,?,?,?, 'approved', ?)",
+               (q["thread"], q["id"], q["from_email"], q["account_id"], q["user_id"], subject[:300], text, q["category"],
+                db.now()))
+    pc.commit()
+    return jsonify(ok=True, sent=support.send_approved(pc))
+
+
+@bp.post("/admin/support/<int:qid>/close")
+@admin_required
+def admin_support_close(qid):
+    pc = _app().platform_conn()
+    pc.execute("UPDATE support_messages SET status='answered', note='closed by the owner without an answer' WHERE id=? AND direction='in'", (qid,))
+    pc.execute("UPDATE support_messages SET status='skipped' WHERE in_reply_to=? AND direction='out' AND status='draft'", (qid,))
+    pc.commit()
+    return jsonify(ok=True)
+
+
+@bp.post("/admin/support/autopilot")
+@admin_required
+def admin_support_autopilot():
+    on = bool(body().get("on"))
+    db.set_setting(_app().platform_conn(), "support_autopilot", "1" if on else "0")
+    return jsonify(autopilot=on)
+
+
+@bp.post("/admin/support/check")
+@admin_required
+def admin_support_check():
+    """Read the support inbox now instead of waiting for the next run."""
+    if not support.configured():
+        return jsonify(error="not_configured", message="Add the support inbox (IMAP) details in Admin, AdxLead email, first."), 400
+    try:
+        return jsonify(support.run(_app().platform_conn()))
+    except Exception as exc:
+        return jsonify(error="failed", message=f"Couldn't read the inbox: {str(exc)[:200]}"), 400
 
 
 @bp.post("/admin/customers-paused")

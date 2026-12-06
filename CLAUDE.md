@@ -160,6 +160,14 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   else the owner's main SMTP from the process environment - never a customer's mailbox. PLATFORM_REPLY_TO sets Reply-To.
   Admin "Send test email" = `POST /admin/platform-mail/test`. Tests collect them (`conftest.platform_outbox`).
   Tests: `tests/test_signup.py`.
+- Support inbox (`support.py`, platform table `support_messages`, page `/support-inbox` admin only, routes `/admin/support*`):
+  each owner `work` run reads support@ over IMAP (PLATFORM_IMAP_*, read-only), stores each email once, ignores automatic mail
+  and our own addresses, max 3 answers per sender a day. Sender matched to an account only if SPF/DKIM passed
+  (Authentication-Results). `support.SENSITIVE` (refund, legal, data, ban/suspend, payment, complaint...) never gets an AI
+  draft - escalated + owner alerted. Others: AI draft from plans.py + the deploy-time Markdown pages (`support.knowledge`),
+  customer text fenced, `guard.problems` checked. Owner's choice: drafts wait for approval; switch `support_autopilot` sends
+  verified how_to/plans/trial drafts that pass every check. Answers go via platform_mail in the thread (In-Reply-To).
+  No email ever changes an account. Tests: `tests/test_support.py`.
 - Team (`team.py`, platform table `invites`, Settings tab "Team" `components/team-tab.tsx`, page `/invite`): the sign-up user
   is the account's `owner` (users.role), invited people are `member`s. Seats per plan (`plans.*["seats"]`: trial 1, Starter 1,
   Growth 3, Agency 10; waiting invites count). Invite = 7-day one-time link (SHA-256 stored) from the platform mailbox; 10 a

@@ -287,6 +287,21 @@ CREATE TABLE IF NOT EXISTS users (            -- people who sign in (platform DB
     token_version INTEGER NOT NULL DEFAULT 0,  -- bumped on password change / sign out everywhere
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS support_messages ( -- AdxLead's own support inbox (support.py): customers' emails and our answers
+    id INTEGER PRIMARY KEY,
+    direction TEXT NOT NULL,                   -- in | out
+    message_id TEXT UNIQUE,                    -- Message-ID of an incoming email (dedupe) or of our sent answer
+    thread TEXT,                               -- Message-ID of the first email of the conversation
+    in_reply_to INTEGER,                       -- out: the incoming support_messages.id it answers
+    from_email TEXT, to_email TEXT,
+    account_id INTEGER, user_id INTEGER,       -- matched only when the sender's email passed SPF/DKIM
+    verified INTEGER NOT NULL DEFAULT 0,       -- 1 = sender authenticated (SPF/DKIM pass)
+    subject TEXT, body TEXT,
+    category TEXT,                             -- how_to | plans | trial | technical | billing | refund | legal | account | complaint | other
+    status TEXT NOT NULL,                      -- in: new | answered | escalated | ignored ; out: draft | approved | sent | skipped
+    note TEXT,                                 -- why it waits for the owner / was ignored
+    created_at TEXT NOT NULL, sent_at TEXT
+);
 CREATE TABLE IF NOT EXISTS invites (          -- a customer account's owner invites a team member (team.py)
     id INTEGER PRIMARY KEY,
     account_id INTEGER NOT NULL,
@@ -364,7 +379,7 @@ def connect(path=None):
 # unqualified names like master_companies resolve there while leads, messages, settings... stay the account's own.
 PLATFORM_TABLES = {"master_companies", "master_keywords", "master_sources", "master_emails", "master_audits",
                    "master_searches", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log",
-                   "saas_events", "invites"}
+                   "saas_events", "invites", "support_messages"}
 
 
 def tenant_schema():

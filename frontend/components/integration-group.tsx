@@ -68,8 +68,8 @@ export function IntegrationGroup({ group, fields }: { group: string; fields: Key
         <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} className="space-y-3">
           {fields.map((f) => (
             <Field key={f.name} label={f.label} htmlFor={f.name} hint={f.secret && f.is_set ? `Saved (${f.masked}). Leave empty to keep it.` : f.help}>
-              {f.secret ? <PasswordInput id={f.name} autoComplete="off" value={vals[f.name] || ""} onChange={(e) => setVals({ ...vals, [f.name]: e.target.value })} />
-                : <Input id={f.name} value={vals[f.name] || ""} onChange={(e) => setVals({ ...vals, [f.name]: e.target.value })} />}
+              {f.secret ? <PasswordInput id={f.name} name={`key-${f.name}`} autoComplete="new-password" data-1p-ignore data-lpignore="true" value={vals[f.name] || ""} onChange={(e) => setVals({ ...vals, [f.name]: e.target.value })} />
+                : <Input id={f.name} name={`key-${f.name}`} autoComplete="off" data-1p-ignore data-lpignore="true" value={vals[f.name] || ""} onChange={(e) => setVals({ ...vals, [f.name]: e.target.value })} />}
             </Field>
           ))}
           <div className="flex flex-wrap gap-2 pt-1">
