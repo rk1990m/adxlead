@@ -1,0 +1,295 @@
+"""AdxLead's own subscription billing for customer accounts (not the customers' payment links to their clients).
+
+- India pays in rupees through Razorpay Subscriptions, everyone else in US dollars through Stripe Checkout.
+- Keys are platform settings, separate from the owner's Cloudesk Work Razorpay keys: SAAS_STRIPE_SECRET_KEY,
+  SAAS_STRIPE_WEBHOOK_SECRET, SAAS_RAZORPAY_KEY_ID, SAAS_RAZORPAY_KEY_SECRET, SAAS_RAZORPAY_WEBHOOK_SECRET.
+- Webhooks (/webhooks/saas/stripe, /webhooks/saas/razorpay) are signature-checked, handled once per event
+  (table saas_events), and the paid amount must match the plan price before a plan is switched on.
+- A paid plan whose payment failed keeps working for GRACE_DAYS, then behaves like an ended trial (nothing new is
+  found or sent; replies still arrive). A cancelled plan works until the end of the paid period.
+Only api.stripe.com and api.razorpay.com are called.
+"""
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+
+from . import db, net, plans, webhooks
+from .config import env
+
+log = logging.getLogger(__name__)
+
+STRIPE_API = "https://api.stripe.com/v1"
+RAZORPAY_API = "https://api.razorpay.com/v1"
+GRACE_DAYS = 7
+
+
+class BillingError(Exception):
+    pass
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _iso(dt):
+    return dt.isoformat(timespec="seconds")
+
+
+def configured():
+    return {"stripe": bool(env("SAAS_STRIPE_SECRET_KEY")),
+            "razorpay": bool(env("SAAS_RAZORPAY_KEY_ID") and env("SAAS_RAZORPAY_KEY_SECRET"))}
+
+
+def paid_plan(plan_id, cfg=None):
+    p = next((p for p in plans.all_plans(cfg) if p["id"] == plan_id and p.get("price_usd")), None)
+    if not p:
+        raise BillingError("Pick one of the plans on the pricing page.")
+    return p
+
+
+def minor_amount(plan, currency):
+    """Price in cents (USD) or paise (INR)."""
+    if currency == "INR":
+        if not plan.get("price_inr"):
+            raise BillingError("This plan has no rupee price.")
+        return int(round(float(plan["price_inr"]) * 100))
+    return int(round(float(plan["price_usd"]) * 100))
+
+
+# ------------------------------------------------------------------ checkout
+def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http_post=None):
+    """A payment page address for this account and plan. currency INR -> Razorpay, USD -> Stripe."""
+    post = http_post or net.post
+    account_id = int(account_id)
+    if account_id == 1:
+        raise BillingError("The owner account isn't billed.")
+    acct = conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+    if not acct or acct["status"] in ("banned", "suspended", "pending"):
+        raise BillingError("This account can't choose a plan right now.")
+    plan = paid_plan(plan_id, cfg)
+    currency = "INR" if str(currency).upper() == "INR" else "USD"
+    amount = minor_amount(plan, currency)
+    if currency == "USD":
+        key = env("SAAS_STRIPE_SECRET_KEY")
+        if not key:
+            raise BillingError("Card payments in US dollars aren't set up yet. Write to us.")
+        data = {
+            "mode": "subscription", "client_reference_id": str(account_id), "customer_email": email,
+            "success_url": f"{app_url}/billing?paid=1", "cancel_url": f"{app_url}/billing",
+            "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": "usd",
+            "line_items[0][price_data][unit_amount]": str(amount),
+            "line_items[0][price_data][recurring][interval]": "month",
+            "line_items[0][price_data][product_data][name]": f"AdxLead {plan['name']}",
+            "metadata[account_id]": str(account_id), "metadata[plan]": plan["id"],
+            "subscription_data[metadata][account_id]": str(account_id), "subscription_data[metadata][plan]": plan["id"],
+            "allow_promotion_codes": "false",
+        }
+        r = post(f"{STRIPE_API}/checkout/sessions", data=data, auth=(key, ""), timeout=30)
+        r.raise_for_status()
+        return r.json()["url"]
+    kid, ksecret = env("SAAS_RAZORPAY_KEY_ID"), env("SAAS_RAZORPAY_KEY_SECRET")
+    if not (kid and ksecret):
+        raise BillingError("Payments in rupees aren't set up yet. Write to us.")
+    rzp_plan = _razorpay_plan(conn, plan, amount, (kid, ksecret), post)
+    r = post(f"{RAZORPAY_API}/subscriptions", auth=(kid, ksecret), timeout=30,
+             json={"plan_id": rzp_plan, "total_count": 120, "quantity": 1, "customer_notify": 1,
+                   "notes": {"account_id": str(account_id), "plan": plan["id"]}})
+    r.raise_for_status()
+    sub = r.json()
+    conn.execute("UPDATE accounts SET billing_provider='razorpay', billing_subscription=? WHERE id=?", (sub["id"], account_id))
+    conn.commit()
+    return sub["short_url"]
+
+
+def _razorpay_plan(conn, plan, amount, auth, post):
+    key = f"saas_rzp_plan:{plan['id']}:{amount}"
+    cached = db.get_setting(conn, key)
+    if cached:
+        return cached
+    r = post(f"{RAZORPAY_API}/plans", auth=auth, timeout=30,
+             json={"period": "monthly", "interval": 1,
+                   "item": {"name": f"AdxLead {plan['name']}", "amount": amount, "currency": "INR"}})
+    r.raise_for_status()
+    pid = r.json()["id"]
+    db.set_setting(conn, key, pid)
+    return pid
+
+
+def cancel(conn, account_id, http_post=None):
+    """Cancel at the end of the paid period."""
+    post = http_post or net.post
+    acct = conn.execute("SELECT * FROM accounts WHERE id=?", (int(account_id),)).fetchone()
+    if not acct or not acct["billing_subscription"]:
+        raise BillingError("There's no active subscription to cancel.")
+    if acct["billing_provider"] == "stripe":
+        r = post(f"{STRIPE_API}/subscriptions/{acct['billing_subscription']}", data={"cancel_at_period_end": "true"},
+                 auth=(env("SAAS_STRIPE_SECRET_KEY"), ""), timeout=30)
+    else:
+        r = post(f"{RAZORPAY_API}/subscriptions/{acct['billing_subscription']}/cancel", json={"cancel_at_cycle_end": 1},
+                 auth=(env("SAAS_RAZORPAY_KEY_ID"), env("SAAS_RAZORPAY_KEY_SECRET")), timeout=30)
+    r.raise_for_status()
+    conn.execute("UPDATE accounts SET billing_status='cancelling' WHERE id=?", (acct["id"],))
+    conn.commit()
+    return True
+
+
+# ------------------------------------------------------------------ state changes
+def activate(conn, account_id, plan_id, provider, subscription_id=None, customer_id=None, period_end=None, currency=None):
+    conn.execute("UPDATE accounts SET plan=?, billing_provider=?, billing_subscription=COALESCE(?, billing_subscription), "
+                 "billing_customer=COALESCE(?, billing_customer), billing_status='active', billing_period_end=?, "
+                 "billing_currency=COALESCE(?, billing_currency) WHERE id=? AND id != 1",
+                 (plan_id, provider, subscription_id, customer_id, period_end, currency, int(account_id)))
+    conn.commit()
+
+
+def set_billing_status(conn, account_id, status, period_end=None):
+    conn.execute("UPDATE accounts SET billing_status=?, billing_period_end=COALESCE(?, billing_period_end) WHERE id=? AND id != 1",
+                 (status, period_end, int(account_id)))
+    conn.commit()
+
+
+def expired(acct, now=None):
+    """True when a paid plan has stopped: cancelled and past its paid period, or unpaid beyond the grace days."""
+    now = now or _now()
+    status = acct["billing_status"] if "billing_status" in acct.keys() else None
+    end_raw = acct["billing_period_end"] if "billing_period_end" in acct.keys() else None
+    end = datetime.fromisoformat(end_raw) if end_raw else None
+    if status == "cancelled":
+        return not end or now >= end
+    if status == "past_due":
+        return bool(end) and now >= end + timedelta(days=GRACE_DAYS)
+    return False
+
+
+# ------------------------------------------------------------------ webhooks
+def _claim(conn, provider, event_id, account_id, typ):
+    try:
+        conn.execute("INSERT INTO saas_events (provider, event_id, account_id, type, created_at) VALUES (?,?,?,?,?)",
+                     (provider, event_id, account_id, typ, _iso(_now())))
+        conn.commit()
+        return True
+    except Exception:
+        return False                         # already handled (retries are normal)
+
+
+def _account_for_subscription(conn, sub_id):
+    row = conn.execute("SELECT id FROM accounts WHERE billing_subscription=? AND id != 1", (sub_id,)).fetchone() if sub_id else None
+    return row["id"] if row else None
+
+
+def _ts(v):
+    return _iso(datetime.fromtimestamp(int(v), timezone.utc)) if v else None
+
+
+def handle_stripe(conn, event, cfg=None):
+    typ, obj = event.get("type"), (event.get("data") or {}).get("object") or {}
+    if typ == "checkout.session.completed":
+        meta = obj.get("metadata") or {}
+        acct = int(meta.get("account_id") or obj.get("client_reference_id") or 0)
+        plan = paid_plan(meta.get("plan"), cfg)
+        if acct <= 1 or not conn.execute("SELECT 1 FROM accounts WHERE id=?", (acct,)).fetchone():
+            return acct, "unknown account"
+        if int(obj.get("amount_total") or 0) != minor_amount(plan, "USD") or str(obj.get("currency", "")).lower() != "usd":
+            return acct, "amount mismatch: plan not changed"
+        activate(conn, acct, plan["id"], "stripe", obj.get("subscription"), obj.get("customer"), currency="USD")
+        return acct, f"plan {plan['id']} active"
+    if typ in ("invoice.paid", "invoice.payment_failed"):
+        acct = _account_for_subscription(conn, obj.get("subscription"))
+        if not acct:
+            return None, "no account for subscription"
+        line = ((obj.get("lines") or {}).get("data") or [{}])[0]
+        end = _ts((line.get("period") or {}).get("end"))
+        set_billing_status(conn, acct, "active" if typ == "invoice.paid" else "past_due", end)
+        return acct, "renewed" if typ == "invoice.paid" else "payment failed"
+    if typ == "customer.subscription.deleted":
+        acct = _account_for_subscription(conn, obj.get("id"))
+        if acct:
+            set_billing_status(conn, acct, "cancelled", _ts(obj.get("current_period_end")))
+        return acct, "cancelled"
+    if typ == "customer.subscription.updated" and obj.get("cancel_at_period_end"):
+        acct = _account_for_subscription(conn, obj.get("id"))
+        if acct:
+            set_billing_status(conn, acct, "cancelling", _ts(obj.get("current_period_end")))
+        return acct, "cancelling at period end"
+    return None, "ignored"
+
+
+def handle_razorpay(conn, event, cfg=None):
+    typ = event.get("event", "")
+    payload = event.get("payload") or {}
+    sub = (payload.get("subscription") or {}).get("entity") or {}
+    notes = sub.get("notes") or {}
+    acct = int(notes.get("account_id") or 0) or _account_for_subscription(conn, sub.get("id"))
+    if not acct or acct <= 1 or not conn.execute("SELECT 1 FROM accounts WHERE id=?", (acct,)).fetchone():
+        return None, "unknown account"
+    known = conn.execute("SELECT billing_subscription FROM accounts WHERE id=?", (acct,)).fetchone()["billing_subscription"]
+    if known and sub.get("id") and known != sub["id"]:
+        return acct, "subscription doesn't match the account"
+    end = _ts(sub.get("current_end"))
+    if typ in ("subscription.activated", "subscription.charged"):
+        plan = paid_plan(notes.get("plan"), cfg)
+        pay = (payload.get("payment") or {}).get("entity") or {}
+        if typ == "subscription.charged" and (int(pay.get("amount") or 0) != minor_amount(plan, "INR") or pay.get("currency") != "INR"):
+            return acct, "amount mismatch: plan not changed"
+        activate(conn, acct, plan["id"], "razorpay", sub.get("id"), sub.get("customer_id"), end, "INR")
+        return acct, f"plan {plan['id']} active"
+    if typ in ("subscription.halted", "subscription.pending"):
+        set_billing_status(conn, acct, "past_due", end)
+        return acct, "payment failed"
+    if typ in ("subscription.cancelled", "subscription.completed"):
+        set_billing_status(conn, acct, "cancelled", end)
+        return acct, "cancelled"
+    return acct, "ignored"
+
+
+def receive(conn, provider, body, headers, cfg=None):
+    """(http status, message). Platform database only."""
+    try:
+        if provider == "stripe":
+            key = env("SAAS_STRIPE_WEBHOOK_SECRET")
+            if not key:
+                return 503, "not set up"
+            webhooks.verify_stripe(body, headers.get("Stripe-Signature"), key)
+        elif provider == "razorpay":
+            key = env("SAAS_RAZORPAY_WEBHOOK_SECRET")
+            if not key:
+                return 503, "not set up"
+            webhooks.verify_razorpay(body, headers.get("X-Razorpay-Signature"), key)
+        else:
+            return 404, "unknown provider"
+    except webhooks.BadSignature as exc:
+        log.warning("SaaS %s webhook rejected: %s", provider, exc)
+        return 400, "bad signature"
+    try:
+        event = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return 400, "bad body"
+    event_id = event.get("id") or headers.get("X-Razorpay-Event-Id") or ""
+    if not event_id:
+        return 400, "no event id"
+    if not _claim(conn, provider, event_id, None, event.get("type") or event.get("event")):
+        return 200, "already handled"
+    try:
+        acct, result = (handle_stripe if provider == "stripe" else handle_razorpay)(conn, event, cfg)
+    except BillingError as exc:
+        acct, result = None, f"error: {exc}"
+    conn.execute("UPDATE saas_events SET account_id=?, result=? WHERE provider=? AND event_id=?", (acct, result[:200], provider, event_id))
+    conn.commit()
+    if "mismatch" in result or result.startswith("payment failed"):
+        try:
+            from . import notify
+            notify.owner(f"Billing: {result}", f"Account #{acct}, {provider} event {event_id}.")
+        except Exception:
+            pass
+    return 200, result
+
+
+def summary(conn, account_id, cfg=None):
+    acct = conn.execute("SELECT * FROM accounts WHERE id=?", (int(account_id),)).fetchone()
+    plan = plans.for_account(conn, account_id, cfg)
+    return {"plan": {"id": plan["id"], "name": plan["name"]}, "status": acct["billing_status"] if acct else None,
+            "provider": acct["billing_provider"] if acct else None, "period_end": acct["billing_period_end"] if acct else None,
+            "currency": acct["billing_currency"] if acct else None, "has_subscription": bool(acct and acct["billing_subscription"]),
+            "expired": expired(acct) if acct and plan["id"] not in ("trial", "owner") else False,
+            "grace_days": GRACE_DAYS, "configured": configured(),
+            "plans": [p for p in plans.public_list(cfg)]}

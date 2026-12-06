@@ -20,6 +20,23 @@ type Overview = {
   platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string };
 };
 
+/** Set a customer's plan by hand (for example after a bank transfer). */
+function PlanPicker({ id, value, plans }: { id: number; value: string; plans: { id: string; name: string }[] }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const m = useMutation({
+    mutationFn: (plan: string) => api.post(`/admin/accounts/${id}/plan`, { plan }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["admin"] }); toast.success("Plan changed"); },
+    onError: (e: Error) => toast.error(e),
+  });
+  return (
+    <select aria-label="Plan" className="rounded-md border border-line bg-surface px-2 py-1 text-[13px]" value={value} disabled={m.isPending}
+      onChange={(e) => m.mutate(e.target.value)}>
+      {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+    </select>
+  );
+}
+
 const STATUS: Record<string, string> = { pending: "Waiting for approval", active: "Active", suspended: "Paused", banned: "Banned" };
 
 /** Approve a new sign-up, pause an account while you look into it, or ban it (no refund, domain can't sign up again). */
@@ -80,6 +97,8 @@ export default function AdminPage() {
           </Panel>
           <IntegrationGroup group="AI" fields={keys("AI")} />
           {keys("Optional").length > 0 && <IntegrationGroup group="Optional" fields={keys("Optional")} />}
+          <p className="pt-2 text-[13px] text-muted">How customers pay for AdxLead plans: Stripe in US dollars, Razorpay in rupees. Use keys separate from the Cloudesk Work ones.</p>
+          {keys("SaaS billing").length > 0 && <IntegrationGroup group="SaaS billing" fields={keys("SaaS billing")} />}
         </section>
 
         <section aria-labelledby="pl-h" className="space-y-3">
@@ -113,7 +132,7 @@ export default function AdminPage() {
                     <tr key={a.id}>
                       <td className="px-4 py-2.5 font-medium">{a.name}{a.is_you && <Badge tone="ml-2 bg-sunken text-muted">You</Badge>}{a.domain && <div className="text-[12px] font-normal text-muted">{a.domain}</div>}</td>
                       <td className="px-4 py-2.5"><span className={cx(a.status === "active" ? "text-pine" : a.status === "pending" ? "text-amber" : "text-danger")}>{STATUS[a.status] || a.status}</span>{a.status_reason && <div className="text-[12px] text-muted">{a.status_reason}</div>}</td>
-                      <td className="px-4 py-2.5">{a.plan}</td>
+                      <td className="px-4 py-2.5">{a.is_you ? a.plan : <PlanPicker id={a.id} value={a.plan_id} plans={d.plans.map((p) => ({ id: p.id, name: p.name }))} />}</td>
                       <td className="num px-4 py-2.5">{(a.usage.contacted_per_month ?? 0).toLocaleString()} of {lim(a.limits.contacted_per_month)}</td>
                       <td className="num px-4 py-2.5">{a.usage.campaigns ?? 0} of {lim(a.limits.campaigns)}</td>
                       <td className="num px-4 py-2.5">{a.leads.toLocaleString()}</td>

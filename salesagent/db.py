@@ -288,6 +288,15 @@ CREATE TABLE IF NOT EXISTS signup_log (       -- sign-up attempts, for rate limi
     outcome TEXT,                              -- created | blocked:<reason>
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS saas_events (      -- AdxLead subscription webhooks, each handled once
+    provider TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    account_id INTEGER,
+    type TEXT,
+    result TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (provider, event_id)
+);
 CREATE INDEX IF NOT EXISTS ix_master_name ON master_companies(name_key);
 CREATE INDEX IF NOT EXISTS ix_master_kw ON master_keywords(keyword, location);
 CREATE INDEX IF NOT EXISTS ix_master_email_co ON master_emails(company_id);
@@ -322,7 +331,8 @@ def connect(path=None):
 # database file (data/accounts/<id>.db) with every other table; the platform database is ATTACHed to it, so
 # unqualified names like master_companies resolve there while leads, messages, settings... stay the account's own.
 PLATFORM_TABLES = {"master_companies", "master_keywords", "master_sources", "master_emails", "master_audits",
-                   "master_searches", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log"}
+                   "master_searches", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log",
+                   "saas_events"}
 
 
 def tenant_schema():
@@ -518,7 +528,9 @@ def _migrate(conn):
     _add_column(conn, "accounts", "status", "TEXT NOT NULL DEFAULT 'active'")   # pending | active | suspended | banned
     _add_column(conn, "accounts", "domain", "TEXT")             # business email domain (one trial per domain)
     _add_column(conn, "accounts", "status_reason", "TEXT")
-    _add_column(conn, "accounts", "approved_at", "TEXT")      # plan 'trial': when it ends (plans.trial_ends)   # the hot leads mailbox that answers this lead (sticky)
+    _add_column(conn, "accounts", "approved_at", "TEXT")
+    for col in ("billing_provider", "billing_customer", "billing_subscription", "billing_status", "billing_period_end", "billing_currency"):
+        _add_column(conn, "accounts", col, "TEXT")      # AdxLead's own subscription (billing.py)      # plan 'trial': when it ends (plans.trial_ends)   # the hot leads mailbox that answers this lead (sticky)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_messages_mailbox ON messages(mailbox_id, sent_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_leads_campaign ON leads(campaign_id, status)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_leads_domain ON leads(domain)")

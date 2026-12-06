@@ -48,6 +48,11 @@ ENV_FIELDS = [
     ("BREVO_API_KEY", "Brevo API key", "Brevo: your name (top right), SMTP & API, API keys, Generate a new API key", True, "Bulk email"),
     ("BREVO_LIST_ID", "Brevo list", "Picked from your lists after the key is saved", False, "Bulk email"),
     ("BULK_SYNC_CLIENTS", "Add new clients automatically", "on = every won client is added to the list", False, "Bulk email"),
+    ("SAAS_STRIPE_SECRET_KEY", "Stripe secret key (AdxLead plans)", "For customers paying AdxLead in US dollars. Stripe, Developers, API keys (sk_live_...). Not the Cloudesk Work keys.", True, "SaaS billing"),
+    ("SAAS_STRIPE_WEBHOOK_SECRET", "Stripe webhook secret (AdxLead plans)", "Stripe, Developers, Webhooks: endpoint https://adxlead.com/webhooks/saas/stripe (whsec_...)", True, "SaaS billing"),
+    ("SAAS_RAZORPAY_KEY_ID", "Razorpay Key ID (AdxLead plans)", "For customers paying AdxLead in rupees. Use a separate Razorpay account or key, not the Cloudesk Work one.", False, "SaaS billing"),
+    ("SAAS_RAZORPAY_KEY_SECRET", "Razorpay Key Secret (AdxLead plans)", "", True, "SaaS billing"),
+    ("SAAS_RAZORPAY_WEBHOOK_SECRET", "Razorpay webhook secret (AdxLead plans)", "Razorpay, Settings, Webhooks: https://adxlead.com/webhooks/saas/razorpay with subscription events", True, "SaaS billing"),
     ("GOOGLE_PLACES_API_KEY", "Google Places API key (optional)", "Only used if the free Google Maps scraper is unavailable", True, "Optional"),
     ("PAGESPEED_API_KEY", "PageSpeed API key (optional)", "Adds Google speed scores to audits", True, "Optional"),
 ]

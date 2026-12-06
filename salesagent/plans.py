@@ -139,6 +139,13 @@ def rules(conn, account_id=None, cfg=None):
         end = trial_ends(conn, account_id)
         r["ends_at"] = end.isoformat() if end else None
         r["expired"] = bool(end and datetime.now(timezone.utc) >= end.astimezone(timezone.utc))
+    elif plan["id"] != "owner":
+        acct = conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+        if acct is not None:
+            from .billing import expired
+            if expired(acct):                  # unpaid past the grace days, or cancelled and past the paid period
+                r["expired"] = True
+                r["billing"] = acct["billing_status"]
     return r
 
 

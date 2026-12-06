@@ -23,7 +23,7 @@ const TABS = [
 const BIZ_TAB: Record<string, string[]> = {
   general: ["offer.sender_name", "offer.sender_title", "offer.postal_address", "offer.booking_link", "offer.call_to_action", "offer.banned_phrases", "deals.max_extra_discount"],
 };
-const PLATFORM_GROUPS = ["AI", "Optional"];   // set by the platform owner in Admin, never by SaaS users
+const PLATFORM_GROUPS = ["AI", "Optional", "SaaS billing"];   // set by the platform owner in Admin, never by SaaS users
 function SecurityTab({ first }: { first: boolean }) {
   const toast = useToast();
   const router = useRouter();

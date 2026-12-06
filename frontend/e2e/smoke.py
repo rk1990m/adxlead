@@ -18,7 +18,7 @@ OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/adx-shots")
 OUT.mkdir(parents=True, exist_ok=True)
 PAGES = [("/overview", "Overview"), ("/today", "Today"), ("/hunter", "Lead Hunter"), ("/auditor", "Website Auditor"),
          ("/leads", "Leads"), ("/leads/view?id=4", "Test SaaS Startup"), ("/emails", "Emails"), ("/campaigns", "Campaigns"), ("/campaigns/edit?id=2", "Test SEO Studio"), ("/campaigns/new", "Create a campaign"),  ("/mailboxes", "Mailboxes"),
-         ("/inbox", "Inbox"), ("/pipeline", "Sales Pipeline"), ("/proposals", "Proposals"),
+         ("/inbox", "Inbox"), ("/pipeline", "Sales Pipeline"), ("/proposals", "Proposals"), ("/billing", "Plan and billing"),
          ("/proposals/edit?id=1", "Proposal for"), ("/reports", "Reports"), ("/settings?tab=integrations", "Settings"),
          ("/settings?tab=general", "Settings"), ("/settings?tab=security", "Settings"), ("/admin", "Admin")]
 problems = []

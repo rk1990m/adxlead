@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
+import { CreditCard,
   BarChart3, Bell, CalendarCheck, ChevronsLeft, ChevronsRight, FileText, Gauge, Inbox, KanbanSquare, LogOut,
   AtSign, Mail, UserCog, Menu, Plug, Radar, Search, Settings, ShieldCheck, Users, X, Megaphone,
 } from "lucide-react";
@@ -30,6 +30,7 @@ const NAV: { href: string; label: string; icon: typeof Gauge; badge?: "approvals
   { href: "/reports", label: "Reports", icon: BarChart3 },
   { href: "/settings?tab=integrations", label: "Integrations", icon: Plug },
   { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/billing", label: "Plan and billing", icon: CreditCard },
   { href: "/admin", label: "Admin", icon: UserCog },
 ];
 
@@ -124,7 +125,7 @@ function Nav({ collapsed, path }: { collapsed: boolean; path: string }) {
   return (
     <nav className="flex-1 overflow-y-auto p-2" aria-label="Main">
       <ul className="space-y-0.5">
-        {NAV.filter((n) => n.href !== "/admin" || me?.is_admin).map((n) => {
+        {NAV.filter((n) => (n.href !== "/admin" || me?.is_admin) && (n.href !== "/billing" || me?.workspace?.kind === "customer")).map((n) => {
           const active = isActive(path, n.href);
           const count = n.badge ? counts?.[n.badge] : 0;
           return (

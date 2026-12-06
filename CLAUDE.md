@@ -146,6 +146,12 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   out via `users.token_version`). Owner still signs in with DASHBOARD_USER; customers with their email (`session.uid`).
   Links in auth emails use APP_URL, never the Host header. Tokens: single use, expiring, only SHA-256 stored.
   Tests: `tests/test_signup.py`.
+- AdxLead's own billing (`billing.py`): INR = Razorpay Subscriptions, USD = Stripe Checkout (subscription, inline price).
+  Platform keys SAAS_STRIPE_* / SAAS_RAZORPAY_* (Admin, group "SaaS billing"), never the Cloudesk Work keys. Webhooks
+  `/webhooks/saas/stripe|razorpay`: signature-checked, once per event (`saas_events`), amount must equal the plan price.
+  accounts.billing_* columns. Failed payment: GRACE_DAYS (7) then `plans.rules` -> expired (nothing new found or sent);
+  cancel = end of paid period. Routes `/billing`, `/billing/checkout`, `/billing/cancel {confirm}`, admin
+  `/admin/accounts/<id>/plan`. Page `/billing` (customers only). Tests: `tests/test_billing.py`.
 - Known gap: "one company, one cold sequence at a time" (`sequencer.busy_elsewhere`) is per account, not across accounts.
 
 ## Commands

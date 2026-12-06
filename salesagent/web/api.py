@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import accounts, auditor, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools
+from .. import accounts, auditor, billing, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -331,6 +331,63 @@ def auth_reset():
         return jsonify(error=exc.reason, message=exc.message), 400
     session.clear()
     return jsonify(ok=True)
+
+
+# ------------------------------------------------------------------ AdxLead plans (billing)
+@bp.get("/billing")
+@api_login_required
+def billing_get():
+    acct = int(session.get("account_id") or 1)
+    if acct == 1:
+        return jsonify(owner=True, plan={"id": "owner", "name": "Owner"})
+    return jsonify(billing.summary(_app().platform_conn(), acct, cfg()))
+
+
+@bp.post("/billing/checkout")
+@api_login_required
+def billing_checkout():
+    acct = int(session.get("account_id") or 1)
+    d = body()
+    try:
+        url = billing.checkout(_app().platform_conn(), acct, str(d.get("plan") or ""), str(d.get("currency") or "USD"),
+                               session.get("user"), _app_url(""), cfg())
+    except billing.BillingError as exc:
+        return jsonify(error="billing", message=str(exc)), 400
+    except Exception as exc:
+        log.warning("checkout failed for account %s: %s", acct, exc)
+        return jsonify(error="provider", message="The payment page couldn't be opened. Try again in a minute."), 502
+    return jsonify(url=url)
+
+
+@bp.post("/billing/cancel")
+@api_login_required
+def billing_cancel():
+    if not body().get("confirm"):
+        return jsonify(error="confirm", message="Confirm to cancel."), 400
+    try:
+        billing.cancel(_app().platform_conn(), int(session.get("account_id") or 1))
+    except billing.BillingError as exc:
+        return jsonify(error="billing", message=str(exc)), 400
+    except Exception as exc:
+        log.warning("cancel failed: %s", exc)
+        return jsonify(error="provider", message="Couldn't reach the payment provider. Try again in a minute."), 502
+    return jsonify(ok=True)
+
+
+@bp.post("/admin/accounts/<int:account_id>/plan")
+@admin_required
+def admin_account_plan(account_id):
+    """Owner sets a plan by hand (for example after a bank transfer). Doesn't touch a running subscription."""
+    plan_id = str(body().get("plan") or "")
+    valid = {p["id"] for p in plans.all_plans(cfg())} | {"trial"}
+    if account_id == 1 or plan_id not in valid:
+        return jsonify(error="bad_request", message="Pick a plan for a customer account."), 400
+    pc = _app().platform_conn()
+    pc.execute("UPDATE accounts SET plan=?, billing_status=CASE WHEN ?='trial' THEN billing_status ELSE 'active' END WHERE id=?",
+               (plan_id, plan_id, account_id))
+    pc.commit()
+    db.log_event(pc, None, "account_plan", f"#{account_id} -> {plan_id}")
+    return jsonify(ok=True, plan=plan_id)
 
 
 @bp.post("/admin/accounts/<int:account_id>/status")

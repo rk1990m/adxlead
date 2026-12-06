@@ -640,6 +640,20 @@ def audit_page(token):
                            cloudesk=campaigns.uses_cloudesk_pricing(lcfg))
 
 
+@app.route("/webhooks/saas/<provider>", methods=["POST"])
+def saas_webhook(provider):
+    """Payments for AdxLead plans (platform database only)."""
+    from .. import billing
+    body = request.get_data(cache=False)[:1_000_000]
+    acct = getattr(_local, "account", None)
+    _local.account = 1
+    try:
+        status, msg = billing.receive(conn(), provider, body, request.headers, cfg())
+    finally:
+        _local.account = acct
+    return {"ok": status == 200, "result": msg}, status
+
+
 @app.route("/webhooks/<provider>/<int:campaign_id>", methods=["POST"])
 @app.route("/webhooks/<provider>/<int:account_id>/<int:campaign_id>", methods=["POST"])
 def payment_webhook(provider, campaign_id, account_id=1):
