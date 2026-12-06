@@ -36,7 +36,7 @@ def pc(tmp_path, monkeypatch):
 def fake_ai(seen):
     def ask(prompt, **kw):
         seen.append(prompt)
-        return {"category": "how_to", "answer": "Hi Priya,\n\nOpen Settings, then Team, and click Send invite.\n\nAdxLead support"}
+        return {"category": "how_to", "covered": True, "answer": "Hi Priya,\n\nOpen Settings, then Team, and click Send invite.\n\nAdxLead support"}
     return ask
 
 
@@ -135,7 +135,7 @@ def test_admin_routes(client, monkeypatch):  # noqa: F811
 
 def test_multiline_json_answer_and_service_emails(pc, monkeypatch):
     from salesagent import llm
-    monkeypatch.setattr(llm, "ask", lambda *a, **k: '{"category": "how_to", "answer": "Hi,\nOpen Settings, then Team.\n\nAdxLead support"}')
+    monkeypatch.setattr(llm, "ask", lambda *a, **k: '{"category": "how_to", "covered": true, "answer": "Hi,\nOpen Settings, then Team.\n\nAdxLead support"}')
     support.process(pc, raw("priya@rankstudio.example", "how to signup", "tell me the features", "<ml@x>"))
     a = pc.execute("SELECT body FROM support_messages WHERE direction='out'").fetchone()
     assert a and "Open Settings" in a["body"]
@@ -154,3 +154,42 @@ def test_redraft_after_ai_failure(pc):
     assert q["status"] == "escalated" and "provider down" in q["note"]
     support.redraft(pc, qid, ask=fake_ai([]))
     assert pc.execute("SELECT status FROM support_messages WHERE direction='out' AND in_reply_to=?", (qid,)).fetchone()[0] == "draft"
+
+
+
+def test_guide_is_read_first_and_editable(pc):
+    seen = []
+    support.process(pc, raw("priya@rankstudio.example", "Invite", "how do I invite?", "<g1@x>"), ask=fake_ai(seen))
+    assert "AdxLead support guide" in seen[0] and "PLANS LIST" in seen[0] and "team seat" in seen[0]
+    support.save_guide(pc, "# Our guide\nAlways mention the help centre.")
+    support.process(pc, raw("priya@rankstudio.example", "Invite 2", "how do I invite?", "<g2@x>"), ask=fake_ai(seen))
+    assert "Always mention the help centre" in seen[1] and "AdxLead support guide" not in seen[1]
+    with pytest.raises(ValueError):
+        support.save_guide(pc, "   ")
+    support.reset_guide(pc)
+    assert support.guide(pc) == support.default_guide()
+
+
+def test_only_covered_answers_go_out_alone_and_format_is_fixed(pc):
+    db.set_setting(pc, "support_autopilot", "1")
+    def not_covered(prompt, **kw):
+        return {"category": "technical", "covered": False, "answer": "Subject: Re: x\nI think it may be your DNS.\nBest,\nAdxLead team"}
+    out = []
+    support.run(pc, ask=not_covered, raw_emails=[raw("priya@rankstudio.example", "Weird error", "error 500 on import", "<nc@x>")],
+                sender=lambda *a, **k: out.append(a) or "<s>")
+    a = pc.execute("SELECT * FROM support_messages WHERE direction='out'").fetchone()
+    assert out == [] and a["status"] == "draft" and "doesn't fully cover" in a["note"]
+    assert a["body"].startswith("Hi Priya,") and "Subject:" not in a["body"] and "AdxLead team" not in a["body"]
+    assert a["body"].endswith("If anything is unclear, just reply to this email.\nAdxLead support")
+    support.run(pc, ask=fake_ai([]), raw_emails=[raw("priya@rankstudio.example", "Invite", "how to invite", "<cv@x>")],
+                sender=lambda *a, **k: out.append(a) or "<s2>")
+    assert len(out) == 1 and out[0][2].count("AdxLead support") == 1
+
+
+def test_guide_routes(client):  # noqa: F811
+    a = Api(client)
+    g = a.get("/admin/support/guide").get_json()
+    assert g["custom"] is False and "AdxLead support guide" in g["text"]
+    assert a.post("/admin/support/guide", {"text": "# Mine"}).get_json()["custom"] is True
+    assert a.post("/admin/support/guide", {"text": ""}).status_code == 400
+    assert a.post("/admin/support/guide", {"reset": True}).get_json()["custom"] is False

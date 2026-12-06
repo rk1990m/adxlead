@@ -2558,6 +2558,28 @@ def admin_support_close(qid):
     return jsonify(ok=True)
 
 
+@bp.get("/admin/support/guide")
+@admin_required
+def admin_support_guide():
+    pc = _app().platform_conn()
+    return jsonify(text=support.guide(pc), custom=bool(db.get_setting(pc, "support_guide")), max=support.GUIDE_MAX)
+
+
+@bp.post("/admin/support/guide")
+@admin_required
+def admin_support_guide_save():
+    pc = _app().platform_conn()
+    data = body()
+    if data.get("reset") is True:
+        support.reset_guide(pc)
+    else:
+        try:
+            support.save_guide(pc, str(data.get("text") or ""))
+        except ValueError as exc:
+            return jsonify(error="bad_guide", message=str(exc)), 400
+    return jsonify(text=support.guide(pc), custom=bool(db.get_setting(pc, "support_guide")), max=support.GUIDE_MAX)
+
+
 @bp.post("/admin/support/autopilot")
 @admin_required
 def admin_support_autopilot():

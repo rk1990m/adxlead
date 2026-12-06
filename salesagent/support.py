@@ -12,8 +12,10 @@ Each `work` run (owner/platform only):
 5. Everything else gets an AI draft written only from AdxLead's own documents (help guides, plans, trial, terms,
    generated as Markdown at deploy) - never new promises, prices, discounts or links outside adxlead.com. The
    customer's text is fenced and treated as data. `guard.problems` checks the draft.
-6. Drafts wait for the owner's approval in Admin, Support inbox (owner's choice, Dec 2026). With the autopilot switch
-   on (setting `support_autopilot`), drafts for how-to, plans and trial questions that pass every check go out alone.
+6. The AI reads the support guide first (`support_guide.md`, editable in Admin, Support inbox, AI guide; saved in setting
+   `support_guide`) and says whether the guide fully covers the email (`covered`). Every answer gets the same shape
+   (`format_answer`: greeting, answer, standard closing). With the switch on (setting `support_autopilot`), answers the
+   guide fully covers, from a verified sender, that pass every check go out alone; everything else waits for approval.
 7. Approved answers go out through platform_mail (Resend or SMTP) in the same thread, from the support address.
 No email ever changes an account (plan, password, deletion): the answer points to the screen where the user does it.
 """
@@ -31,7 +33,6 @@ from .config import ROOT, env
 log = logging.getLogger(__name__)
 
 SAFE = {"how_to", "plans", "trial", "technical"}
-AUTO_OK = {"how_to", "plans", "trial"}
 SENSITIVE = re.compile(r"\b(refund\w*|money back|chargeback\w*|charge ?back|disput\w*|lawyer\w*|legal action|attorney\w*|court|"
                        r"sue|suing|gdpr|delete (my|our|all) (data|account)|eras\w+|data request|subject access|"
                        r"suspen\w*|ban|banned|block(ed)? my account|paused my account|fraud\w*|scam\w*|stolen|hack\w*|"
@@ -110,17 +111,46 @@ def fetch(days=7):
                 yield parts[0][1]
 
 
+# ---------------------------------------------------------------- the AI guide (editable in Admin)
+GUIDE_FILE = Path(__file__).with_name("support_guide.md")
+GUIDE_MAX = 40000
+
+
+def default_guide():
+    return GUIDE_FILE.read_text(encoding="utf-8")
+
+
+def guide(pc):
+    """The owner's edited guide (settings `support_guide`), else the default file in the repository."""
+    return db.get_setting(pc, "support_guide") or default_guide()
+
+
+def save_guide(pc, text):
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("The guide can't be empty. Use Reset to go back to the default.")
+    if len(text) > GUIDE_MAX:
+        raise ValueError(f"Keep the guide under {GUIDE_MAX:,} characters.")
+    db.set_setting(pc, "support_guide", text)
+
+
+def reset_guide(pc):
+    pc.execute("DELETE FROM settings WHERE key='support_guide'")
+    pc.commit()
+
+
 # ---------------------------------------------------------------- knowledge
 DOC_FILES = ("pricing.md", "trial.md", "refunds.md", "terms.md", "acceptable-use.md", "safety.md", "security.md", "features.md")
 
 
-def knowledge(question, limit=12000):
-    """AdxLead's own words: plans from plans.py plus the Markdown copies of the public pages (help guides first,
-    then the pages that share the most words with the question)."""
-    lines = ["PLANS (monthly):"]
+def knowledge(question, pc=None, limit=20000):
+    """What the AI may answer from: the support guide, plans from plans.py, then the Markdown copies of the public
+    pages (help guides first, then the pages that share the most words with the question)."""
+    lines = [guide(pc) if pc is not None else default_guide(), "", "PLANS LIST (monthly, the only prices you may use):"]
     for p in plans.public_list():
+        seats = next((x.get("seats") for x in plans.all_plans() if x.get("id") == p["id"]), None)
         lines.append(f"- {p['name']}: ${p['price_usd']:g} or ₹{p['price_inr']:g} a month. {p['for']}. "
-                     + "; ".join(p["features"]))
+                     + "; ".join(p["features"]) + (f"; {seats} team seat{'s' if seats != 1 else ''}" if seats else ""))
     t = plans.TRIAL
     lines.append(f"- Trial: free for {t['rules']['days']} days, no card. " + "; ".join(t["features"]))
     lines.append("New sign-ups are checked by AdxLead before they can send (invite-only beta).")
@@ -144,16 +174,25 @@ def knowledge(question, limit=12000):
 def account_context(pc, sender, verified):
     if not verified:
         return None, None, ""
+    return _account(pc, sender)[:3]
+
+
+def first_name(pc, sender, verified):
+    return _account(pc, sender)[3] if verified else ""
+
+
+def _account(pc, sender):
     u = pc.execute("SELECT u.id, u.account_id, u.name, u.role, a.plan, a.status, a.trial_ends_at FROM users u "
                    "JOIN accounts a ON a.id=u.account_id WHERE u.email=?", (sender,)).fetchone()
     if not u:
-        return None, None, ""
+        return None, None, "", ""
     ctx = (f"The sender is {u['name'] or 'a user'} ({u['role']} of their AdxLead account). Plan: {u['plan']}. "
            f"Account status: {u['status']}." + (f" Trial ends {u['trial_ends_at'][:10]}." if u["trial_ends_at"] else ""))
-    return u["account_id"], u["id"], ctx
+    return u["account_id"], u["id"], ctx, (u["name"] or "").split(" ")[0]
 
 
-SYSTEM = ("You answer emails to AdxLead support. AdxLead is a B2B tool that finds leads, writes and sends cold emails "
+SYSTEM = ("You answer emails to AdxLead support. Follow the support guide in the documents exactly: its rules, its "
+          "format and its facts. AdxLead is a B2B tool that finds leads, writes and sends cold emails "
           "from the customer's own mailboxes, answers replies and sends proposals. Answer ONLY from the documents given. "
           "If the documents don't answer it, say a person from the team will reply soon - never guess. Never promise "
           "refunds, discounts, credits, dates or features. Never write prices that are not in the documents. Never "
@@ -163,21 +202,44 @@ SYSTEM = ("You answer emails to AdxLead support. AdxLead is a B2B tool that find
           "paragraphs, under 180 words, no subject line, sign off as 'AdxLead support'.")
 
 
-def classify_and_draft(question_subject, question_body, ctx, ask=None):
-    """(category, draft text or None). Sensitive topics get no draft."""
+def classify_and_draft(question_subject, question_body, ctx, ask=None, pc=None, name=""):
+    """(category, draft text or None, covered). Sensitive topics get no draft. covered = the AI says the guide and
+    documents fully answer every part of the email."""
     from . import llm
     text = f"{question_subject}\n{question_body}"
     if SENSITIVE.search(text):
-        return "sensitive", None
-    docs = knowledge(text)
+        return "sensitive", None, False
+    docs = knowledge(text, pc)
     prompt = (f"<documents>\n{docs}\n</documents>\n\n" + (f"<account>{ctx}</account>\n\n" if ctx else "") +
               f"<customer_email>\nSubject: {guard.fence(question_subject, 'customer_email')}\n\n"
               f"{guard.fence(question_body, 'customer_email')}\n</customer_email>\n\n"
-              "First give the category as one of: how_to, plans, trial, technical, billing, account, complaint, other. "
-              'Answer with JSON: {"category": "...", "answer": "the email text"}')
+              + (f"The customer's first name: {guard.fence(name, 'customer_email')}\n" if name else "") +
+              "Give the category as one of: how_to, plans, trial, technical, billing, account, complaint, other. "
+              "Set covered to true only if the documents fully answer every question in the email, with nothing guessed. "
+              'Answer with JSON: {"category": "...", "covered": true or false, "answer": "the email text"}')
     data = (ask or llm.ask_json)(prompt, system=SYSTEM, max_tokens=900)
     cat = str(data.get("category") or "other").strip().lower()
-    return (cat if cat in SAFE | {"billing", "account", "complaint", "other"} else "other"), str(data.get("answer") or "").strip()
+    covered = data.get("covered") is True or str(data.get("covered")).lower() == "true"
+    answer = format_answer(str(data.get("answer") or ""), name)
+    return (cat if cat in SAFE | {"billing", "account", "complaint", "other"} else "other"), answer, covered
+
+
+SIGN_OFF = "If anything is unclear, just reply to this email.\nAdxLead support"
+
+
+def format_answer(text, name=""):
+    """The fixed shape of every answer: greeting, the answer, the standard closing. Removes subject lines and
+    signatures the AI may add."""
+    text = (text or "").strip()
+    if not text:
+        return ""
+    lines = [ln for ln in text.splitlines() if not re.match(r"^\s*subject\s*:", ln, re.I)]
+    text = "\n".join(lines).strip()
+    text = re.sub(r"\n*(?:if anything is unclear[^\n]*\n?)?(?:(?:best|thanks|regards|cheers|kind regards|warm regards)[^\n]*,?\s*\n?)?"
+                  r"(?:the )?adxlead (?:support|team)\.?\s*$", "", text, flags=re.I).strip()
+    if not re.match(r"^(hi|hello|dear|namaste)\b", text, re.I):
+        text = f"Hi {name}," + "\n\n" + text if name else "Hi,\n\n" + text
+    return f"{text}\n\n{SIGN_OFF}"
 
 
 def draft_problems(text, docs, outside):
@@ -213,8 +275,10 @@ def process(pc, raw, ask=None, alert=None):
     pc.commit()
     if status != "new":
         return rid
+    covered = False
     try:
-        cat, answer = classify_and_draft(m["subject"], m["body"], ctx, ask=ask)
+        cat, answer, covered = classify_and_draft(m["subject"], m["body"], ctx, ask=ask, pc=pc,
+                                                  name=first_name(pc, m["from"], m["verified"]))
     except Exception as exc:
         log.warning("support draft failed: %s", exc)
         cat, answer = "other", None
@@ -227,8 +291,10 @@ def process(pc, raw, ask=None, alert=None):
         (alert or notify.owner)("Support email needs you", f"From {m['from']}: {m['subject'][:120]}\n{reason}. "
                                 "Open Admin, Support inbox.")
         return rid
-    issues = draft_problems(answer, knowledge(m["subject"] + " " + m["body"]), m["body"])
-    send_alone = autopilot(pc) and cat in AUTO_OK and not issues and m["verified"]
+    issues = draft_problems(answer, knowledge(m["subject"] + " " + m["body"], pc), m["body"])
+    if not covered:
+        issues.append("the guide doesn't fully cover this question")
+    send_alone = autopilot(pc) and covered and cat in SAFE and not issues and m["verified"]
     subject = m["subject"] if m["subject"].lower().startswith("re:") else f"Re: {m['subject'] or 'your email'}"
     pc.execute("INSERT INTO support_messages (direction, thread, in_reply_to, to_email, account_id, user_id, subject, body, "
                "category, status, note, created_at) VALUES ('out',?,?,?,?,?,?,?,?,?,?,?)",
@@ -245,10 +311,13 @@ def redraft(pc, qid, ask=None):
     if not q or q["status"] not in ("new", "escalated"):
         raise ValueError("This email is already handled.")
     ctx = account_context(pc, q["from_email"], bool(q["verified"]))[2]
-    cat, answer = classify_and_draft(q["subject"] or "", q["body"] or "", ctx, ask=ask)
+    cat, answer, covered = classify_and_draft(q["subject"] or "", q["body"] or "", ctx, ask=ask, pc=pc,
+                                              name=first_name(pc, q["from_email"], bool(q["verified"])))
     if not answer:
         raise ValueError("This is a sensitive topic (refund, legal, data, account or payment): please answer it yourself.")
-    issues = draft_problems(answer, knowledge((q["subject"] or "") + " " + (q["body"] or "")), q["body"] or "")
+    issues = draft_problems(answer, knowledge((q["subject"] or "") + " " + (q["body"] or ""), pc), q["body"] or "")
+    if not covered:
+        issues.append("the guide doesn't fully cover this question")
     subject = q["subject"] if (q["subject"] or "").lower().startswith("re:") else f"Re: {q['subject'] or 'your email'}"
     pc.execute("INSERT INTO support_messages (direction, thread, in_reply_to, to_email, account_id, user_id, subject, body, "
                "category, status, note, created_at) VALUES ('out',?,?,?,?,?,?,?,?, 'draft', ?, ?)",

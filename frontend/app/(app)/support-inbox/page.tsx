@@ -62,13 +62,40 @@ function OwnReply({ item, onDone }: { item: Item; onDone: () => void }) {
   );
 }
 
+/** The guide the AI reads before every answer. The owner edits it here; Reset brings back the default. */
+function GuideTab() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const q = useQuery({ queryKey: ["support-guide"], queryFn: () => api.get<{ text: string; custom: boolean; max: number }>("/admin/support/guide") });
+  const [text, setText] = useState<string | null>(null);
+  const value = text ?? q.data?.text ?? "";
+  const save = useMutation({
+    mutationFn: (reset: boolean) => api.post<{ text: string; custom: boolean; max: number }>("/admin/support/guide", reset ? { reset: true } : { text: value }),
+    onSuccess: (d, reset) => { qc.setQueryData(["support-guide"], d); setText(null); toast.success(reset ? "Back to the default guide" : "Guide saved"); },
+    onError: (e: Error) => toast.error(e),
+  });
+  if (q.error) return <ErrorState error={q.error} retry={q.refetch} />;
+  if (!q.data) return <SkeletonRows rows={6} />;
+  return (
+    <Panel>
+      <p className="max-w-[72ch] text-[13px] text-muted">The AI reads this before every answer: how to write, what it must never say, what always comes to you, and every fact about AdxLead. Plans and prices are added from the app automatically, so they're always right. When a question is fully covered here, the answer can go out on its own (switch above).</p>
+      <Textarea aria-label="AI support guide" value={value} onChange={(e) => setText(e.target.value)} className="mt-3 min-h-[480px] font-mono text-[12.5px] leading-relaxed" />
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button variant="primary" loading={save.isPending} disabled={text === null || !value.trim()} onClick={() => save.mutate(false)}>Save guide</Button>
+        {q.data.custom && <Button variant="ghost" disabled={save.isPending} onClick={() => save.mutate(true)}>Reset to default</Button>}
+        <span className={cx("num ml-auto text-[12px]", value.length > q.data.max ? "text-danger" : "text-muted")}>{value.length.toLocaleString()} / {q.data.max.toLocaleString()}</span>
+      </div>
+    </Panel>
+  );
+}
+
 /** AdxLead's own support inbox (support@): customers' emails, AI drafts waiting for approval, sensitive ones for the owner. */
 export default function SupportInboxPage() {
   const { me } = useAuth();
   const qc = useQueryClient();
   const toast = useToast();
   const [show, setShow] = useState("open");
-  const q = useQuery({ queryKey: ["support", show], queryFn: () => api.get<Data>(`/admin/support?show=${show}`), enabled: !!me?.is_admin, refetchInterval: 60_000 });
+  const q = useQuery({ queryKey: ["support", show === "guide" ? "open" : show], queryFn: () => api.get<Data>(`/admin/support?show=${show === "guide" ? "open" : show}`), enabled: !!me?.is_admin, refetchInterval: 60_000 });
   const refresh = () => qc.invalidateQueries({ queryKey: ["support"] });
   const check = useMutation({ mutationFn: () => api.post<{ new: number; sent: number }>("/admin/support/check"), onSuccess: (r) => { toast.success(`${r.new} new email${r.new === 1 ? "" : "s"}`); refresh(); }, onError: (e: Error) => toast.error(e) });
   const pilot = useMutation({ mutationFn: (on: boolean) => api.post("/admin/support/autopilot", { on }), onSuccess: refresh, onError: (e: Error) => toast.error(e) });
@@ -84,14 +111,14 @@ export default function SupportInboxPage() {
       <Panel className="mb-4">
         <div className="flex flex-wrap items-center justify-between gap-3 text-[13px]">
           <div><b>{d.drafts}</b> draft{d.drafts === 1 ? "" : "s"} waiting · <b>{d.counts.escalated || 0}</b> for you{d.last_run && <span className="text-muted"> · inbox read {ago(d.last_run)}</span>}</div>
-          <div className="flex items-center gap-2"><Switch checked={d.autopilot} onChange={(v) => pilot.mutate(v)} label="Send how-to, plans and trial answers on their own" />
-            <span>Send how-to, plans and trial answers on their own</span></div>
+          <div className="flex items-center gap-2"><Switch checked={d.autopilot} onChange={(v) => pilot.mutate(v)} label="Send answers the guide covers on their own" />
+            <span>Send answers the guide covers on their own</span></div>
         </div>
-        {d.autopilot && <p className="mt-2 text-[12.5px] text-muted">Only when the sender is verified and the draft passes every check. Everything else still waits for you.</p>}
+        <p className="mt-2 text-[12.5px] text-muted">{d.autopilot ? "On: when the AI guide fully answers the question, the sender is verified and the draft passes every check, the answer goes out by itself. Everything else waits for you." : "Off: every answer waits for you. Turn it on once the drafts look right."}</p>
       </Panel>
-      <Tabs value={show} onChange={setShow} tabs={[{ id: "open", label: "Needs you" }, { id: "all", label: "All" }, { id: "ignored", label: "Ignored" }]} />
+      <Tabs value={show} onChange={setShow} tabs={[{ id: "open", label: "Needs you" }, { id: "all", label: "All" }, { id: "ignored", label: "Ignored" }, { id: "guide", label: "AI guide" }]} />
       <div className="mt-4 space-y-4">
-        {d.items.length === 0 ? <EmptyState title={show === "open" ? "Nothing waiting" : "No emails here"} body={show === "open" ? "New support emails show up here after the inbox is read." : undefined} /> :
+        {show === "guide" ? <GuideTab /> : d.items.length === 0 ? <EmptyState title={show === "open" ? "Nothing waiting" : "No emails here"} body={show === "open" ? "New support emails show up here after the inbox is read." : undefined} /> :
           d.items.map((it) => {
             const draft = it.answers.find((a) => a.status === "draft");
             return (

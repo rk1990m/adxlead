@@ -165,9 +165,12 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   and our own addresses, max 3 answers per sender a day. Sender matched to an account only if SPF/DKIM passed
   (Authentication-Results). `support.SENSITIVE` (refund, legal, data, ban/suspend, payment, complaint...) never gets an AI
   draft - escalated + owner alerted. Others: AI draft from plans.py + the deploy-time Markdown pages (`support.knowledge`),
-  customer text fenced, `guard.problems` checked. Owner's choice: drafts wait for approval; switch `support_autopilot` sends
-  verified how_to/plans/trial drafts that pass every check. Answers go via platform_mail in the thread (In-Reply-To).
-  No email ever changes an account. Tests: `tests/test_support.py`.
+  customer text fenced, `guard.problems` checked. The AI reads the support guide first (`salesagent/support_guide.md`,
+  owner edits it in Support inbox > AI guide, saved in setting `support_guide`, Reset = file) and returns `covered`.
+  Answers get one shape (`support.format_answer`: greeting, answer, standard closing). Drafts wait for approval; with the
+  switch `support_autopilot` on, covered answers from verified senders that pass every check go out alone. Answers go
+  via platform_mail in the thread (In-Reply-To). No email ever changes an account. When the product changes, update
+  `support_guide.md` too (it must stay true to the code). Tests: `tests/test_support.py`.
 - Team (`team.py`, platform table `invites`, Settings tab "Team" `components/team-tab.tsx`, page `/invite`): the sign-up user
   is the account's `owner` (users.role), invited people are `member`s. Seats per plan (`plans.*["seats"]`: trial 1, Starter 1,
   Growth 3, Agency 10; waiting invites count). Invite = 7-day one-time link (SHA-256 stored) from the platform mailbox; 10 a
