@@ -10,3 +10,5 @@ python-jobspy>=1.1.80
 dnspython>=2.6
 cryptography>=42
 openpyxl>=3.1
+icalendar>=6.0
+recurring-ical-events>=3.0

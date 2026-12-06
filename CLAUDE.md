@@ -118,6 +118,15 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   inside BEGIN IMMEDIATE; max 10 changes per link. Lead gets confirmation + .ics (PUBLISH/CANCEL) from its reply mailbox;
   reminders in `work`: lead 24h before (email), user 1h before (Telegram, else email). Routes `/bookings`, `/bookings/<id>/cancel
   {confirm}`, `/interest/options`. Link domains allow `/book/` (Caddy + nginx-links). Tests: `tests/test_booking.py`.
+- Calendar (`bookcal.py`, page `/calendar`, tables `calendar_blocks` / `calendar_busy` / `calendar_settings`): week + month view
+  of booked calls, calls added by hand (kind call, count toward the daily max) and time off (kind off); all of them plus busy
+  times close slots (`booking.taken`). Busy times: the user pastes their calendar's secret iCal address (Google / Outlook /
+  Apple), stored `crypto.encrypt`ed, fetched with `net.fetch_page` (https only, 3 MB), parsed with icalendar +
+  recurring-ical-events (free/cancelled skipped, 90 days ahead, only times kept, never titles), refreshed by `work` every 15
+  min (`bookcal.refresh_busy`, keeps old times on failure). Feed for Google Calendar: `GET /cal/<token>.ics` (Flask, no
+  sign-in; token encrypted in settings, found by SHA-256, `public_tokens` kind calendar for customers; a new address kills the
+  old one). Routes `/calendar`, `/calendar/blocks`, `/calendar/feed`, `/calendar/busy[/check]`. No Google login (no OAuth).
+  Tests: `tests/test_bookcal.py`.
 - Telegram (`telegram.py`, platform tables `telegram_links`/`telegram_chats`, Admin group "Telegram bot" TELEGRAM_BOT_TOKEN): one
   platform bot; Settings > Integrations "Connect Telegram" makes a one-time t.me/<bot>?start=<code> (SHA-256 only, 30 min), the
   owner's `work` run and the Check button read getUpdates and link the chat to that account. Sends only that account's booking

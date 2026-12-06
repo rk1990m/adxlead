@@ -132,6 +132,12 @@ AdxLead does not send bulk newsletters and does not sell email lists.
   domain, picks a time in their own time zone, and gets a confirmation with a calendar invite; they can move or cancel it
   from the same link. The lead is reminded 24 hours before; the customer 1 hour before. Upcoming calls show on Today,
   where the customer can cancel one (the lead gets an email).
+- Calendar (left menu, Calendar): week and month view of booked calls. "Add a call" adds a call booked another way;
+  "Block time" adds time off. Leads can't book either. "Show these calls in Google Calendar" gives a private address to add
+  in Google Calendar (Other calendars, plus, From URL); Google refreshes it every few hours, and a new address stops the old
+  one. "Don't offer times I'm busy": paste the calendar's "Secret address in iCal format" (Google: Settings, the calendar,
+  Integrate calendar; Outlook and Apple have one too). AdxLead reads only the busy times, every 15 minutes, never the event
+  names. There is no "Sign in with Google" for calendars.
 - Telegram: Settings, Integrations, "Telegram notifications", Connect Telegram, then press Start in the bot and Check.
   It sends only that account's booking news (new call, 1-hour reminder, changes). Disconnect there or block the bot.
 

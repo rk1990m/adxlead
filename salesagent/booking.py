@@ -177,9 +177,11 @@ def _hm(s):
 
 def taken(conn, ignore_id=None):
     """(start, end) of every booked call of this account that hasn't ended."""
+    from . import bookcal
+    since = datetime.now(timezone.utc) - timedelta(days=1)
     rows = conn.execute("SELECT id, start_at, end_at FROM bookings WHERE status='booked' AND end_at >= ?",
-                        (iso(datetime.now(timezone.utc) - timedelta(days=1)),)).fetchall()
-    return [(parse(r["start_at"]), parse(r["end_at"])) for r in rows if r["id"] != ignore_id]
+                        (iso(since),)).fetchall()
+    return [(parse(r["start_at"]), parse(r["end_at"])) for r in rows if r["id"] != ignore_id] + bookcal.busy(conn, since)
 
 
 def slots(conn, cfg, now=None, ignore_id=None):
@@ -189,9 +191,13 @@ def slots(conn, cfg, now=None, ignore_id=None):
     tz = _zone(b["tz"], "UTC")
     dur, gap = timedelta(minutes=int(b["duration"])), timedelta(minutes=int(b["buffer"]))
     earliest = now + timedelta(hours=int(b["notice_hours"]))
+    from . import bookcal
     busy = taken(conn, ignore_id)
+    calls = [parse(r["start_at"]) for r in conn.execute(
+        "SELECT id, start_at FROM bookings WHERE status='booked' AND end_at >= ?", (iso(now - timedelta(days=1)),))
+        if r["id"] != ignore_id] + bookcal.manual_calls_per_day(conn, now - timedelta(days=1))
     per_day = {}
-    for s, _e in busy:
+    for s in calls:                       # the daily limit counts calls, not time off or other busy times
         d = s.astimezone(tz).date()
         per_day[d] = per_day.get(d, 0) + 1
     out = []

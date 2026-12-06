@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import abuse, account_data, accounts, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
+from .. import abuse, account_data, accounts, bookcal, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -2791,6 +2791,91 @@ def bad_request(_e):
 
 
 # ------------------------------------------------------------------ calls booked on the booking page (booking.py)
+def _cal_base():
+    return (env("APP_URL") or request.host_url).rstrip("/")
+
+
+@bp.get("/calendar")
+@api_login_required
+def calendar_get():
+    """Booked calls, calls added by hand, time off and busy times between ?from and ?to (ISO), plus the calendar links."""
+    from ..schedule import parse as _p
+    try:
+        a = _p(request.args.get("from", "")) or None
+        b = _p(request.args.get("to", "")) or None
+    except Exception:  # noqa: BLE001
+        a = b = None
+    now = datetime.now(timezone.utc)
+    a = (a or now - timedelta(days=7)).astimezone(timezone.utc)
+    b = (b or now + timedelta(days=35)).astimezone(timezone.utc)
+    if b <= a or b - a > timedelta(days=62):
+        return jsonify(error="range", message="Show at most two months at a time."), 400
+    c = conn()
+    return jsonify(events=bookcal.events(c, a, b), **bookcal.status(c, _cal_base()))
+
+
+@bp.post("/calendar/blocks")
+@api_login_required
+def calendar_block_add():
+    data = body()
+    try:
+        bid = bookcal.add_block(conn(), data.get("kind"), data.get("start"), data.get("end"), data.get("title"))
+    except bookcal.CalendarError as exc:
+        return jsonify(error="invalid", message=str(exc)), 400
+    return jsonify(ok=True, id=bid)
+
+
+@bp.delete("/calendar/blocks/<int:bid>")
+@api_login_required
+def calendar_block_delete(bid):
+    return jsonify(ok=True) if bookcal.delete_block(conn(), bid) else abort(404)
+
+
+@bp.post("/calendar/feed")
+@api_login_required
+def calendar_feed_new():
+    """Make the private address to add in Google Calendar (a new one replaces the old one)."""
+    c = conn()
+    bookcal.new_feed(c)
+    return jsonify(ok=True, **bookcal.status(c, _cal_base()))
+
+
+@bp.delete("/calendar/feed")
+@api_login_required
+def calendar_feed_stop():
+    c = conn()
+    bookcal.stop_feed(c)
+    return jsonify(ok=True, **bookcal.status(c, _cal_base()))
+
+
+@bp.post("/calendar/busy")
+@api_login_required
+def calendar_busy_connect():
+    """Read busy times from the user's own calendar through its secret iCal address."""
+    c = conn()
+    try:
+        n = bookcal.connect_busy(c, body().get("url"))
+    except bookcal.CalendarError as exc:
+        return jsonify(error="invalid", message=str(exc)), 400
+    return jsonify(ok=True, found=n, **bookcal.status(c, _cal_base()))
+
+
+@bp.post("/calendar/busy/check")
+@api_login_required
+def calendar_busy_check():
+    c = conn()
+    bookcal.refresh_busy(c, force=True)
+    return jsonify(ok=True, **bookcal.status(c, _cal_base()))
+
+
+@bp.delete("/calendar/busy")
+@api_login_required
+def calendar_busy_disconnect():
+    c = conn()
+    bookcal.disconnect_busy(c)
+    return jsonify(ok=True, **bookcal.status(c, _cal_base()))
+
+
 @bp.get("/bookings")
 @api_login_required
 def bookings_list():

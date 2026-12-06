@@ -13,7 +13,7 @@ from collections import defaultdict, deque
 from datetime import date, timedelta
 from functools import wraps
 
-from flask import Flask, abort, flash, g, has_request_context, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, has_request_context, redirect, render_template, request, Response, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .. import campaigns, net, cli, db, deals, mailboxes, optout, webhooks, payments, pricing, twofa
@@ -618,7 +618,8 @@ def _token_account(token, kind):
     """Which account a public link belongs to: the owner's database first, then the platform index."""
     pc = platform_conn()
     owner_sql = {"audit": "SELECT 1 FROM leads WHERE audit_token=?", "proposal": "SELECT 1 FROM deals WHERE token=?",
-                 "booking": "SELECT 1 FROM bookings WHERE token=?"}[kind]
+                 "booking": "SELECT 1 FROM bookings WHERE token=?",
+                 "calendar": "SELECT 1 FROM calendar_settings WHERE feed_hash=?"}[kind]
     if pc.execute(owner_sql, (token,)).fetchone():
         return 1
     row = pc.execute("SELECT account_id FROM public_tokens WHERE token=? AND kind=?", (token, kind)).fetchone()
@@ -733,6 +734,27 @@ def proposal_page(token):
                            money=lambda a: deals._money_c(a, d["quote"].get("currency", "USD")),
                            pay_instructions=pay.get("instructions", ""), auto=d.get("payment_provider") in ("stripe", "razorpay"),
                            just_paid=request.args.get("paid") == "1", pay_error=request.args.get("pay_error") == "1")
+
+
+@app.route("/cal/<token>.ics")
+def calendar_feed(token):
+    """The user's private calendar feed (they add this address to Google Calendar). No sign-in: the token is the key;
+    the account is found by a SHA-256 of it."""
+    import hashlib
+    from .. import bookcal
+    if not token or len(token) > 100:
+        abort(404)
+    acct = _token_account(hashlib.sha256(token.encode()).hexdigest(), "calendar")
+    if not acct:
+        abort(404)
+
+    def _feed(_t):
+        c = conn()
+        if not bookcal.token_ok(c, token):
+            abort(404)
+        return Response(bookcal.feed(c, host=(request.host or "adxlead").split(":")[0]), mimetype="text/calendar",
+                        headers={"Cache-Control": "private, max-age=300", "X-Robots-Tag": "noindex"})
+    return run_as(acct, _feed, token)
 
 
 @app.route("/book/<token>", methods=["GET", "POST"])

@@ -333,6 +333,23 @@ CREATE TABLE IF NOT EXISTS bookings (         -- calls booked on AdxLead's own b
     created_at TEXT NOT NULL, updated_at TEXT
 );
 CREATE INDEX IF NOT EXISTS bookings_start ON bookings(status, start_at);
+CREATE TABLE IF NOT EXISTS calendar_blocks (  -- calls added by hand and time off on the calendar (bookcal.py)
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,                        -- call | off
+    start_at TEXT NOT NULL, end_at TEXT NOT NULL,   -- UTC
+    title TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS calendar_busy (    -- busy times read from the user's own calendar (no titles)
+    start_at TEXT NOT NULL, end_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS calendar_settings (  -- one row: the user's secret calendar address + our private feed
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    busy_url TEXT,                             -- crypto.encrypt'ed secret iCal address of the user's calendar
+    busy_checked_at TEXT, busy_error TEXT, busy_count INTEGER NOT NULL DEFAULT 0,
+    feed_token TEXT,                           -- crypto.encrypt'ed token of /cal/<token>.ics
+    feed_hash TEXT                             -- SHA-256 of that token (how the feed is found)
+);
 CREATE TABLE IF NOT EXISTS telegram_links (    -- one-time codes that connect an account to the Telegram bot (telegram.py)
     code_hash TEXT PRIMARY KEY,                -- only a SHA-256 of the code in the t.me/<bot>?start=<code> link
     account_id INTEGER NOT NULL,

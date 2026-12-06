@@ -51,6 +51,11 @@ def work(conn, cfg, send=True):
     except Exception as exc:
         log.warning("Mailbox checks failed: %s", exc)
     out["paid"], out["proposal_followups"] = deals.tick(conn, cfg)
+    try:   # busy times from the user's own calendar, at most every 15 minutes (bookcal.py)
+        from . import bookcal
+        bookcal.refresh_busy(conn)
+    except Exception as exc:
+        log.warning("Calendar refresh failed: %s", exc)
     try:   # call reminders: the lead 24 hours before, the user 1 hour before (booking.py)
         from . import booking
         out["call_reminders"] = booking.tick(conn, cfg)
