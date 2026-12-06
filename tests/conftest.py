@@ -73,3 +73,12 @@ def reset_login_throttle():
     webapp._fails.clear()
     yield
     webapp._fails.clear()
+
+
+@pytest.fixture(autouse=True)
+def platform_outbox(monkeypatch):
+    """AdxLead's own emails (verify, reset, account status) are collected here, never sent."""
+    from salesagent import platform_mail
+    box = []
+    monkeypatch.setattr(platform_mail, "send", lambda to, subject, body: box.append((to, subject, body)) or "<test>")
+    return box

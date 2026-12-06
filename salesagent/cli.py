@@ -5,6 +5,7 @@ import fcntl
 import json
 import logging
 import sys
+from pathlib import Path
 from contextlib import contextmanager
 
 from . import campaigns, mailboxes, auditor, closer, db, deals, hunter, mailer, qualifier, report, sequencer, settings_store
@@ -146,10 +147,39 @@ def main(argv=None):
     b = sub.add_parser("backup", help="Copy the database to data/backups (safe while running)")
     b.add_argument("--tag", default="daily")
     b.add_argument("--keep", type=int, default=14)
+    b.add_argument("--no-offsite", action="store_true", help="Only the local copy, even when a bucket is set")
+    ro = sub.add_parser("restore-offsite", help="Download and decrypt one day's offsite backup into a folder")
+    ro.add_argument("--date", required=True, help="YYYY-MM-DD")
+    ro.add_argument("--to", required=True, help="An empty folder; the live database is never touched")
     args = p.parse_args(argv)
     if args.cmd == "backup":          # before db.connect(): never runs migrations
-        dest = db.backup(tag=args.tag, keep=args.keep)
+        copies = []
+        dest = db.backup(tag=args.tag, keep=args.keep, copies=copies)
         print(f"Backup: {dest}" if dest else "No database yet - nothing to back up.")
+        if dest and not args.no_offsite:
+            from . import offsite
+            try:
+                n = offsite.upload(db.db_path(), dest, copies)
+                if n is not None:
+                    offsite.record(db.db_path(), f"ok {n} files")
+                    print(f"Offsite: {n} encrypted files uploaded")
+            except Exception as exc:
+                offsite.record(db.db_path(), f"failed: {exc}")
+                print(f"Offsite backup FAILED: {exc}")
+                return 1
+        return 0
+    if args.cmd == "restore-offsite":
+        import re
+        from . import offsite
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date):
+            print("Use --date YYYY-MM-DD")
+            return 2
+        to = Path(args.to)
+        if to.exists() and any(to.iterdir()):
+            print("Choose an empty folder: the restore never overwrites files.")
+            return 2
+        files = offsite.restore(db.db_path(), args.date, to)
+        print("\n".join(str(f) for f in files) or "Nothing found for that day.")
         return 0
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,

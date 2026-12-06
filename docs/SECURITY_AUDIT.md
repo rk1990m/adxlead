@@ -28,6 +28,11 @@ Excel, zip-bomb limits, the EICAR test signature, and ClamAV when installed (`de
 files are deleted, their hash is remembered, and harmful ones alert the owner (`salesagent/vault.py`,
 `tests/test_vault.py`).
 
+## Added 6 December 2026: owner two-step sign-in, offsite backups, separate platform mailbox
+
+The owner can require an authenticator-app code at sign-in (`twofa.py`), nightly backups also go encrypted to an
+S3-compatible bucket (`offsite.py`), and AdxLead's own emails go from a separate platform mailbox (`platform_mail.py`).
+
 ## Checked and fine
 
 - No real keys in the repository or its history (only placeholders such as `sk_live_...`).
@@ -43,8 +48,7 @@ files are deleted, their hash is remembered, and harmful ones alert the owner (`
 
 ## Still open (owner's decision)
 
-- Two-step sign-in (authenticator app codes) for the owner and customers. The owner account controls every
-  account, so this is the next most valuable step.
+- Two-step sign-in for customers (the owner has it since 6 Dec 2026, `twofa.py`).
 - A `/.well-known/security.txt` with a contact address, once the company email in `legal.json` is real.
 - After deploying, install the new `deploy/nginx.conf` (it is not copied automatically) and run `sudo nginx -t`.
 - Sign-up still says when an email or company domain already has an account (rate-limited to 3 per hour per IP);

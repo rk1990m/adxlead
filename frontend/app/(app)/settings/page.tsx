@@ -6,6 +6,7 @@ import { CheckCircle2, CircleDashed, KeyRound, PlugZap, TriangleAlert } from "lu
 import { api } from "@/lib/api";
 import { Badge, Button, ErrorState, Field, Input, PageHeader, Panel, PasswordInput, SkeletonRows, Switch, Tabs, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
+import { TwoStepPanel } from "@/components/two-step";
 import { useAuth } from "@/components/providers";
 import { IntegrationGroup, type KeyField } from "@/components/integration-group";
 import Link from "next/link";
@@ -23,12 +24,12 @@ const TABS = [
 const BIZ_TAB: Record<string, string[]> = {
   general: ["offer.sender_name", "offer.sender_title", "offer.postal_address", "offer.booking_link", "offer.call_to_action", "offer.banned_phrases", "deals.max_extra_discount"],
 };
-const PLATFORM_GROUPS = ["AI", "Optional", "SaaS billing"];   // set by the platform owner in Admin, never by SaaS users
+const PLATFORM_GROUPS = ["AI", "Optional", "SaaS billing", "AdxLead email", "Offsite backup"];   // set by the platform owner in Admin, never by SaaS users
 function SecurityTab({ first }: { first: boolean }) {
   const toast = useToast();
   const router = useRouter();
   const qc = useQueryClient();
-  const { refresh } = useAuth();
+  const { refresh, me } = useAuth();
   const [cur, setCur] = useState("");
   const [nw, setNw] = useState("");
   const [again, setAgain] = useState("");
@@ -55,6 +56,7 @@ function SecurityTab({ first }: { first: boolean }) {
           <Button type="submit" variant="primary" loading={change.isPending} disabled={!cur || nw.length < 10 || mismatch || !again}>Change password</Button>
         </form>
       </Panel>
+      {me?.is_admin && <TwoStepPanel />}
       <Panel title="Sessions">
         <p className="text-[13px] text-muted">You stay signed in for 12 hours. Five wrong passwords in 15 minutes locks sign-in from that address for a while. Changing the password signs out every other device.</p>
       </Panel>

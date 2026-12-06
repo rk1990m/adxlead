@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import abuse, accounts, auditor, billing, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
+from .. import abuse, accounts, platform_mail, twofa, auditor, billing, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -238,6 +238,14 @@ def api_login():
         w._record_fail(*keys)
         db.log_event(pc, None, "login_failed", f"{request.remote_addr} {name}")
         return jsonify(error="invalid", message="Wrong user name or password."), 401
+    if twofa.enabled(pc):                              # the owner's second step: a code from the authenticator app
+        code = str(data.get("code") or "").strip()[:20]
+        if not code:
+            return jsonify(error="code_required", message="Enter the 6-digit code from your authenticator app."), 401
+        if not twofa.check(pc, code):
+            w._record_fail(*keys)
+            db.log_event(pc, None, "login_failed", f"{request.remote_addr} {name} wrong code")
+            return jsonify(error="bad_code", message="That code isn't right. Use the newest code from your app, or a recovery code."), 401
     for k in keys:
         w._fails.pop(k, None)
     session.clear()
@@ -2237,8 +2245,55 @@ def admin_overview():
         platform={"server_ips": server, "scraper_concurrency": ((conf.get("hunter") or {}).get("maps") or {}).get("scraper", {}).get("concurrency"),
                   "last_find": db.get_setting(c, "last_run:find"), "last_work": db.get_setting(c, "last_run:work"),
                   "autopilot_paused": db.autopilot_paused(c), "public_address": env("PUBLIC_BASE_URL") or "",
-                  "customers_paused": abuse.platform_paused(c)},
+                  "customers_paused": abuse.platform_paused(c), "platform_mail": platform_mail.configured(),
+                  "offsite": _offsite_status(c)},
         limits={"bounce": abuse.MAX_BOUNCE_RATE, "unsubscribe": abuse.MAX_UNSUB_RATE, "min_sent": abuse.MIN_SENT, "days": abuse.HEALTH_DAYS})
+
+
+def _offsite_status(c):
+    from .. import offsite
+    raw = db.get_setting(c, "last_run:offsite") or ""
+    at, _, result = raw.partition("|")
+    return {"configured": offsite.configured({n: env(n) for n in offsite.NAMES}), "last_at": at or None,
+            "ok": result.startswith("ok"), "result": result or None}
+
+
+@bp.get("/settings/2fa")
+@admin_required
+def twofa_status():
+    return jsonify(twofa.status(_app().platform_conn()))
+
+
+@bp.post("/settings/2fa/start")
+@admin_required
+def twofa_start():
+    pc = _app().platform_conn()
+    if twofa.enabled(pc):
+        return jsonify(error="already_on", message="Two-step sign-in is already on."), 400
+    return jsonify(twofa.start(pc, env("DASHBOARD_USER", "admin")))
+
+
+@bp.post("/settings/2fa/confirm")
+@admin_required
+def twofa_confirm():
+    codes = twofa.confirm(_app().platform_conn(), body().get("code"))
+    if not codes:
+        return jsonify(error="bad_code", message="That code isn't right, or setup took longer than 15 minutes. Try the newest code, or start again."), 400
+    db.log_event(_app().platform_conn(), None, "twofa_on", session.get("user"))
+    return jsonify(recovery_codes=codes, **twofa.status(_app().platform_conn()))
+
+
+@bp.post("/settings/2fa/disable")
+@admin_required
+def twofa_disable():
+    pc = _app().platform_conn()
+    data = body()
+    if not ss.check_password(pc, str(data.get("password") or "")):
+        return jsonify(error="bad_password", message="Wrong password."), 400
+    if not twofa.disable(pc, str(data.get("code") or "")):
+        return jsonify(error="bad_code", message="That code isn't right."), 400
+    db.log_event(pc, None, "twofa_off", session.get("user"))
+    return jsonify(twofa.status(pc))
 
 
 @bp.post("/admin/customers-paused")

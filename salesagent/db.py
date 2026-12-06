@@ -445,7 +445,7 @@ def db_path(path=None):
     return p if p.is_absolute() else ROOT / p
 
 
-def backup(path=None, keep=14, tag="daily"):
+def backup(path=None, keep=14, tag="daily", copies=None):
     """Copy the database safely while it's in use (SQLite online backup) to data/backups/. Keeps the newest
     `keep` copies per tag. Does not open the app's migrations, so it's safe to run right before an update."""
     src = db_path(path)
@@ -469,6 +469,8 @@ def backup(path=None, keep=14, tag="daily"):
             with sqlite3.connect(str(acct_db)) as a, sqlite3.connect(str(copy)) as b:
                 a.backup(b)
             copy.chmod(0o600)
+            if copies is not None and acct_db.stem.isdigit():
+                copies.append((int(acct_db.stem), copy))
             for old in sorted(sub.glob(f"{tag}-*.db"))[:-keep]:
                 old.unlink()
     return dest

@@ -273,7 +273,7 @@ def change_password(conn, user_id, current, new_password):
     return conn.execute("SELECT token_version FROM users WHERE id=?", (user_id,)).fetchone()[0]
 
 
-def set_status(conn, account_id, status, reason=""):
+def set_status(conn, account_id, status, reason="", sender=None):
     """Owner (admin) decision. Approving starts the trial; banning also stops the domain from signing up again."""
     account_id = int(account_id)
     if account_id == 1:
@@ -293,7 +293,57 @@ def set_status(conn, account_id, status, reason=""):
     if status in ("suspended", "banned"):           # sign out everyone in that account at once
         conn.execute("UPDATE users SET token_version=token_version+1 WHERE account_id=?", (account_id,))
     conn.commit()
+    if status != acct["status"]:
+        tell_account(conn, account_id, status, reason, first_approval=status == "active" and not acct["approved_at"],
+                     sender=sender)
     return status
+
+
+def _app_link(path):
+    from .config import env
+    return (env("APP_URL") or env("DASHBOARD_URL") or "https://adxlead.com").rstrip("/") + path
+
+
+def status_email(status, reason, trial_ends=None, first_approval=False):
+    """Subject and text telling a customer their account changed. None when there is nothing to say."""
+    login = _app_link("/login")
+    if status == "active" and first_approval:
+        trial = f"Your free trial runs until {trial_ends[:10]}.\n\n" if trial_ends else ""
+        return ("Your AdxLead account is ready",
+                f"Good news: your AdxLead account has been approved.\n\n{trial}Sign in and set up your first campaign:\n{login}\n\n"
+                "Please keep to our acceptable use policy: only email businesses with a real reason to hear from you, "
+                "and stop when someone asks.\n\nAdxLead")
+    if status == "active":
+        return ("Your AdxLead account is running again",
+                f"Your AdxLead account has been resumed. Searching and sending start again on the next run.\n\n{login}\n\nAdxLead")
+    if status == "suspended":
+        why = f"Reason: {reason}\n\n" if reason else ""
+        return ("Your AdxLead account is paused",
+                f"Your AdxLead account has been paused, so nothing is searched or sent for now.\n\n{why}"
+                "Reply to this email if you think this is a mistake, and we'll look at it with you.\n\nAdxLead")
+    if status == "banned":
+        why = f"Reason: {reason}\n\n" if reason else ""
+        return ("Your AdxLead account has been closed",
+                f"Your AdxLead account has been closed for breaking our terms of service or acceptable use policy.\n\n{why}"
+                "Under our terms, no refund is due for a closed account. Reply to this email if you believe this is wrong.\n\nAdxLead")
+    return None
+
+
+def tell_account(conn, account_id, status, reason="", first_approval=False, sender=None):
+    """Email every user of the account about the change (AdxLead's own mailbox). Never raises."""
+    acct = conn.execute("SELECT trial_ends_at FROM accounts WHERE id=?", (int(account_id),)).fetchone()
+    msg = status_email(status, reason, acct["trial_ends_at"] if acct else None, first_approval)
+    if not msg:
+        return 0
+    from . import platform_mail
+    n = 0
+    for u in conn.execute("SELECT email FROM users WHERE account_id=? AND email_verified_at IS NOT NULL", (int(account_id),)):
+        try:
+            (sender or platform_mail.send)(u["email"], *msg)
+            n += 1
+        except Exception as exc:
+            log.warning("account status email to account %s failed: %s", account_id, exc)
+    return n
 
 
 def session_valid(conn, uid, account_id, token_version):
@@ -306,15 +356,15 @@ def session_valid(conn, uid, account_id, token_version):
 
 # ------------------------------------------------------------------ emails (sent from the platform mailbox)
 def send_verify(email, name, link, sender=None):
-    from . import mailer
+    from . import platform_mail
     body = (f"Hi {name or 'there'},\n\nConfirm your email to finish signing up for AdxLead:\n\n{link}\n\n"
             f"The link works for {VERIFY_HOURS} hours. If you didn't sign up, ignore this email.\n\nAdxLead")
-    (sender or mailer.send)(email, "Confirm your email for AdxLead", body)
+    (sender or platform_mail.send)(email, "Confirm your email for AdxLead", body)
 
 
 def send_reset(email, link, sender=None):
-    from . import mailer
+    from . import platform_mail
     body = (f"Someone asked to reset the password for your AdxLead account.\n\nSet a new password:\n\n{link}\n\n"
             f"The link works for {RESET_HOURS} hour and only once. If it wasn't you, ignore this email; "
             f"your password stays the same.\n\nAdxLead")
-    (sender or mailer.send)(email, "Reset your AdxLead password", body)
+    (sender or platform_mail.send)(email, "Reset your AdxLead password", body)

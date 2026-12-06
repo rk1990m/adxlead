@@ -177,3 +177,37 @@ def test_customer_cannot_open_the_classic_dashboard(client, mail):  # noqa: F811
     _active_customer(client, mail)
     r = client.get("/classic/")
     assert r.status_code in (302, 303) and "/classic" not in (r.headers.get("Location") or "")
+
+
+def test_account_status_changes_email_the_customer(platform_outbox, tmp_path):
+    from salesagent import db as _db
+    c = _db.connect(str(tmp_path / "s.db"))
+    c.execute("INSERT INTO accounts (id, name, plan, created_at, status) VALUES (2, 'Studio', 'trial', ?, 'pending')", (_db.now(),))
+    c.execute("INSERT INTO users (account_id, email, name, password_hash, email_verified_at, created_at) VALUES (2,'a@studio.example','A','x',?,?)", (_db.now(), _db.now()))
+    c.execute("INSERT INTO users (account_id, email, name, password_hash, created_at) VALUES (2,'unverified@studio.example','B','x',?)", (_db.now(),))
+    c.commit()
+    accounts.set_status(c, 2, "active")
+    assert [m[0] for m in platform_outbox] == ["a@studio.example"]
+    assert "ready" in platform_outbox[0][1] and "free trial runs until" in platform_outbox[0][2]
+    accounts.set_status(c, 2, "active")                      # no change: no email
+    assert len(platform_outbox) == 1
+    accounts.set_status(c, 2, "suspended", "Too many bounces")
+    assert "paused" in platform_outbox[-1][1] and "Too many bounces" in platform_outbox[-1][2]
+    accounts.set_status(c, 2, "active")
+    assert "running again" in platform_outbox[-1][1]
+    accounts.set_status(c, 2, "banned", "Spam")
+    assert "closed" in platform_outbox[-1][1] and "no refund" in platform_outbox[-1][2]
+
+
+def test_platform_mail_never_uses_a_customer_mailbox(monkeypatch):
+    from salesagent import platform_mail as pm
+    from salesagent.config import account_env
+    monkeypatch.setenv("SMTP_HOST", "smtp.owner.example")
+    monkeypatch.setenv("SMTP_USER", "sales@cloudesk.example")
+    with account_env({"SMTP_HOST": "smtp.customer.example", "SMTP_USER": "c@cust.example", "__account__": "2"}):
+        assert pm.mailbox()["smtp_host"] == "smtp.owner.example" and pm.mailbox()["from_name"] == "AdxLead"
+        monkeypatch.setenv("PLATFORM_SMTP_HOST", "smtp.zoho.example")
+        monkeypatch.setenv("PLATFORM_SMTP_USER", "no-reply@adxlead.example")
+        monkeypatch.setenv("PLATFORM_SMTP_PASSWORD", "pw")
+        mb = pm.mailbox()
+        assert mb["smtp_host"] == "smtp.zoho.example" and mb["from_email"] == "no-reply@adxlead.example"

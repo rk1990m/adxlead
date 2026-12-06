@@ -16,7 +16,7 @@ from functools import wraps
 from flask import Flask, abort, flash, g, has_request_context, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from .. import campaigns, net, cli, db, deals, mailboxes, optout, webhooks, payments, pricing
+from .. import campaigns, net, cli, db, deals, mailboxes, optout, webhooks, payments, pricing, twofa
 from .. import settings_store as ss
 from ..config import env, load_config, reset_account_env, set_account_env
 
@@ -274,6 +274,10 @@ def login():
         if not (user_ok and pw_ok):
             _record_fail(*keys)
             db.log_event(conn(), None, "login_failed", f"{request.remote_addr} {name}")
+        if user_ok and pw_ok and twofa.enabled(conn()):
+            # the old dashboard has no code field: with two-step sign-in on, sign in on the main page
+            flash("Two-step sign-in is on. Log in on the main login page.")
+            return redirect("/login")
         if user_ok and pw_ok:
             for k in keys:
                 _fails.pop(k, None)

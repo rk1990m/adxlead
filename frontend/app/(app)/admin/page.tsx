@@ -18,7 +18,8 @@ type Overview = {
     health: { sent: number; bounce_rate: number; unsub_rate: number } | null }[];
   plans: { id: string; name: string; price_usd: number; for: string; limits: Limits; features?: string[] }[];
   ai: { order: string[]; ready: boolean; writer: string | null; reviewer: string | null };
-  platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string; customers_paused: boolean };
+  platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string; customers_paused: boolean; platform_mail: boolean;
+    offsite: { configured: boolean; last_at: string | null; ok: boolean; result: string | null } };
   limits: { bounce: number; unsubscribe: number; min_sent: number; days: number };
 };
 
@@ -134,6 +135,32 @@ export default function AdminPage() {
           {keys("Optional").length > 0 && <IntegrationGroup group="Optional" fields={keys("Optional")} />}
           <p className="pt-2 text-[13px] text-muted">How customers pay for AdxLead plans: Stripe in US dollars, Razorpay in rupees. Use keys separate from the Cloudesk Work ones.</p>
           {keys("SaaS billing").length > 0 && <IntegrationGroup group="SaaS billing" fields={keys("SaaS billing")} />}
+        </section>
+
+        <section aria-labelledby="pm-h" className="space-y-3">
+          <div>
+            <h2 id="pm-h" className="text-[15px] font-semibold">AdxLead&apos;s own emails</h2>
+            <p className="max-w-[72ch] text-[13px] text-muted">Email confirmation, password reset and account approved or paused go from this mailbox, for example no-reply@adxlead.com. Keep it separate from your Cloudesk Work sales mailbox.</p>
+          </div>
+          {!d.platform.platform_mail && <p className="flex items-start gap-2 text-[13px] text-amber"><TriangleAlert className="mt-0.5 size-4 shrink-0" />Not set yet: these emails go from your Cloudesk Work mailbox for now.</p>}
+          {keys("AdxLead email").length > 0 && <IntegrationGroup group="AdxLead email" fields={keys("AdxLead email")} />}
+        </section>
+
+        <section aria-labelledby="bk-h" className="space-y-3">
+          <div>
+            <h2 id="bk-h" className="text-[15px] font-semibold">Offsite backup</h2>
+            <p className="max-w-[72ch] text-[13px] text-muted">Every night each database is compressed, encrypted with your master key and copied to your own storage bucket (Amazon S3, Cloudflare R2 or Backblaze B2). The last 30 days are kept. Keep a copy of the server&apos;s .env file somewhere safe: without the master key the backups can&apos;t be opened.</p>
+          </div>
+          <Panel>
+            {!d.platform.offsite.configured
+              ? <p className="flex items-start gap-2 text-[13px] text-amber"><TriangleAlert className="mt-0.5 size-4 shrink-0" />Not set up: backups exist only on this server.</p>
+              : !d.platform.offsite.last_at
+                ? <p className="text-[13px] text-muted">Set up. The first copy goes tonight with the nightly backup.</p>
+                : d.platform.offsite.ok && !stale(d.platform.offsite.last_at, 26 * 60)
+                  ? <p className="flex items-center gap-2 text-[13px]"><Badge tone="bg-pine-tint text-pine"><CheckCircle2 className="size-3" /> Working</Badge>Last copy {ago(d.platform.offsite.last_at)}.</p>
+                  : <p className="flex items-start gap-2 text-[13px] text-danger"><TriangleAlert className="mt-0.5 size-4 shrink-0" />{d.platform.offsite.ok ? `Last copy ${ago(d.platform.offsite.last_at)}: the nightly job hasn't run since.` : `Last try ${ago(d.platform.offsite.last_at)} failed: ${d.platform.offsite.result}`}</p>}
+          </Panel>
+          {keys("Offsite backup").length > 0 && <IntegrationGroup group="Offsite backup" fields={keys("Offsite backup")} />}
         </section>
 
         <section aria-labelledby="pl-h" className="space-y-3">

@@ -107,7 +107,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   {confirm:true}`). Only leads who replied (inbound message) or paid (`bulk.replied`) - never leads we only found;
   unsubscribed, bounced and erased addresses are never added; unsubscribing here
   unsubscribes there, erase deletes there. Table `bulk_contacts`.
-- Backups: `python -m salesagent backup` (no migrations; also copies every `data/accounts/<id>.db`), nightly in cron, and `deploy/update.sh` copies the DB
+- Backups: `python -m salesagent backup` (no migrations; also copies every `data/accounts/<id>.db`; then `offsite.upload`
+  sends each copy gzipped + Fernet-encrypted with the master key to the owner's S3-compatible bucket - Admin group "Offsite
+  backup" BACKUP_S3_*, SigV4 signed by hand, https public endpoint only, 30 days kept, status in settings `last_run:offsite`;
+  restore with `python -m salesagent restore-offsite --date YYYY-MM-DD --to <empty dir>`), nightly in cron, and `deploy/update.sh` copies the DB
   before new code is installed.
 - AI providers (`llm.py`): Claude, OpenAI, Gemini, OpenRouter. Order from Settings `AI_PROVIDERS`; a provider
   without a key is skipped, a failing one falls through to the next. Models per provider in Settings.
@@ -151,7 +154,15 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   Admin (`POST /admin/accounts/<id>/status` active|suspended|banned; approving starts the trial; suspend/ban sign everyone
   out via `users.token_version`). Owner still signs in with DASHBOARD_USER; customers with their email (`session.uid`).
   Links in auth emails use APP_URL, never the Host header. Tokens: single use, expiring, only SHA-256 stored.
+  AdxLead's own emails (verify, reset, account approved/paused/closed via `accounts.tell_account` on every status change)
+  go through `platform_mail.send`: the platform mailbox (Admin group "AdxLead email", PLATFORM_SMTP_*), else the owner's
+  main SMTP from the process environment - never a customer's mailbox. Tests collect them (`conftest.platform_outbox`).
   Tests: `tests/test_signup.py`.
+- Owner two-step sign-in (`twofa.py`, TOTP RFC 6238, Settings > Security for admins, `components/two-step.tsx`, QR drawn in
+  the browser): secret encrypted in settings `owner_2fa`, replay guard on the time step, 10 recovery codes (SHA-256 only).
+  When on, `/auth/login` answers `code_required` until a code comes; `/classic/login` refuses and sends to /login. Turning
+  it off needs password + code. Lost phone and codes: delete the `owner_2fa` row in settings on the server. Tests:
+  `tests/test_twofa.py`.
 - AdxLead's own billing (`billing.py`): INR = Razorpay Subscriptions, USD = Stripe Checkout (subscription, inline price).
   Platform keys SAAS_STRIPE_* / SAAS_RAZORPAY_* (Admin, group "SaaS billing"), never the Cloudesk Work keys. Webhooks
   `/webhooks/saas/stripe|razorpay`: signature-checked, once per event (`saas_events`), amount must equal the plan price.
