@@ -86,3 +86,4 @@ html { scroll-padding-top: 72px; }
 .prose-site a { color: var(--color-lav-ink); text-decoration: underline; text-underline-offset: 3px; }
 .prose-site code { font-size: 0.9em; background: #eceef2; padding: 0.1em 0.35em; border-radius: 4px; }
 .prose-site blockquote { margin: 1em 0; padding: 0.8em 1em; border-left: 3px solid var(--color-lav); background: #fff; white-space: pre-line; font-family: var(--font-letter, inherit); }
+.prose-site table { width: 100%; border-collapse: collapse; margin: 1em 0; font-size: 0.95em; } .prose-site th, .prose-site td { text-align: left; padding: 0.5em 0.75em 0.5em 0; border-bottom: 1px solid var(--color-line); vertical-align: top; } .prose-site th { font-weight: 600; color: var(--color-ink); }

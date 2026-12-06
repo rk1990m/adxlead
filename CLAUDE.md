@@ -196,8 +196,13 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
 - Markdown copies: `salesagent/site_markdown.py` (run by deploy/update.sh after the build) writes a `.md` for every page with
   meta robots "index", plus `/llms.txt`, `/sitemap.md`, `/maps/*.md`, and one comment in robots.txt / sitemap.xml. App pages are
   noindex and never exported. Flask serves `.md` as text/markdown with a canonical Link header. SEO work notes: `docs/seo-work/`.
+- Legal pages: terms, privacy (Flask template `privacy.html`, no tracking, also served on link domains), acceptable-use,
+  refunds, trial, dpa, cookies. Company name, address, email, grievance officer, governing law and courts live ONLY in
+  `frontend/components/site/legal.json` (placeholders until the owner fills them; `version` is what signup records).
+  Misuse = suspension, no refund, ban (terms s.5, AUP, refunds); third-party services (Mailchimp, Brevo, email providers,
+  Stripe, Razorpay) are not our responsibility (terms s.6). Keep these promises true to the code (trial limits = plans.TRIAL).
 - Google Tag Manager (GTM-WGBP4KCH, `components/landing/google-tag-manager.tsx`) runs on the public website pages
-  only (`web/app.py::_is_site_page` -> `CSP_LANDING`). Never in the app, login, audit, proposal or unsubscribe
+  only, after consent for UK/EU/EEA/Swiss time zones (`components/site/consent.tsx`, footer "Cookie settings"); otherwise (`web/app.py::_is_site_page` -> `CSP_LANDING`). Never in the app, login, audit, proposal or unsubscribe
   pages; site links into the app are plain `<a>` (full page load) so GTM is not carried into the dashboard.
 - Every screen reads real data from `/api/v1`; no hardcoded numbers or demo data. Loading, error and empty states.
 - Writes send the `X-CSRF-Token` header (`lib/api.ts` does it). Proposals are only sent after a confirm dialog

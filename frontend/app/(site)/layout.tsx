@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { GoogleTagManager } from "@/components/landing/google-tag-manager";
 import { SiteFooter, SiteHeader } from "@/components/site/chrome";
 import { JsonLd, orgAndSite } from "@/components/site/schema";
+import { ConsentBanner } from "@/components/site/consent";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://adxlead.com"),
@@ -21,6 +22,7 @@ export default function SiteLayout({ children }: { children: React.ReactNode }) 
       <SiteHeader />
       <main id="main">{children}</main>
       <SiteFooter />
+      <ConsentBanner />
     </div>
   );
 }

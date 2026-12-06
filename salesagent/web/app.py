@@ -3,7 +3,9 @@ Run: gunicorn -w 1 --threads 4 -b 127.0.0.1:43140 salesagent.web.app:app"""
 import logging
 import hashlib
 import hmac
+import json
 import os
+from pathlib import Path
 import secrets
 import threading
 import time
@@ -169,7 +171,7 @@ CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 
 # audit, proposal and unsubscribe pages keep the strict policy above, so no lead data reaches Google.
 LANDING_PATHS = ("/", "/index.html")
 SITE_PREFIXES = ("/features", "/solutions", "/pricing", "/agencies", "/safety", "/security", "/help", "/about",
-                 "/contact", "/terms", "/acceptable-use", "/cookies", "/refunds", "/tools", "/blog")
+                 "/contact", "/terms", "/acceptable-use", "/cookies", "/refunds", "/tools", "/blog", "/trial", "/dpa")
 
 
 def _is_site_page(path):
@@ -559,12 +561,20 @@ def payment_webhook(provider, campaign_id):
     return {"ok": status == 200, "result": msg}, status
 
 
+LEGAL_FILE = Path(__file__).resolve().parents[2] / "frontend" / "components" / "site" / "legal.json"
+
+
+def legal_details():
+    """Who runs AdxLead (company, address, contact, law). One file shared with the website's legal pages."""
+    try:
+        return json.loads(LEGAL_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"company": "AdxLead", "address": "", "email": env("PRIVACY_EMAIL") or "", "updated": "", "version": ""}
+
+
 @app.route("/privacy")
 def privacy_page():
-    offer = cfg().get("offer", {})
-    contact = env("PRIVACY_EMAIL") or env("FROM_EMAIL") or env("SMTP_USER") or ""
-    return render_template("privacy.html", operator=offer.get("legal_name") or "AdxLead",
-                           address=offer.get("postal_address", ""), contact=contact, updated="5 December 2026")
+    return render_template("privacy.html", legal=legal_details())
 
 
 @app.route("/u/<token>", methods=["GET", "POST"])

@@ -67,3 +67,12 @@ def test_markdown_is_served_as_utf8_text_with_canonical(client, tmp_path, monkey
     assert r.status_code == 200 and r.headers["Content-Type"] == "text/markdown; charset=utf-8"
     assert r.headers["Link"].endswith('/features>; rel="canonical"') and "✓" in r.get_data(as_text=True)
     assert client.get("/llms.txt").headers["Content-Type"] == "text/plain; charset=utf-8"
+
+
+def test_privacy_page_uses_the_shared_legal_details(client):  # noqa: F811
+    import json
+    from salesagent.web import app as webapp
+    legal = json.loads(webapp.LEGAL_FILE.read_text())
+    html = client.get("/privacy").get_data(as_text=True)
+    assert legal["company"] in html and legal["updated"] in html and "UK GDPR" in html and "DPDP" in html
+    assert "googletagmanager" not in html            # recipients' page: never any tracking

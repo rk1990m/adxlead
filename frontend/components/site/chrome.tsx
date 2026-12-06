@@ -7,6 +7,7 @@ import { Logo } from "@/components/logo";
 import { cx } from "@/components/ui";
 import { SOLUTIONS } from "./content";
 import { TOOLS } from "./tools-list";
+import { CookieSettingsLink } from "./consent";
 
 const NAV = [
   { href: "/features", label: "Features" },
@@ -112,7 +113,7 @@ export function SiteFooter() {
     ["Who it's for", SOLUTIONS.map((s) => [`/solutions/${s.slug}`, s.menu] as [string, string])],
     ["Free tools", [...TOOLS.map((t) => [`/tools/${t.slug}`, t.menu] as [string, string]), ["/tools", "All tools"]]],
     ["Help", [["/help", "Help centre"], ["/blog", "Blog"], ...GUIDE_LINKS, ["/contact", "Contact"]]],
-    ["Company", [["/about", "About"], ["/terms", "Terms"], ["/privacy", "Privacy"], ["/acceptable-use", "Acceptable use"], ["/cookies", "Cookies"], ["/refunds", "Refunds"]]],
+    ["Company", [["/about", "About"], ["/terms", "Terms"], ["/privacy", "Privacy"], ["/acceptable-use", "Acceptable use"], ["/trial", "Free trial"], ["/refunds", "Refunds"], ["/dpa", "Data processing"], ["/cookies", "Cookies"]]],
   ];
   return (
     <footer className="border-t border-line bg-white">
@@ -130,6 +131,7 @@ export function SiteFooter() {
                   ? <a href={href} className="hover:text-ink">{label}</a>
                   : <Link href={href} className="hover:text-ink">{label}</Link>}</li>
               ))}
+              {title === "Company" && <li><CookieSettingsLink className="hover:text-ink" /></li>}
             </ul>
           </div>
         ))}
@@ -149,7 +151,7 @@ export function PageIntro({ title, children, actions }: { title: string; childre
     <section className="border-b border-line">
       <div className="mx-auto max-w-6xl px-5 pb-14 pt-16 sm:px-8 sm:pt-20">
         <h1 className="max-w-[22ch] text-[2.5rem] sm:text-[3.25rem]">{title}</h1>
-        {children && <div className="mt-5 max-w-[62ch] text-[18px] text-muted">{children}</div>}
+        {children && <div className="mt-5 max-w-[62ch] text-[18px] text-muted [&_a]:text-lav-ink [&_a]:underline [&_a]:underline-offset-4">{children}</div>}
         {actions && <div className="mt-8 flex flex-wrap gap-3">{actions}</div>}
       </div>
     </section>

@@ -329,7 +329,7 @@ def test_privacy_page_is_public(tmp_path, monkeypatch):
     webapp._conn = None
     webapp.app.config.update(TESTING=True, DB_PATH=str(tmp_path / "p.db"))
     r = webapp.app.test_client().get("/privacy")
-    assert r.status_code == 200 and b"Delete your data" in r.data
+    assert r.status_code == 200 and b"Delete everywhere" in r.data
     webapp._conn = None
 
 

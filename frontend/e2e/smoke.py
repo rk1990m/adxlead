@@ -11,7 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 
 BASE = "http://127.0.0.1:43199"
 SITE_PAGES = ["/features", "/pricing", "/agencies", "/safety", "/security", "/help", "/help/spf-dkim-dmarc", "/about", "/contact",
-              "/terms", "/acceptable-use", "/cookies", "/refunds", "/solutions/developers-it-services", "/solutions/b2b-outreach",
+              "/terms", "/acceptable-use", "/trial", "/dpa", "/cookies", "/refunds", "/solutions/developers-it-services", "/solutions/b2b-outreach",
               "/tools", "/tools/dmarc-checker", "/tools/blacklist-checker", "/tools/email-spam-checker", "/tools/website-audit",
               "/blog", "/blog/cold-email-follow-up", "/blog/what-is-dmarc", "/blog/google-postmaster-tools"]
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/adx-shots")

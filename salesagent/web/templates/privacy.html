@@ -2,56 +2,149 @@
 <html lang="en">
 <head>
 {% include "_public_head.html" %}
-<title>Privacy · AdxLead</title>
-<style>.card p, .card li { color:var(--ink); } .card ul { padding-left:20px; margin:8px 0; } .card h2 { margin-top:0; }</style>
+<title>Privacy policy · AdxLead</title>
+<style>.card p, .card li { color:var(--ink); } .card ul { padding-left:20px; margin:8px 0; } .card h2 { margin-top:0; }
+table { width:100%; border-collapse:collapse; font-size:15px; } th, td { text-align:left; padding:8px 8px 8px 0; border-bottom:1px solid var(--line); vertical-align:top; }</style>
 </head>
 <body>
 <div class="wrap">
-  <div class="brand"><b>AdxLead</b><span>Privacy</span></div>
-  <h1>Privacy</h1>
-  <p class="lede">Last updated {{ updated }}. AdxLead is run by {{ operator }}.</p>
+  <div class="brand"><b>AdxLead</b><span>Privacy policy</span></div>
+  <h1>Privacy policy</h1>
+  <p class="lede">Last updated {{ legal.updated }}. This policy explains what personal data AdxLead handles, why, and your rights
+    under the UK GDPR, the EU GDPR, US state laws such as the California Consumer Privacy Act (CCPA/CPRA) and India's Digital
+    Personal Data Protection Act, 2023 (DPDP Act).</p>
 
   <div class="card">
-    <h2>If you got an email from one of our customers</h2>
-    <p>Businesses use AdxLead to find other businesses and email them about their services.</p>
+    <h2>1. Who we are</h2>
+    <p>AdxLead is run by {{ legal.company }}, {{ legal.address }} ("AdxLead", "we"). Contact for privacy questions and requests:
+      <b>{{ legal.email }}</b>. Grievance officer (India): {{ legal.grievanceOfficer }}, at the same address.
+      EU representative: {{ legal.euRepresentative }}. UK representative: {{ legal.ukRepresentative }}.</p>
+    <p>AdxLead is software that businesses use to find other businesses and email them. That gives us two roles:</p>
     <ul>
-      <li><b>What we hold:</b> business contact details that the company itself published: its name, website, phone,
-        address and email addresses shown on its website, Google Maps listing or job posts. If we wrote to you,
-        we also keep those emails and any replies.</li>
-      <li><b>Why:</b> to contact businesses about services that may help them (business-to-business outreach).
-        We don't make up email addresses, and we don't buy lists.</li>
-      <li><b>Website check:</b> we may look at your public website (speed, mobile, security) to make the email
-        relevant. We only read what any visitor can see.</li>
+      <li><b>Processor</b> for our customers: the leads, emails and replies in a customer's account belong to that customer, who
+        decides whom to contact and is responsible for it. If a business emailed you through AdxLead, that business is the controller
+        of your data; you can also contact us and we'll pass your request on or act on it.</li>
+      <li><b>Controller</b> for our own users' account and billing data, our website visitors, and the shared directory of businesses
+        that AdxLead builds from public sources (section 3).</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>2. If you got an email sent with AdxLead</h2>
+    <ul>
+      <li><b>What is held:</b> business contact details that your company published itself: its name, website, phone, address,
+        and the email addresses and names shown on its website, Google Maps listing or job posts; plus the emails sent to you and
+        your replies.</li>
+      <li><b>Where it came from:</b> public sources only. Email addresses are never guessed, bought or rented.</li>
+      <li><b>Website check:</b> we may look at your public website (speed, mobile, security) so the email is relevant. We only read
+        what any visitor can see.</li>
       <li><b>Stop emails:</b> use the unsubscribe link in the email, the Unsubscribe button in Gmail or Yahoo, or reply
         "unsubscribe". That sender won't email you again.</li>
-      <li><b>Delete your data:</b> email <a href="mailto:{{ contact }}">{{ contact }}</a>. We delete your details
-        everywhere in AdxLead and keep only a one-way code of your address so it isn't added again.</li>
-      <li><b>Questions about what we hold:</b> email the same address and we'll tell you.</li>
+      <li><b>Delete everywhere:</b> email {{ legal.email }}. We delete your details from every AdxLead account and the shared directory,
+        and keep only a one-way fingerprint of your address so it is never added back.</li>
     </ul>
   </div>
 
   <div class="card">
-    <h2>If you use AdxLead or joined the waitlist</h2>
+    <h2>3. The shared business directory</h2>
+    <p>AdxLead keeps one directory of businesses found through public sources, so that a company is checked once instead of by every
+      customer, and learns from sending which addresses bounce or reply, to protect delivery for everyone. It holds business contact
+      details (as in section 2) and their status (delivered, replied, bounced). Lawful basis: our legitimate interest in providing a
+      business-to-business outreach service with accurate, deliverable data, balanced by using only published business details,
+      honouring every opt-out, and deleting on request. You can object at any time (section 9).</p>
+  </div>
+
+  <div class="card">
+    <h2>4. Data about our users and website visitors</h2>
+    <table>
+      <tr><th>Data</th><th>Why</th><th>Lawful basis (UK/EU GDPR)</th></tr>
+      <tr><td>Name, email, company, password (hashed), team members, sign-up details (time, IP address, terms version accepted)</td><td>Create and secure your account, prevent duplicate trials and abuse</td><td>Contract; legitimate interests (security, fraud prevention)</td></tr>
+      <tr><td>Billing details: plan, invoices, payment status (card details are held by Stripe or Razorpay, never by us)</td><td>Charge for the service, keep accounting records</td><td>Contract; legal obligation</td></tr>
+      <tr><td>Content you add: business profile, campaigns, leads, emails, replies, connected mailboxes and keys (encrypted)</td><td>Run the service for you</td><td>Contract (we act as your processor for leads)</td></tr>
+      <tr><td>Usage and security logs: sign-ins, IP address, actions, sending and bounce statistics</td><td>Keep the service secure, detect spam and misuse, fix problems</td><td>Legitimate interests</td></tr>
+      <tr><td>Website analytics cookies (Google Analytics via Google Tag Manager)</td><td>Count visits and measure ads on the public website</td><td>Consent in the UK, EU, EEA and Switzerland; elsewhere legitimate interests with an opt-out</td></tr>
+      <tr><td>Early-access and contact form details</td><td>Answer you and give you access</td><td>Legitimate interests; consent where you ask us to contact you</td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>5. AI and automated decisions</h2>
+    <p>AI models write draft emails and sort replies (for example "interested" or "not now"). They don't make decisions with legal or
+      similarly significant effects about any person. Customers control whether emails are sent automatically or after approval.
+      We don't use customers' leads or emails to train AI models.</p>
+  </div>
+
+  <div class="card">
+    <h2>6. Who we share data with</h2>
     <ul>
-      <li>We keep your name, email, company and what you told us you sell, to give you access and contact you about it.</li>
-      <li>Keys you save (email passwords, payment keys) are stored encrypted.</li>
-      <li>We use one cookie to keep you logged in. No advertising or tracking cookies.</li>
+      <li><b>Service providers (processors):</b> Amazon Web Services (hosting, United States); AI providers Anthropic, OpenAI, Google
+        Gemini and OpenRouter (writing and sorting emails); Google PageSpeed Insights (website checks); Stripe and Razorpay (payments);
+        Google (website analytics, with consent where required).</li>
+      <li><b>Services our customers connect:</b> their email providers (such as Google Workspace, Microsoft 365, Zoho) and, if they
+        choose, Mailchimp or Brevo. Those services handle data under their own terms with the customer.</li>
+      <li><b>Legal reasons:</b> when the law requires it, to protect people's rights or safety, or to deal with abuse of the service.</li>
+      <li><b>Business transfer:</b> if AdxLead is sold or merged, under this policy.</li>
+    </ul>
+    <p>We don't sell personal data, and we don't share it for cross-context behavioural advertising except the website analytics
+      cookies you can refuse.</p>
+  </div>
+
+  <div class="card">
+    <h2>7. International transfers</h2>
+    <p>Our servers are in the United States and our team works from India. When personal data leaves the UK, the EU, the EEA or
+      Switzerland, we use the European Commission's Standard Contractual Clauses, the UK International Data Transfer Addendum, or
+      another lawful safeguard. You can ask us for a copy.</p>
+  </div>
+
+  <div class="card">
+    <h2>8. How long we keep data</h2>
+    <ul>
+      <li>Account data: while your account is open, then 30 days for export, then deleted.</li>
+      <li>Leads and emails in an account: until the customer deletes them or the account is deleted.</li>
+      <li>Shared directory entries: while the business details stay public and useful, and never after an erasure request.</li>
+      <li>Billing records: as long as tax and accounting law requires (usually up to 8 years).</li>
+      <li>Security and abuse records: up to 12 months, longer where needed for an open case or to keep a banned account from returning.</li>
+      <li>Backups: overwritten within about 30 days.</li>
+      <li>Opt-outs and erasure fingerprints: kept so we can keep honouring them.</li>
     </ul>
   </div>
 
   <div class="card">
-    <h2>Who helps us run it</h2>
-    <ul>
-      <li>Amazon Web Services (servers), the email providers our customers connect, Anthropic (AI that writes and sorts
-        emails), Google (website speed checks), and Stripe or Razorpay when a customer takes payments.</li>
-      <li>We don't sell personal data.</li>
-    </ul>
+    <h2>9. Your rights</h2>
+    <p><b>UK and EU/EEA:</b> access, correction, deletion, restriction, data portability, objection (including to direct marketing, at
+      any time, and to processing based on legitimate interests), and withdrawing consent. You can complain to the UK Information
+      Commissioner's Office (ico.org.uk) or your local EU data protection authority.</p>
+    <p><b>California and other US states:</b> to know what we collect and why, access, correct and delete it, and opt out of "sale" or
+      "sharing" (we don't sell; refuse analytics cookies to opt out of sharing). We won't treat you differently for using these rights.
+      An authorised agent may ask for you with proof.</p>
+    <p><b>India (DPDP Act):</b> access to a summary of your data, correction and erasure, withdrawing consent, grievance redress through
+      our grievance officer (section 1), and nominating someone to act for you. You may complain to the Data Protection Board of India
+      after using our grievance process.</p>
+    <p><b>How:</b> email {{ legal.email }}. We answer within one month (45 days for US state requests), and may ask you to confirm your
+      identity first. Requests are free unless clearly unfounded or excessive.</p>
+  </div>
+
+  <div class="card">
+    <h2>10. Security</h2>
+    <p>HTTPS everywhere, passwords hashed, mailbox passwords and keys encrypted, access limited to people who need it, sign-in rate limits
+      and lockouts, automatic backups, and monitoring for abuse. No system is perfectly secure; if a breach affects you, we'll tell you
+      and the regulator as the law requires.</p>
+  </div>
+
+  <div class="card">
+    <h2>11. Children</h2>
+    <p>AdxLead is for businesses and is not meant for anyone under 18. We don't knowingly collect children's data; tell us and we'll delete it.</p>
+  </div>
+
+  <div class="card">
+    <h2>12. Changes</h2>
+    <p>We'll post changes here with a new date and email users about important ones before they apply.</p>
   </div>
 
   <div class="card">
     <h2>Contact</h2>
-    <p>{{ operator }}{% if address %}, {{ address }}{% endif %}<br>
-    <a href="mailto:{{ contact }}">{{ contact }}</a></p>
+    <p>{{ legal.company }}, {{ legal.address }}<br>Email: {{ legal.email }}</p>
+    <p><a href="https://adxlead.com/terms">Terms</a> · <a href="https://adxlead.com/dpa">Data processing addendum</a> · <a href="https://adxlead.com/cookies">Cookies</a></p>
   </div>
 </div>
 </body>
