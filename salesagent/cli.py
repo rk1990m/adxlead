@@ -36,9 +36,9 @@ def lock(name):
 def find_and_prepare(conn, cfg, sources=None):
     """Agents 1-3: Hunter -> Auditor -> Qualifier."""
     db.set_setting(conn, "last_run:find", db.now())     # shown in the admin panel
-    return {"new_leads": hunter.run(conn, cfg, only=sources),
-            "audited": auditor.run(conn, cfg, limit=300),
-            "ready": qualifier.run(conn, cfg, limit=300)}
+    found = hunter.run(conn, cfg, only=sources)
+    limit = max(300, found + 100)          # campaigns with a daily goal can bring in hundreds a day
+    return {"new_leads": found, "audited": auditor.run(conn, cfg, limit=limit), "ready": qualifier.run(conn, cfg, limit=limit)}
 
 
 def work(conn, cfg, send=True):

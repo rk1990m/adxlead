@@ -135,3 +135,17 @@ def test_start_sending_writes_emails_while_paused(conn, cfg):
     assert sequencer.tick(conn, cfg, TUE_9AM_CHICAGO) == 0                                   # the global pause holds
     assert sequencer.tick(conn, cfg, TUE_9AM_CHICAGO, write_when_paused=True) == 1           # Start sending writes them
     assert mailer.send_due(conn, cfg, TUE_9AM_CHICAGO, sender=lambda *a, **k: "<id>", sleep=lambda *_: None) == 0   # but nothing goes
+
+
+def test_daily_goal_keeps_searching(conn, cfg, monkeypatch):
+    import json
+    campaigns.ensure_default(conn, cfg)
+    cid = add_campaign(conn, settings={**SEO, "hunter": {"maps": {"niches": ["dentist"], "cities": ["Leeds"]}, "daily_leads": 7}})
+    conn.execute("UPDATE campaigns SET status='active' WHERE id=?", (cid,))
+    conn.commit()
+    rows = [{"company": f"D {i}", "website": f"https://d{i}.example", "niche": "dentist", "city": "Leeds", "source": "maps"} for i in range(30)]
+    for k in list(hunter.SOURCES):
+        monkeypatch.setitem(hunter.SOURCES, k, (lambda scfg: iter(rows)) if k == "maps" else (lambda scfg: iter(())))
+    hunter.run(conn, cfg, campaign_id=cid)
+    assert conn.execute("SELECT COUNT(*) FROM leads WHERE campaign_id=?", (cid,)).fetchone()[0] == 7
+    assert json.loads(campaigns.get(conn, cid)["settings"])["hunter"]["daily_leads"] == 7

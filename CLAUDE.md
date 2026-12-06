@@ -157,7 +157,8 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 - Manual way (`components/campaign-run.tsx`, buttons on each campaign card): "Find leads" = `POST /campaigns/<id>/find {count}`
   (background job: `hunter.run(target=count)` for that campaign even as a draft - warm leads, directory, then its sources with
   bigger searches `hunter.scaled`, stops at the count - then auditor + qualifier); per press `plans.find_cap` (trial: leads
-  left of 100, paid 1000, owner 2000). "Start sending" = `POST /campaigns/<id>/start-sending {confirm}`: campaign active,
+  left of 100, paid 1000, owner 2000). Campaign `hunter.daily_leads` (form "New leads per day", 0-2000): the daily `find` run
+  searches that campaign until that many new leads (capped by `find_cap`), auditor/qualifier limit grows to match. "Start sending" = `POST /campaigns/<id>/start-sending {confirm}`: campaign active,
   sequencer writes first emails, every draft/escalated cold email of the campaign approved (the user's explicit approval;
   `abuse` still holds prohibited ones). State `GET /campaigns/<id>/sending`. Pacing (`mailer._send_pass`): one cold email per
   mailbox per `sending.gap_minutes` (campaign, 1-30, default 3; tests set 0); `sending.window` morning|workday

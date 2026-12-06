@@ -1498,7 +1498,8 @@ def _clean_settings(data):
                              "countries": [c.upper()[:2] for c in _list((h.get("job_boards") or {}).get("countries"), 10)]},
               "hiring": {"keywords": _list((h.get("hiring") or {}).get("keywords"))},
               "funding": {"enabled": bool((h.get("funding") or {}).get("enabled"))},
-              "agency_reviews": {"enabled": bool((h.get("agency_reviews") or {}).get("enabled"))}}
+              "agency_reviews": {"enabled": bool((h.get("agency_reviews") or {}).get("enabled"))},
+              "daily_leads": _num(h.get("daily_leads"), 0, 2000)}
     q, seq, snd = data.get("qualifier") or {}, data.get("sequence") or {}, data.get("sending") or {}
     days = [_num(d, 1, 60) for d in (seq.get("followup_days") or []) if d not in (None, "")][:3]
     return {"offer": offer, "hunter": hunter,

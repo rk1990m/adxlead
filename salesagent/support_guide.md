@@ -101,7 +101,8 @@ AdxLead does not send bulk newsletters and does not sell email lists.
 
 - Doing it by hand: on Campaigns, "Find leads" asks how many (paid plans up to 1,000 a press, the trial up to its 100
   leads), searches the database, Google Maps and job boards, checks each website and email, and leaves out leads that
-  don't fit. More business types and cities find more. "Start sending" approves every waiting email; then each mailbox
+  don't fit. More business types and cities find more. "New leads per day" (campaign, Who to find) makes the morning
+  search keep going until that many new leads are found, every day the campaign runs. "Start sending" approves every waiting email; then each mailbox
   sends one email every few minutes (campaign, Sending step: "Minutes between emails", default 3, and "When cold emails go":
   the lead's morning or working day), up to its daily limit. More mailboxes = more emails a day. Mailchimp or Brevo are
   never used for cold email. Replies written in the Inbox go out at once.

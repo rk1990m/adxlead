@@ -23,9 +23,14 @@ def run(conn, cfg, only=None, campaign_id=None, target=None, progress=None):
         if r.get("expired"):
             continue                      # trial over: nothing new is found
         m = campaigns.merged(cfg, c)
-        budget = {"left": int(target)} if target else {"left": None}
-        if target:
-            m = scaled(m, int(target))
+        want = int(target or 0)
+        if not want and (m.get("hunter") or {}).get("daily_leads"):      # the daily run: the campaign's own goal
+            want = min(int(m["hunter"]["daily_leads"]), plans.find_cap(conn, c["account_id"] or 1, cfg))
+            if want <= 0:
+                continue
+        budget = {"left": want} if want else {"left": None}
+        if want:
+            m = scaled(m, want)
         total += _warm(conn, m, c, r, budget)
         if budget["left"] is not None and budget["left"] <= 0:
             continue

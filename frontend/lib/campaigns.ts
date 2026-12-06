@@ -4,6 +4,7 @@ export type CampaignSettings = {
   offer?: Partial<Record<"company" | "website" | "one_liner" | "pitch" | "sender_name" | "sender_title" | "booking_link" | "postal_address" | "call_to_action", string>>
     & { proof_points?: string[]; banned_phrases?: string[] };
   hunter?: {
+    daily_leads?: number | null;
     maps?: { niches?: string[]; cities?: string[] };
     job_boards?: { search_terms?: string[]; countries?: string[] };
     hiring?: { keywords?: string[] };
