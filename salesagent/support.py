@@ -217,7 +217,7 @@ def classify_and_draft(question_subject, question_body, ctx, ask=None, pc=None, 
               "Give the category as one of: how_to, plans, trial, technical, billing, account, complaint, other. "
               "Set covered to true only if the documents fully answer every question in the email, with nothing guessed. "
               'Answer with JSON: {"category": "...", "covered": true or false, "answer": "the email text"}')
-    data = (ask or llm.ask_json)(prompt, system=SYSTEM, max_tokens=900)
+    data = (ask or llm.ask_json)(prompt, system=SYSTEM, max_tokens=900, **({} if ask else llm.task("replies")))
     cat = str(data.get("category") or "other").strip().lower()
     covered = data.get("covered") is True or str(data.get("covered")).lower() == "true"
     answer = format_answer(str(data.get("answer") or ""), name)

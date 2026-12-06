@@ -10,6 +10,7 @@ the first one's emails (quality.py).
 import json
 import logging
 import re
+import threading
 
 from . import net
 from .config import env
@@ -26,12 +27,34 @@ LABELS = {"claude": "Claude", "openai": "OpenAI", "gemini": "Gemini", "openroute
 KEY_ENV = {"claude": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY",
            "openrouter": "OPENROUTER_API_KEY"}
 # Defaults can be changed in Settings (models are renamed and retired often).
-DEFAULT_MODEL = {"openai": "gpt-5.4-mini", "gemini": "gemini-3.5-flash", "openrouter": "openai/gpt-5.4-mini"}
+DEFAULT_MODEL = {"openai": "gpt-6.1-terra", "gemini": "gemini-3.5-flash", "openrouter": "openai/gpt-5.4-mini"}
 MODEL_ENV = {"openai": "OPENAI_MODEL", "gemini": "GEMINI_MODEL", "openrouter": "OPENROUTER_MODEL"}
 
 
 class LLMError(RuntimeError):
     pass
+
+
+# Which model writes what (owner's choice, Dec 2026): cold emails are many and short, so a cheap model; replies,
+# proposals and support answers are few and decide the deal, so the stronger model. Admin, AI: AI_COLD_EMAIL_MODEL,
+# AI_REPLY_MODEL (haiku | sonnet | gemini | openai). If the chosen provider has no key or fails, the next one is used.
+CHOICES = {"haiku": ("claude", "claude-haiku-5-5"), "sonnet": ("claude", "claude-sonnet-5-5"),
+           "gemini": ("gemini", None), "openai": ("openai", None)}
+TASKS = {"cold": ("AI_COLD_EMAIL_MODEL", "haiku"), "replies": ("AI_REPLY_MODEL", "sonnet")}
+_last = threading.local()
+
+
+def task(name):
+    """ask()/ask_json() keyword arguments for a kind of writing: {"model": claude model, "prefer": provider}."""
+    setting, default = TASKS[name]
+    choice = (env(setting) or default).strip().lower()
+    provider, model = CHOICES.get(choice, CHOICES[default])
+    return {"model": model or "claude-haiku-5-5", "prefer": provider}
+
+
+def last_provider():
+    """The provider that answered the last ask() in this thread (so a different one can check it)."""
+    return getattr(_last, "provider", None)
 
 
 def order():
@@ -45,10 +68,12 @@ def available():
     return bool(order())
 
 
-def review_provider():
-    """A provider for checking emails: a different one than the writer if there is one."""
+def review_provider(writer=None):
+    """A provider for checking emails: a different one than the one that wrote it, if there is one."""
     o = order()
-    return o[1] if len(o) > 1 else (o[0] if o else None)
+    writer = writer or last_provider() or (o[0] if o else None)
+    others = [p for p in o if p != writer]
+    return others[0] if others else (o[0] if o else None)
 
 
 def _model(provider, claude_model):
@@ -105,10 +130,12 @@ def call(provider, prompt, system="", model=None, max_tokens=800):
     raise LLMError(f"unknown AI provider {provider}")
 
 
-def ask(prompt, system="", model="claude-haiku-5-5", max_tokens=800, provider=None):
-    """Ask the first working provider (or exactly `provider`). `model` is the Claude model; the others use
-    the model set for them in Settings."""
+def ask(prompt, system="", model="claude-haiku-5-5", max_tokens=800, provider=None, prefer=None):
+    """Ask the first working provider (or exactly `provider`; `prefer` = try this one first, then the rest).
+    `model` is the Claude model; the others use the model set for them in Settings."""
     tried = [provider] if provider else order()
+    if prefer and not provider and prefer in tried:
+        tried = [prefer] + [p for p in tried if p != prefer]
     if not tried:
         raise LLMError("No AI key is set (Claude, OpenAI, Gemini or OpenRouter)")
     errors = []
@@ -116,6 +143,7 @@ def ask(prompt, system="", model="claude-haiku-5-5", max_tokens=800, provider=No
         try:
             text = call(p, prompt, system, model, max_tokens)
             if text.strip():
+                _last.provider = p
                 return text
             errors.append(f"{LABELS[p]}: empty answer")
         except Exception as exc:          # next provider

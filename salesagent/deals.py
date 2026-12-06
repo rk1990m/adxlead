@@ -43,7 +43,7 @@ Write 3-6 bullet points of what we will deliver first (from the notes only, no i
 and one sentence on how work is reviewed (weekly staging QC, GitHub handover).
 Never use: {', '.join(cfg['offer'].get('banned_phrases', []))}.
 Return {{"scope": "bullet points as plain text lines starting with - "}}""",
-                model=cfg.get("model", "claude-haiku-5-5"), max_tokens=500)
+                max_tokens=500, **llm.task("replies"))
             if out.get("scope") and not llm.contains_banned(out["scope"], cfg["offer"].get("banned_phrases", [])):
                 return out["scope"].strip()
         except Exception as exc:
@@ -67,7 +67,7 @@ What we do: {cfg['offer'].get('one_liner', '')}
 Write 3-6 bullet points of what we will deliver (from the notes and items only, no invented features or promises).
 Never use: {', '.join(banned)}.
 Return {{"scope": "bullet points as plain text lines starting with - "}}""",
-                model=cfg.get("model", "claude-haiku-5-5"), max_tokens=500)
+                max_tokens=500, **llm.task("replies"))
             if out.get("scope") and not llm.contains_banned(out["scope"], banned):
                 return out["scope"].strip()
         except Exception as exc:

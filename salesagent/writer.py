@@ -219,7 +219,7 @@ def write_reviewed(conn, lead, step, cfg, previous=""):
         feedback = ""
         for _ in range(2):
             try:
-                out = llm.ask_json(prompt + feedback, system=SYSTEM, model=cfg.get("model", "claude-haiku-5-5"))
+                out = llm.ask_json(prompt + feedback, system=SYSTEM, **llm.task("cold"))
                 s, b = (out.get("subject") or "").strip(), (out.get("body") or "").strip()
                 bad = guard.problems(f"{s}\n{b}", offer, pricing.price_summary_text() if cloudesk else "",
                                      extra_urls=(audit_url(lead),), outside_text=lead["signal"] or "")

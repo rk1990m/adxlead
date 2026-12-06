@@ -114,6 +114,9 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   before new code is installed.
 - AI providers (`llm.py`): Claude, OpenAI, Gemini, OpenRouter. Order from Settings `AI_PROVIDERS`; a provider
   without a key is skipped, a failing one falls through to the next. Models per provider in Settings.
+  Which model writes what (`llm.task`, Admin > AI): `AI_COLD_EMAIL_MODEL` (default haiku; or gemini/sonnet/openai) writes
+  cold emails, `AI_REPLY_MODEL` (default sonnet) writes replies, proposals and support answers. The chosen provider goes
+  first, the rest are fallbacks; the quality check uses a different provider than the one that wrote (`llm.review_provider`).
 - Quality (`quality.py`): rules on every email + a second AI (`llm.review_provider`, a different provider when
   possible) score 0-100, saved in `messages.quality`. Weak cold drafts are rewritten once then templated, weak
   replies wait for the owner, and the first `quality.approve_first` cold emails of each campaign wait for approval.

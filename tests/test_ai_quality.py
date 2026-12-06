@@ -33,7 +33,7 @@ def test_each_provider_format(monkeypatch):
         assert llm.ask("x", provider="openrouter") == "router"
         assert llm.ask("x", provider="openai") == "oai"
         assert rs.calls[0].request.headers["x-goog-api-key"] == "g"
-        assert json.loads(rs.calls[2].request.body)["model"] == "gpt-5.4-mini"
+        assert json.loads(rs.calls[2].request.body)["model"] == "gpt-6.1-terra"
 
 
 def test_no_keys_means_rules_and_templates(monkeypatch):
