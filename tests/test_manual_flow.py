@@ -149,3 +149,23 @@ def test_daily_goal_keeps_searching(conn, cfg, monkeypatch):
     hunter.run(conn, cfg, campaign_id=cid)
     assert conn.execute("SELECT COUNT(*) FROM leads WHERE campaign_id=?", (cid,)).fetchone()[0] == 7
     assert json.loads(campaigns.get(conn, cid)["settings"])["hunter"]["daily_leads"] == 7
+
+
+def test_auto_goal_follows_the_mailboxes(conn, cfg):
+    cfg["sending"].update(warmup=None, daily_limit=10)
+    campaigns.ensure_default(conn, cfg)
+    mailboxes.ensure_main(conn)
+    a = add_mailbox(conn, "a@rank.example", 10)
+    cid = add_campaign(conn, mailboxes_=[a])
+    camp = campaigns.get(conn, cid)
+    assert hunter.auto_goal(conn, cfg, camp) == int(-(-20 // hunter.DEFAULT_FIT))      # 2 days x 10 / 0.3
+    for i in range(8):
+        make_lead(conn, status="ready", company=f"W{i}", domain=f"w{i}.example", email=f"x@w{i}.example", campaign_id=cid)
+    assert hunter.auto_goal(conn, cfg, camp) == int(-(-12 // hunter.DEFAULT_FIT))      # 8 already waiting
+    for i in range(12):
+        make_lead(conn, status="ready", company=f"V{i}", domain=f"v{i}.example", email=f"x@v{i}.example", campaign_id=cid)
+    assert hunter.auto_goal(conn, cfg, camp) == 0                                       # enough waiting: no search
+    b = add_mailbox(conn, "b@rank.example", 10)
+    conn.execute("UPDATE campaigns SET mailbox_ids=? WHERE id=?", (f"[{a}, {b}]", cid))
+    conn.commit()
+    assert hunter.auto_goal(conn, cfg, campaigns.get(conn, cid)) > 0                   # more mailboxes, more leads

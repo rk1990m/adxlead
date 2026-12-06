@@ -9,7 +9,7 @@ import { JobBar } from "@/components/shared";
 import { useToast } from "@/components/ui/feedback";
 
 type SendingState = { status: string; autopilot_paused: boolean; ready_leads: number; waiting_approval: number; queued: number; sent_today: number;
-  per_day: number; mailboxes: number; gap_minutes: number; window: "morning" | "workday" };
+  per_day: number; mailboxes: number; gap_minutes: number; window: "morning" | "workday"; find_today: number | null };
 
 const REFRESH = [["campaigns"], ["leads"], ["overview"], ["today"], ["meta"]];
 
@@ -112,6 +112,7 @@ function SendDialog({ campaignId, name, onClose }: { campaignId: number; name: s
           {!total && <p className="text-muted">Nothing to send yet. Starting the campaign lets it look for leads every day and email the ones that fit, at the pace below. Or press Find leads first.</p>}
           {!s.mailboxes ? <p role="alert" className="rounded-[var(--radius-control)] bg-amber-tint px-3 py-2 text-amber">This campaign has no active mailbox. Add one on the Mailboxes page first.</p> : <>
             <p>{total ? "Every waiting email is approved. Then one" : "One"} email goes from each mailbox every {s.gap_minutes} minute{s.gap_minutes === 1 ? "" : "s"}, {s.window === "workday" ? "during the lead's working day (9:00 to 17:30)" : "in the lead's morning (9:00 to 11:30)"} on weekdays, up to {s.per_day.toLocaleString()} a day{s.mailboxes > 1 ? ` across ${s.mailboxes} mailboxes` : ""}.</p>
+            {s.find_today !== null && <p className="text-muted">{s.find_today ? `Tomorrow morning's search will look for about ${s.find_today.toLocaleString()} new leads to keep these mailboxes busy.` : "Enough leads are waiting for these mailboxes, so the morning search will skip until they are sent."}</p>}
             {days > 1 && <p className="text-muted">At that pace these take about {days} working days. Add mailboxes to send more each day.</p>}
             <p className="text-[12.5px] text-muted">Read a few emails on the Emails page first if you haven&apos;t. Follow-ups are written and sent the same way later. You can pause the campaign at any time.</p>
           </>}

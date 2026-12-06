@@ -1499,7 +1499,7 @@ def _clean_settings(data):
               "hiring": {"keywords": _list((h.get("hiring") or {}).get("keywords"))},
               "funding": {"enabled": bool((h.get("funding") or {}).get("enabled"))},
               "agency_reviews": {"enabled": bool((h.get("agency_reviews") or {}).get("enabled"))},
-              "daily_leads": _num(h.get("daily_leads"), 0, 2000)}
+              "daily_leads": _num(h.get("daily_leads"), 0, 2000), "daily_auto": bool(h.get("daily_auto"))}
     q, seq, snd = data.get("qualifier") or {}, data.get("sequence") or {}, data.get("sending") or {}
     days = [_num(d, 1, 60) for d in (seq.get("followup_days") or []) if d not in (None, "")][:3]
     return {"offer": offer, "hunter": hunter,
@@ -1831,7 +1831,8 @@ def _sending_state(c, camp):
             "per_day": sum(mailboxes.daily_cap(c, b, cfg()) for b in boxes) if boxes else mailer.daily_cap(c, cfg()),
             "mailboxes": len(boxes),
             "gap_minutes": int(snd.get("gap_minutes", (cfg().get("sending") or {}).get("gap_minutes", campaigns.GAP_MINUTES))),
-            "window": snd.get("window") or "morning"}
+            "window": snd.get("window") or "morning",
+            "find_today": hunter.auto_goal(c, cfg(), camp) if (lc.get("hunter") or {}).get("daily_auto") else None}
 
 
 @bp.get("/campaigns/<int:cid>/sending")

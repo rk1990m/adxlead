@@ -5,6 +5,7 @@ export type CampaignSettings = {
     & { proof_points?: string[]; banned_phrases?: string[] };
   hunter?: {
     daily_leads?: number | null;
+    daily_auto?: boolean;
     maps?: { niches?: string[]; cities?: string[] };
     job_boards?: { search_terms?: string[]; countries?: string[] };
     hiring?: { keywords?: string[] };

@@ -24,9 +24,12 @@ def run(conn, cfg, only=None, campaign_id=None, target=None, progress=None):
             continue                      # trial over: nothing new is found
         m = campaigns.merged(cfg, c)
         want = int(target or 0)
-        if not want and (m.get("hunter") or {}).get("daily_leads"):      # the daily run: the campaign's own goal
-            want = min(int(m["hunter"]["daily_leads"]), plans.find_cap(conn, c["account_id"] or 1, cfg))
+        hc = m.get("hunter") or {}
+        if not want and (hc.get("daily_auto") or hc.get("daily_leads")):  # the daily run: the campaign's own goal
+            goal = auto_goal(conn, cfg, c) if hc.get("daily_auto") else int(hc["daily_leads"])
+            want = min(goal, plans.find_cap(conn, c["account_id"] or 1, cfg))
             if want <= 0:
+                log.info("Hunter: campaign %s has enough leads waiting for its mailboxes; no search today", c["id"])
                 continue
         budget = {"left": want} if want else {"left": None}
         if want:
@@ -39,6 +42,36 @@ def run(conn, cfg, only=None, campaign_id=None, target=None, progress=None):
         total += (_trial_from_master(conn, m, c, r, budget) if r.get("search") is False
                   else _run_one(conn, m, only, c["id"], budget))
     return total
+
+
+BACKLOG_DAYS = 2            # keep about this many days of first emails waiting, no more
+DEFAULT_FIT = 0.3           # share of found leads that pass the checks, until a campaign has its own history
+
+
+def fit_rate(conn, campaign_id):
+    """Share of this campaign's checked leads that turned out a fit (0.1-1)."""
+    r = conn.execute("SELECT SUM(status='disqualified'), SUM(status NOT IN ('new','audited','disqualified','skipped')) "
+                     "FROM leads WHERE campaign_id=?", (campaign_id,)).fetchone()
+    bad, good = int(r[0] or 0), int(r[1] or 0)
+    if bad + good < 20:
+        return DEFAULT_FIT
+    return max(0.1, min(1.0, good / (bad + good)))
+
+
+def auto_goal(conn, cfg, camp, now=None):
+    """How many new leads to find today so the campaign's mailboxes always have about BACKLOG_DAYS of first emails
+    to send, and never pile up leads they can't reach: (days x daily limit - leads already waiting) / fit rate."""
+    from . import mailboxes, mailer
+    boxes = [b for b in mailboxes.for_campaign(conn, camp) if b is not None and b["status"] == "active"]
+    per_day = sum(mailboxes.daily_cap(conn, b, cfg, now) for b in boxes) if boxes else mailer.daily_cap(conn, cfg, now)
+    waiting = conn.execute(
+        "SELECT (SELECT COUNT(*) FROM leads WHERE campaign_id=? AND status IN ('new','audited','ready')) + "
+        "(SELECT COUNT(*) FROM messages m JOIN leads l ON l.id=m.lead_id WHERE l.campaign_id=? AND m.kind='first' "
+        "AND m.status IN ('draft','escalated','approved'))", (camp["id"], camp["id"])).fetchone()[0]
+    need = BACKLOG_DAYS * per_day - int(waiting or 0)
+    if need <= 0:
+        return 0
+    return int(-(-need // fit_rate(conn, camp["id"])))
 
 
 def _room(budget):

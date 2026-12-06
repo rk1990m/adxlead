@@ -28,7 +28,7 @@ type Form = {
   provider: string; link_url: string; instructions: string; razorpay_key_id: string; razorpay_key_secret: string; stripe_secret: string; stripe_webhook_secret: string; razorpay_webhook_secret: string;
   markets: string; niches: string; cities: string; search_terms: string; countries: string; hiring_keywords: string; funding: boolean; agency_reviews: boolean;
   ideal_customer: string; min_score: string; d1: string; d2: string; d3: string;
-  mailbox_ids: number[]; from_name: string; checks: string[]; reply_mailbox_ids: number[]; window: string; gap_minutes: string; daily_leads: string;
+  mailbox_ids: number[]; from_name: string; checks: string[]; reply_mailbox_ids: number[]; window: string; gap_minutes: string; daily_leads: string; daily_auto: boolean;
   pb_type: string; contact_roles: string; angle: string; report: boolean; answers: BusinessProfile;
   interest: Interest;
   formats: Formats;
@@ -52,7 +52,7 @@ function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
     min_score: s.qualifier?.min_score != null ? String(s.qualifier.min_score) : "",
     d1: d[0] ? String(d[0]) : "", d2: d[1] ? String(d[1]) : "", d3: d[2] ? String(d[2]) : "",
     mailbox_ids: c?.mailbox_ids || [], from_name: s.sending?.from_name || "", checks: s.auditor?.checks || [],
-    daily_leads: h.daily_leads ? String(h.daily_leads) : "", window: s.sending?.window || "morning", gap_minutes: s.sending?.gap_minutes ? String(s.sending.gap_minutes) : "3",
+    daily_leads: h.daily_leads ? String(h.daily_leads) : "", daily_auto: !!h.daily_auto, window: s.sending?.window || "morning", gap_minutes: s.sending?.gap_minutes ? String(s.sending.gap_minutes) : "3",
     reply_mailbox_ids: s.sending?.reply_mailbox_ids?.length ? s.sending.reply_mailbox_ids : s.sending?.reply_mailbox_id ? [s.sending.reply_mailbox_id] : [],
     pb_type: c?.playbook?.type || "", contact_roles: lines(c?.playbook?.contact_roles), angle: c?.playbook?.angle || "",
     report: c?.playbook ? !!c.playbook.report : false, answers: { ...(c?.profile || {}) },
@@ -73,7 +73,7 @@ function toPayload(f: Form) {
         sender_name: f.sender_name, sender_title: f.sender_title, booking_link: f.booking_link, postal_address: f.postal_address,
         call_to_action: f.call_to_action, banned_phrases: byLine(f.banned_phrases) },
       hunter: { maps: { niches: split(f.niches), cities: byLine(f.cities) }, job_boards: { search_terms: split(f.search_terms), countries: split(f.countries) },
-        hiring: { keywords: split(f.hiring_keywords) }, funding: { enabled: f.funding }, agency_reviews: { enabled: f.agency_reviews }, daily_leads: f.daily_leads || "0" },
+        hiring: { keywords: split(f.hiring_keywords) }, funding: { enabled: f.funding }, agency_reviews: { enabled: f.agency_reviews }, daily_leads: f.daily_auto ? "0" : f.daily_leads || "0", daily_auto: f.daily_auto },
       qualifier: { ideal_customer: f.ideal_customer, min_score: f.min_score },
       sequence: { followup_days: f.d1 && f.d2 && f.d3 ? [f.d1, f.d2, f.d3] : [] },
       sending: { from_name: f.from_name, reply_mailbox_ids: f.reply_mailbox_ids, window: f.window, gap_minutes: f.gap_minutes || "3" },
@@ -485,8 +485,12 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
           </div>
           {data.checks && <AuditChecks checks={data.checks} value={f.checks} onChange={(v) => setF((x) => ({ ...x, checks: v }))} />}
           <div className="divide-y divide-line">
-            <Row label="New leads per day" htmlFor="c-daily" hint="Every morning, while the campaign runs, it keeps searching until this many new leads are found (or its searches run out). Empty: one normal search a day.">
-              <Input id="c-daily" type="number" inputMode="numeric" min={0} max={2000} value={f.daily_leads} onChange={set("daily_leads")} placeholder="e.g. 200" className="max-w-40" />
+            <Row label="New leads per day" htmlFor="c-daily" hint="Every morning, while the campaign runs, it searches until it has this many new leads (or its searches run out).">
+              <div className="space-y-2">
+                <Checkbox label="As many as my mailboxes can email (recommended)" checked={f.daily_auto} onChange={(e) => setF((x) => ({ ...x, daily_auto: e.target.checked }))} />
+                {f.daily_auto ? <p className="text-[12.5px] text-muted">Keeps about two days of first emails waiting, based on the daily limit of this campaign&apos;s mailboxes and how many leads usually pass the checks. Add mailboxes and it finds more.</p>
+                  : <Input id="c-daily" type="number" inputMode="numeric" min={0} max={2000} value={f.daily_leads} onChange={set("daily_leads")} placeholder="Empty: one normal search a day" className="max-w-64" />}
+              </div>
             </Row>
           </div>
           <More label="More sources: job boards, hiring posts, funding news">

@@ -195,6 +195,8 @@ def merged(base, camp):
         hunter.setdefault("hiring", {}).update(enabled=True, keywords=list(hiring["keywords"]))
     if h.get("daily_leads"):                  # the daily search keeps going until this many new leads (hunter.run)
         hunter["daily_leads"] = int(h["daily_leads"])
+    if h.get("daily_auto"):                   # ...or as many as its mailboxes can email (hunter.auto_goal)
+        hunter["daily_auto"] = True
     for src in ("funding", "agency_reviews"):
         if (h.get(src) or {}).get("enabled") is not None and own_only:
             hunter.setdefault(src, {})["enabled"] = bool(h[src]["enabled"])
