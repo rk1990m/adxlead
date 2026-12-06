@@ -1,11 +1,12 @@
 "use client";
 import Link from "next/link";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import { ago } from "@/lib/format";
 import { useAuth } from "@/components/providers";
-import { Badge, EmptyState, ErrorState, PageHeader, Panel, SkeletonRows, cx } from "@/components/ui";
+import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, Panel, SkeletonRows, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { IntegrationGroup, type KeyField } from "@/components/integration-group";
 import { BusinessForm, type BizField } from "@/components/settings-form";
@@ -18,7 +19,7 @@ type Overview = {
     health: { sent: number; bounce_rate: number; unsub_rate: number } | null }[];
   plans: { id: string; name: string; price_usd: number; for: string; limits: Limits; features?: string[] }[];
   ai: { order: string[]; ready: boolean; writer: string | null; reviewer: string | null };
-  platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string; customers_paused: boolean; platform_mail: boolean;
+  platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string; customers_paused: boolean; platform_mail: boolean; platform_mail_via: "resend" | "smtp" | "fallback";
     offsite: { configured: boolean; last_at: string | null; ok: boolean; result: string | null } };
   limits: { bounce: number; unsubscribe: number; min_sent: number; days: number };
 };
@@ -33,6 +34,23 @@ function Health({ h, l }: { h: Overview["accounts"][number]["health"]; l: Overvi
   return (
     <span className={bad ? "text-danger" : ""}>{h.sent} sent<span className="block text-[12px] text-muted">
       {pct(h.bounce_rate)} bounced, {pct(h.unsub_rate)} unsubscribed</span></span>
+  );
+}
+
+/** Send one test of AdxLead's own email to check the settings. */
+function PlatformMailTest() {
+  const toast = useToast();
+  const [to, setTo] = useState("");
+  const m = useMutation({
+    mutationFn: () => api.post<{ via: string }>("/admin/platform-mail/test", { to }),
+    onSuccess: (r) => toast.success(`Test sent through ${r.via === "resend" ? "Resend" : r.via === "smtp" ? "your SMTP mailbox" : "your Cloudesk Work mailbox"}. Check the inbox.`),
+    onError: (e: Error) => toast.error(e),
+  });
+  return (
+    <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); m.mutate(); }}>
+      <div className="w-72"><Field label="Send a test to" htmlFor="pm-test"><Input id="pm-test" type="email" value={to} onChange={(e) => setTo(e.target.value)} placeholder="you@example.com" /></Field></div>
+      <Button type="submit" loading={m.isPending} disabled={!to.includes("@")}>Send test email</Button>
+    </form>
   );
 }
 
@@ -142,8 +160,12 @@ export default function AdminPage() {
             <h2 id="pm-h" className="text-[15px] font-semibold">AdxLead&apos;s own emails</h2>
             <p className="max-w-[72ch] text-[13px] text-muted">Email confirmation, password reset and account approved or paused go from this mailbox, for example no-reply@adxlead.com. Keep it separate from your Cloudesk Work sales mailbox.</p>
           </div>
-          {!d.platform.platform_mail && <p className="flex items-start gap-2 text-[13px] text-amber"><TriangleAlert className="mt-0.5 size-4 shrink-0" />Not set yet: these emails go from your Cloudesk Work mailbox for now.</p>}
+          {!d.platform.platform_mail
+            ? <p className="flex items-start gap-2 text-[13px] text-amber"><TriangleAlert className="mt-0.5 size-4 shrink-0" />Not set yet: these emails go from your Cloudesk Work mailbox for now.</p>
+            : <p className="flex items-center gap-2 text-[13px]"><Badge tone="bg-pine-tint text-pine"><CheckCircle2 className="size-3" /> Set up</Badge>Sending through {d.platform.platform_mail_via === "resend" ? "Resend" : "your SMTP mailbox"}.</p>}
+          <p className="max-w-[72ch] text-[12.5px] text-muted">Fill either a Resend API key with a From address, or the SMTP fields (Hostinger: smtp.hostinger.com, port 465, your full email as login). With both, Resend is used.</p>
           {keys("AdxLead email").length > 0 && <IntegrationGroup group="AdxLead email" fields={keys("AdxLead email")} />}
+          <PlatformMailTest />
         </section>
 
         <section aria-labelledby="bk-h" className="space-y-3">

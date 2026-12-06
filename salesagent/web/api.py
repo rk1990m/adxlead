@@ -2267,7 +2267,7 @@ def admin_overview():
         platform={"server_ips": server, "scraper_concurrency": ((conf.get("hunter") or {}).get("maps") or {}).get("scraper", {}).get("concurrency"),
                   "last_find": db.get_setting(c, "last_run:find"), "last_work": db.get_setting(c, "last_run:work"),
                   "autopilot_paused": db.autopilot_paused(c), "public_address": env("PUBLIC_BASE_URL") or "",
-                  "customers_paused": abuse.platform_paused(c), "platform_mail": platform_mail.configured(),
+                  "customers_paused": abuse.platform_paused(c), "platform_mail": platform_mail.configured(), "platform_mail_via": platform_mail.provider(),
                   "offsite": _offsite_status(c)},
         limits={"bounce": abuse.MAX_BOUNCE_RATE, "unsubscribe": abuse.MAX_UNSUB_RATE, "min_sent": abuse.MIN_SENT, "days": abuse.HEALTH_DAYS})
 
@@ -2454,6 +2454,21 @@ def account_close():
                     "Check the payment provider: the subscription could not be cancelled automatically." if result["had_subscription"] else ""))
     session.clear()
     return jsonify(ok=True, **result)
+
+
+@bp.post("/admin/platform-mail/test")
+@admin_required
+def admin_platform_mail_test():
+    """Send a test of AdxLead's own email (Resend, SMTP or the fallback) to an address the owner types."""
+    to = str(body().get("to") or "").strip().lower()[:254]
+    if not accounts.EMAIL_RE.match(to):
+        return jsonify(error="bad_email", message="Enter the email address to send the test to."), 400
+    try:
+        platform_mail.send(to, "AdxLead test email", "This is a test of AdxLead's own emails (sign-up, password reset, "
+                           "invites). If you can read it, they work.\n\nAdxLead")
+    except Exception as exc:
+        return jsonify(error="send_failed", message=f"Couldn't send: {str(exc)[:200]}"), 400
+    return jsonify(ok=True, via=platform_mail.provider())
 
 
 @bp.post("/admin/customers-paused")

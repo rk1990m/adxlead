@@ -211,3 +211,58 @@ def test_platform_mail_never_uses_a_customer_mailbox(monkeypatch):
         monkeypatch.setenv("PLATFORM_SMTP_PASSWORD", "pw")
         mb = pm.mailbox()
         assert mb["smtp_host"] == "smtp.zoho.example" and mb["from_email"] == "no-reply@adxlead.example"
+
+
+class _Resp:
+    def __init__(self, code, data):
+        self.status_code, self._d, self.text = code, data, str(data)
+
+    def json(self):
+        return self._d
+
+
+def test_platform_mail_uses_resend_when_set(monkeypatch):
+    from salesagent import platform_mail as pm
+    for n in ("PLATFORM_SMTP_HOST", "PLATFORM_SMTP_USER", "PLATFORM_SMTP_PASSWORD"):
+        monkeypatch.delenv(n, raising=False)
+    monkeypatch.setenv("PLATFORM_RESEND_API_KEY", "re_test")
+    monkeypatch.setenv("PLATFORM_FROM_EMAIL", "no-reply@adxlead.example")
+    monkeypatch.setenv("PLATFORM_REPLY_TO", "support@adxlead.example")
+    calls = []
+    post = lambda url, **kw: calls.append((url, kw)) or _Resp(200, {"id": "em_1"})
+    assert pm.provider() == "resend" and pm.configured()
+    assert pm.send_resend("a@b.example", "Hi", "Body", http_post=post) == "em_1"
+    url, kw = calls[0]
+    assert url == "https://api.resend.com/emails" and kw["headers"]["Authorization"] == "Bearer re_test"
+    assert kw["json"] == {"from": "AdxLead <no-reply@adxlead.example>", "to": ["a@b.example"], "subject": "Hi",
+                          "text": "Body", "reply_to": "support@adxlead.example"}
+    assert kw["headers"]["Idempotency-Key"]
+    with pytest.raises(pm.PlatformMailError, match="403"):
+        pm.send_resend("a@b.example", "Hi", "Body", http_post=lambda url, **kw: _Resp(403, {"message": "domain not verified"}))
+
+
+def test_smtp_mail_carries_reply_to(monkeypatch):
+    from salesagent import mailer
+    sent = {}
+
+    class FakeSSL:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def login(self, *a): pass
+        def send_message(self, msg): sent["msg"] = msg
+
+    monkeypatch.setattr(mailer.smtplib, "SMTP_SSL", FakeSSL)
+    monkeypatch.setattr(mailer.net, "check_mail_host", lambda *a, **k: None)
+    mb = {"own_server": True, "smtp_host": "smtp.hostinger.com", "smtp_port": "465", "smtp_user": "support@adxlead.example",
+          "smtp_password": "pw", "from_email": "support@adxlead.example", "from_name": "AdxLead"}
+    mailer.send("a@b.example", "Hi", "Body", mailbox=mb, reply_to="support@adxlead.example")
+    assert sent["msg"]["Reply-To"] == "support@adxlead.example" and "AdxLead" in sent["msg"]["From"]
+
+
+def test_admin_test_email_route(client, platform_outbox):  # noqa: F811
+    from test_api import Api
+    a = Api(client)
+    assert a.post("/admin/platform-mail/test", {"to": "nope"}).status_code == 400
+    r = a.post("/admin/platform-mail/test", {"to": "me@owner.example"})
+    assert r.status_code == 200 and platform_outbox[-1][0] == "me@owner.example"

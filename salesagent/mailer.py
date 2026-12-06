@@ -53,7 +53,7 @@ def html_body(text, logo, cid):
             f'{body}<div style="margin-top:16px">{img}</div></div></body></html>')
 
 
-def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None, logo=None):
+def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None, logo=None, reply_to=None):
     msg = EmailMessage()
     host, port, user, password = _smtp(mailbox)
     mb = mailbox or {}
@@ -64,6 +64,8 @@ def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None
     msg["Subject"] = subject
     msg_id = make_msgid(domain=from_addr.split("@")[-1] or "localhost")
     msg["Message-ID"] = msg_id
+    if reply_to:
+        msg["Reply-To"] = reply_to
     if in_reply_to:
         msg["In-Reply-To"] = in_reply_to
         msg["References"] = in_reply_to

@@ -155,8 +155,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   out via `users.token_version`). Owner still signs in with DASHBOARD_USER; customers with their email (`session.uid`).
   Links in auth emails use APP_URL, never the Host header. Tokens: single use, expiring, only SHA-256 stored.
   AdxLead's own emails (verify, reset, account approved/paused/closed via `accounts.tell_account` on every status change)
-  go through `platform_mail.send`: the platform mailbox (Admin group "AdxLead email", PLATFORM_SMTP_*), else the owner's
-  main SMTP from the process environment - never a customer's mailbox. Tests collect them (`conftest.platform_outbox`).
+  go through `platform_mail.send`: Resend API when PLATFORM_RESEND_API_KEY + PLATFORM_FROM_EMAIL are set (only
+  api.resend.com), else the platform SMTP mailbox (PLATFORM_SMTP_*, e.g. support@adxlead.com on smtp.hostinger.com:465),
+  else the owner's main SMTP from the process environment - never a customer's mailbox. PLATFORM_REPLY_TO sets Reply-To.
+  Admin "Send test email" = `POST /admin/platform-mail/test`. Tests collect them (`conftest.platform_outbox`).
   Tests: `tests/test_signup.py`.
 - Team (`team.py`, platform table `invites`, Settings tab "Team" `components/team-tab.tsx`, page `/invite`): the sign-up user
   is the account's `owner` (users.role), invited people are `member`s. Seats per plan (`plans.*["seats"]`: trial 1, Starter 1,
