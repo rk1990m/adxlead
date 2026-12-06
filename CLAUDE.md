@@ -71,12 +71,17 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   bounce (never used again; the lead moves to the company's next email). Website audits reused 30 days; a maps
   keyword + city scraped in the last 30 days is answered from the master (`hunter._from_master`). One company gets
   one cold sequence at a time (`sequencer.busy_elsewhere`). `master_signals` (`master.signal`) records what recipients told any
-  user - unsubscribed | spam | declined | pitched (first cold email, `mailer`) | engaged / closed (`db.set_status` -> `master.lead_signal`),
-  with the offer category (campaign playbook type), account and date, never the text; erase deletes them. `master.blocked`
+  user - unsubscribed | spam | declined | pitched (first cold email, `mailer`) | engaged / closed / won (`db.set_status` -> `master.lead_signal`),
+  with the offer category (`master.offer_category`: playbook type; custom offers add the service from their words, e.g. custom:seo), account and date, never the text; erase deletes them. `master.blocked`
   (checked by `sequencer.held_for_everyone` before a first email and before nurture, event `held_shared` once a day): spam
   report 365 days for every offer; unsubscribed/declined the same offer category 90 days; another account's open conversation
-  60 days (until it closes); another account's first email about the same category 30 days. An account never blocks itself
+  60 days (until it closes); another account's client (won) for that category 365 days; another account's first email about the
+  same category 30 days. An account never blocks itself
   with its own pitch. Spam complaints in replies (`closer.SPAM_COMPLAINT`) record spam + unsubscribe.
+  Warm leads (`master.warm_companies`, `hunter._warm`, runs first for every active campaign, trial inside its lead limit):
+  businesses that were `engaged` for the same category through ANOTHER account (never the owner's), latest interest >= 60
+  days ago, not won, not held by `blocked`, matching the campaign's keywords (+ cities), added like any directory lead
+  (nothing says with whom). Terms s.9, privacy s.2-3, DPA and the sign-up checkbox say this (legal version 2026-12-06c).
   Demand insights (`master.demand`): reply / said-no rate per offer category x business type (map category), last 180
   days, only groups with >= 20 businesses emailed by >= 3 accounts, rates rounded to 5%, emailed rounded down to tens; never a
   company, address, account or text. Admin "What businesses answer" (`GET /admin/demand`); campaign Who buys step shows
@@ -141,7 +146,8 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   cold emails, `AI_REPLY_MODEL` (default sonnet) writes replies, proposals and support answers. The chosen provider goes
   first, the rest are fallbacks; the quality check uses a different provider than the one that wrote (`llm.review_provider`).
 - Email formats (`formats.py`, campaign Sending step "Email formats", `components/formats-panel.tsx`): up to 5 formats per step
-  (1-5) with placeholders {first_name} {company} {city} {business_type} {role} {audit_link} {my_name} {my_company}; the
+  (1-5) with placeholders {first_name} {company} {city} {business_type} {role} {signal} {audit_link} {my_name} {my_company}
+  ({signal} = `formats.signal_phrase`: hiring title or funding news, cleaned; a line with an empty {signal}/{audit_link} is dropped); the
   customer approves them (`approved_hash`, any edit needs approval again). Approved formats are used instead of AI writing:
   a lead keeps its first format, new leads get the least-used one, an optional guarded AI personal line; `messages.format_id`,
   stats in `_campaign_out.format_stats`. Approved formats skip `approve_first` and the quality hold. `POST

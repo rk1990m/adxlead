@@ -183,16 +183,38 @@ def email_event(conn, email, event):
     conn.commit()
 
 
-SIGNALS = ("unsubscribed", "spam", "declined", "pitched", "engaged", "closed")
+SIGNALS = ("unsubscribed", "spam", "declined", "pitched", "engaged", "closed", "won")
 COOLDOWN_DAYS = 90          # a business that unsubscribed or declined a kind of offer: no one pitches it that kind again
 CONVERSATION_DAYS = 60      # another user's open conversation (interested, call, proposal) keeps the business theirs
 PITCH_DAYS = 30             # another user's recent first email about the same kind of offer
 SPAM_DAYS = 365             # reported as spam: no one emails the address
+WON_DAYS = 365              # became another user's client for this kind of offer: no one else pitches it that kind
+WARM_AFTER_DAYS = 60        # a business that showed interest can be suggested to others only this long after, if it ended
+WARM_PER_RUN = 25
+
+
+SERVICES = (("seo", "seo"), ("search engine", "seo"), ("google ads", "ads"), ("ppc", "ads"), ("paid ads", "ads"),
+            ("facebook ads", "ads"), ("social media", "social"), ("web design", "web_design"), ("website", "web_design"),
+            ("app develop", "development"), ("software", "development"), ("developer", "development"),
+            ("automation", "automation"), ("chatbot", "automation"), ("recruit", "recruitment"), ("staffing", "recruitment"),
+            ("bookkeep", "accounting"), ("accounting", "accounting"), ("tax ", "accounting"), ("video", "video"),
+            ("copywrit", "content"), ("content", "content"), ("email marketing", "email_marketing"),
+            ("lead gen", "lead_generation"), ("consult", "consulting"), ("insurance", "insurance"), ("cleaning", "cleaning"),
+            ("logistic", "logistics"), ("printing", "printing"), ("branding", "branding"), ("logo", "branding"))
 
 
 def offer_category(cfg):
-    """The kind of offer a campaign makes (its playbook type), used to remember what a business declined."""
-    return str(((cfg or {}).get("playbook") or {}).get("type") or "other")[:40]
+    """The kind of offer a campaign makes, used to remember what a business declined: its playbook type, and for
+    custom offers also the service its offer words name (custom:seo, custom:accounting...)."""
+    cfg = cfg or {}
+    kind = str((cfg.get("playbook") or {}).get("type") or "other")[:20]
+    if kind in ("custom", "other"):
+        o = cfg.get("offer") or {}
+        words = " " + " ".join(str(o.get(k) or "") for k in ("one_liner", "pitch")).lower() + " "
+        for needle, service in SERVICES:
+            if needle in words:
+                return f"{kind}:{service}"[:40]
+    return kind
 
 
 def signal(conn, email, kind, category="", company_id=None, account_id=None):
@@ -221,7 +243,7 @@ def lead_signal(conn, lead_id, status):
     lead = db.get_lead(conn, lead_id)
     if lead is None or not lead["email"]:
         return
-    kind = "engaged" if status in ("interested", "meeting_booked", "proposal_sent") else "closed"
+    kind = "engaged" if status in ("interested", "meeting_booked", "proposal_sent") else "won" if status == "won" else "closed"
     signal(conn, lead["email"], kind, lead_category(conn, lead), lead["company_id"])
 
 
@@ -242,11 +264,13 @@ def blocked(conn, email, company_id, category, account_id, now=None):
         return f"said no to this kind of offer in the last {COOLDOWN_DAYS} days"
     open_ = q("kind='engaged' AND category=? AND at>=? AND COALESCE(account_id,1)!=?", [category, days(CONVERSATION_DAYS), account_id])
     if open_:
-        ended = conn.execute(f"SELECT 1 FROM master_signals WHERE {who} AND kind IN ('closed','declined','unsubscribed') "
+        ended = conn.execute(f"SELECT 1 FROM master_signals WHERE {who} AND kind IN ('closed','won','declined','unsubscribed') "
                              "AND category=? AND COALESCE(account_id,1)=COALESCE(?,1) AND at>=?",
                              [*args, category, open_["account_id"], open_["at"]]).fetchone()
         if not ended:
             return "is in a conversation with another user about this kind of offer"
+    if q("kind='won' AND category=? AND at>=? AND COALESCE(account_id,1)!=?", [category, days(WON_DAYS), account_id]):
+        return "already works with someone on this kind of offer"
     if q("kind='pitched' AND category=? AND at>=? AND COALESCE(account_id,1)!=?", [category, days(PITCH_DAYS), account_id]):
         return f"got a similar offer in the last {PITCH_DAYS} days"
     return None
@@ -397,3 +421,43 @@ def demand(conn, category=None, now=None, days=DEMAND_DAYS, min_reached=DEMAND_M
                     "no_rate": _bucket(min(r["said_no"], r["reached"]), r["reached"])})
     out.sort(key=lambda d: (-d["reply_rate"], d["no_rate"], -d["reached"]))
     return out[:limit]
+
+
+def warm_companies(conn, category, keywords, account_id, places=(), now=None, limit=WARM_PER_RUN):
+    """Businesses that showed interest in this kind of offer through another customer, in a conversation that ended
+    at least WARM_AFTER_DAYS ago without becoming that customer's client, and that match these keywords (and places).
+    Never the owner's prospects, never one any rule in `blocked` holds, never a company this account already has.
+    The caller adds them like any other directory lead: nothing says who they talked to or what was said."""
+    now = now or datetime.now(timezone.utc)
+    kws = sorted({norm(k) for k in keywords if norm(k)})
+    if not kws or not category:
+        return []
+    cut = (now - timedelta(days=WARM_AFTER_DAYS)).isoformat(timespec="seconds")
+    won = (now - timedelta(days=WON_DAYS)).isoformat(timespec="seconds")
+    marks = ",".join("?" * len(kws))
+    rows = conn.execute(f"""
+        SELECT c.*, MAX(s.at) AS last_interest, COUNT(*) AS times FROM master_signals s
+          JOIN master_companies c ON c.id = s.company_id
+          JOIN master_keywords k ON k.company_id = c.id AND k.keyword IN ({marks})
+         WHERE s.kind='engaged' AND s.category=? AND COALESCE(s.account_id,1) NOT IN (1, ?)
+         GROUP BY c.id HAVING MAX(s.at) <= ?
+         ORDER BY times DESC, last_interest DESC LIMIT ?""",
+        [*kws, category, account_id, cut, limit * 4]).fetchall()
+    pl = {norm(p) for p in places if norm(p)}
+    have = {r[0] for r in conn.execute("SELECT company_id FROM leads WHERE company_id IS NOT NULL")}
+    out = []
+    for co in rows:
+        if co["id"] in have or (pl and norm(co["city"] or "") not in pl and not conn.execute(
+                f"SELECT 1 FROM master_keywords WHERE company_id=? AND location IN ({','.join('?' * len(pl))})",
+                [co["id"], *pl]).fetchone()):
+            continue
+        if conn.execute("SELECT 1 FROM master_signals WHERE company_id=? AND kind='won' AND category=? AND at>=?",
+                        (co["id"], category, won)).fetchone():
+            continue
+        email = best_email(conn, co["id"])
+        if not email or blocked(conn, email, co["id"], category, account_id, now):
+            continue
+        out.append(co)
+        if len(out) >= limit:
+            break
+    return out

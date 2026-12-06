@@ -100,13 +100,17 @@ AdxLead does not send bulk newsletters and does not sell email lists.
 ## 9. Campaign extras
 
 - Email formats (campaign, Sending step, "Email formats"): the customer writes or gets AI drafts of up to 5 formats
-  for each email (first, follow-ups, last, nurture) with fill-ins like {first_name} and {company}, and approves them once.
+  for each email (first, follow-ups, last, nurture) with fill-ins like {first_name}, {company} and {signal} (why we write now,
+  e.g. "you're hiring a React Developer"; the line is left out when a lead has none), and approves them once.
   After that the formats are sent as they are (one is picked per lead and kept for that lead). Any edit needs approval
   again. The address and unsubscribe line are always added. AI drafts are not part of the trial.
 - Who gets contacted: AdxLead skips businesses that look like competitors of the customer, and leaves a business alone for
   a while when anyone's email to it got a spam report (a year), an unsubscribe or a no for that kind of offer (3 months),
-  another AdxLead user is already talking to it (until that ends, at most 2 months) or was pitched the same kind of offer
-  in the last 30 days. The customer never learns who the other user is, and other users never see the customer's data.
+  another AdxLead user is already talking to it (until that ends, at most 2 months), it became another user's client for that
+  kind of offer (a year), or it was pitched the same kind of offer in the last 30 days. The customer never learns who the other user is, and other users never see the customer's data.
+- Leads that liked this kind of offer before: AdxLead first adds businesses that showed interest in the same kind of offer
+  through another user at least 60 days ago, without becoming their client, and that match the campaign's keywords. They look
+  like any other lead; nobody is told who talked to them or what was said.
 - "Replied most" business types on the campaign's Who buys step and in reports are combined numbers from many users
   (shown only with enough data); they never show a company or another user.
 - Prices: a campaign can use its own price list (upload Excel .xlsx or CSV up to 2 MB, or fill it from the website)

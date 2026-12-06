@@ -21,8 +21,33 @@ def run(conn, cfg, only=None, campaign_id=None):
         if r.get("expired"):
             continue                      # trial over: nothing new is found
         m = campaigns.merged(cfg, c)
+        total += _warm(conn, m, c, r)
         total += _trial_from_master(conn, m, c, r) if r.get("search") is False else _run_one(conn, m, only, c["id"])
     return total
+
+
+def _warm(conn, cfg, camp, r):
+    """First, businesses that showed interest in this kind of offer before (through anyone, long enough ago and ended,
+    see master.warm_companies), matching this campaign's keywords. Added like any directory lead."""
+    h = cfg.get("hunter", {})
+    keywords = list(h.get("maps", {}).get("niches") or []) + list(h.get("job_boards", {}).get("search_terms") or [])
+    places = list(h.get("maps", {}).get("cities") or [])
+    limit = master.WARM_PER_RUN
+    if r.get("search") is False:          # trial: inside its lead limit
+        limit = min(limit, max(0, int(r.get("leads", 100)) - plans.leads_total(conn, camp["account_id"])))
+    if not limit or not keywords:
+        return 0
+    n = 0
+    for co in master.warm_companies(conn, master.offer_category(cfg), keywords, camp["account_id"] or 1, places, limit=limit):
+        kw = conn.execute("SELECT keyword, location FROM master_keywords WHERE company_id=? ORDER BY first_seen LIMIT 1",
+                          (co["id"],)).fetchone()
+        row = master.lead_row(conn, co, niche=kw["keyword"] if kw else None, city=None)
+        row["campaign_id"] = camp["id"]
+        if db.add_lead(conn, keyword=kw["keyword"] if kw else None, location=kw["location"] if kw else "", **row):
+            n += 1
+    if n:
+        log.info("Hunter: campaign %s got %d leads that liked this kind of offer before", camp["id"], n)
+    return n
 
 
 def _trial_from_master(conn, cfg, camp, r):

@@ -1,4 +1,5 @@
 """What any user learns protects recipients for everyone: spam, a recent no, another user's open conversation."""
+import json
 from datetime import datetime, timedelta, timezone
 
 from salesagent import campaigns, closer, db, master, sequencer
@@ -54,7 +55,7 @@ def test_conversation_signals_and_spam_complaints(conn, cfg):
     db.set_status(conn, a, "interested")
     db.set_status(conn, a, "won")
     kinds = [s["kind"] for s in master.signals_for(conn, email=email)]
-    assert {"pitched", "engaged", "closed"} <= set(kinds)
+    assert {"pitched", "engaged", "won"} <= set(kinds)
     b = make_lead(conn, status="in_sequence", company="Angry Co", email="x@angry.com", domain="angry.com")
     closer.process(conn, reply("Stop spamming me, I reported this as spam", mid="<sp@x>", frm="x@angry.com", irt=""), cfg)
     assert db.get_lead(conn, b)["status"] == "unsubscribed"
@@ -97,3 +98,59 @@ def test_demand_routes(client, monkeypatch):
     assert client.get("/api/v1/admin/demand").status_code == 403
     r = client.get(f"/api/v1/campaigns/{cid}/demand").get_json()
     assert r["offer"] and all("@" not in str(g) for g in r["groups"])
+
+
+def test_custom_offers_get_a_service_category():
+    assert master.offer_category({"playbook": {"type": "developers"}, "offer": {"one_liner": "SEO"}}) == "developers"
+    assert master.offer_category({"playbook": {"type": "custom"}, "offer": {"one_liner": "We do bookkeeping for clinics"}}) == "custom:accounting"
+    assert master.offer_category({"playbook": {"type": "custom"}, "offer": {"pitch": "Local SEO that brings calls"}}) == "custom:seo"
+    assert master.offer_category({"playbook": {"type": "custom"}, "offer": {"one_liner": "Fresh flowers"}}) == "custom"
+
+
+def test_another_users_client_is_left_alone(conn):
+    conn.execute("PRAGMA foreign_keys=OFF")
+    put(conn, "won", days_ago=100, account=2)
+    assert "already works" in master.blocked(conn, "ceo@acme.example", 7, "web_agency", 1, NOW)
+    assert master.blocked(conn, "ceo@acme.example", 7, "seo", 1, NOW) is None
+
+
+def _warm_co(conn, name, kw="dentist", city="leeds", email=None):
+    cid = conn.execute("INSERT INTO master_companies (name, city, category, first_seen, last_seen) VALUES (?,?,?,?,?)",
+                       (name, city, "Dentist", NOW.isoformat(), NOW.isoformat())).lastrowid
+    conn.execute("INSERT INTO master_keywords (company_id, keyword, location, first_seen) VALUES (?,?,?,?)", (cid, kw, city, NOW.isoformat()))
+    master.add_email(conn, cid, email or f"hi@{name.lower()}.example")
+    return cid
+
+
+def test_warm_companies(conn):
+    old, recent, won_, owner, declined = (_warm_co(conn, n) for n in ("Old", "Recent", "Won", "Owner", "Declined"))
+    put(conn, "engaged", days_ago=90, account=2, email="hi@old.example", company=old)
+    put(conn, "closed", days_ago=80, account=2, email="hi@old.example", company=old)
+    put(conn, "engaged", days_ago=20, account=2, email="hi@recent.example", company=recent)       # too recent
+    put(conn, "engaged", days_ago=200, account=2, email="hi@won.example", company=won_)
+    put(conn, "won", days_ago=150, account=2, email="hi@won.example", company=won_)               # their client
+    put(conn, "engaged", days_ago=90, account=1, email="hi@owner.example", company=owner)         # owner's prospects never
+    put(conn, "engaged", days_ago=120, account=2, email="hi@declined.example", company=declined)
+    put(conn, "declined", days_ago=30, account=2, email="hi@declined.example", company=declined)
+    got = master.warm_companies(conn, "web_agency", ["Dentist"], 3, ["Leeds"], now=NOW)
+    assert [c["name"] for c in got] == ["Old"]
+    assert master.warm_companies(conn, "web_agency", ["Dentist"], 2, now=NOW) == []                # not back to the same user
+    assert master.warm_companies(conn, "seo", ["Dentist"], 3, now=NOW) == []                       # other kind of offer
+    assert master.warm_companies(conn, "web_agency", ["Dentist"], 3, ["Paris"], now=NOW) == []
+    assert master.warm_companies(conn, "web_agency", ["plumber"], 3, now=NOW) == []
+
+
+def test_hunter_adds_warm_leads_first(conn, cfg):
+    from salesagent import hunter
+    cid = campaigns.ensure_default(conn, cfg)
+    camp = campaigns.get(conn, cid)
+    campaigns.set_status(conn, camp, "active")
+    s = json.loads(camp["settings"] or "{}") if "settings" in camp.keys() else {}
+    conn.execute("UPDATE campaigns SET settings=? WHERE id=?", (json.dumps({**s, "hunter": {"maps": {"niches": ["dentist"], "cities": ["leeds"]}}}), cid))
+    conn.commit()
+    co = _warm_co(conn, "Smile")
+    m = campaigns.merged(cfg, campaigns.get(conn, cid))
+    put(conn, "engaged", category=master.offer_category(m), days_ago=90, account=2, email="hi@smile.example", company=co)
+    assert hunter.run(conn, cfg, only={"nothing"}) == 1
+    lead = conn.execute("SELECT * FROM leads WHERE company_id=?", (co,)).fetchone()
+    assert lead["email"] == "hi@smile.example" and "already in database" in lead["signal"]

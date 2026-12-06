@@ -99,3 +99,16 @@ def test_api_draft_save_approve_and_stats(client, monkeypatch):  # noqa: F811
     s["formats"]["items"][0]["steps"]["2"]["body"] = "Hi {nickname}"
     assert a.patch(f"/campaigns/{camp['id']}", {"settings": s}).status_code == 400
     assert a.post("/campaigns/formats/draft", {"campaign_id": camp["id"]}).status_code in (400, 502)   # no AI key in tests
+
+
+def test_signal_placeholder():
+    from salesagent import formats
+    lead = lambda sig: {"signal": sig}
+    assert formats.signal_phrase(lead("Hiring on indeed: Senior React Developer (Remote) ")) == "you're hiring a Senior React Developer"
+    assert formats.signal_phrase(lead("Hiring (HN Who is hiring): Android engineer")) == "you're hiring an Android engineer"
+    assert formats.signal_phrase(lead("Hiring: Dev <script> see http://x.example me@x.example (US)")) == "you're hiring a Dev script see"
+    assert formats.signal_phrase(lead("Raised $5M: Acme gets seed")) == "your recent funding news"
+    assert formats.signal_phrase(lead("Dentist in Leeds; rating 4.5")) == ""
+    body = "Hi {first_name},\n\nI saw {signal}.\nWe help.\n"
+    assert formats.fill(body, {"first_name": "Ana", "signal": ""}) == "Hi Ana,\n\nWe help."
+    assert "I saw you're hiring" in formats.fill(body, {"first_name": "Ana", "signal": "you're hiring a QA"})

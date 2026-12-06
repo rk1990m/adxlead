@@ -5,7 +5,7 @@ answered). The user edits and approves them. From then on the writer fills a for
 email, the same words the user approved): a lead gets one format for its whole sequence, and formats are rotated so
 each gets used and the campaign shows which one gets replies. Editing a format after approval needs a new approval.
 
-Placeholders (only these): {first_name} {company} {city} {business_type} {role} {audit_link} {my_name} {my_company}.
+Placeholders (only these): {first_name} {company} {city} {business_type} {role} {signal} {audit_link} {my_name} {my_company}.
 Missing values get a neutral word ("there", "your team"). The signature, postal address and unsubscribe line are
 always added by the writer, never part of a format.
 
@@ -22,7 +22,8 @@ log = logging.getLogger(__name__)
 
 STEPS = ("1", "2", "3", "4", "5")
 STEP_NAMES = {"1": "First email", "2": "Follow-up 1", "3": "Follow-up 2", "4": "Last follow-up", "5": "Check-in after a few months"}
-PLACEHOLDERS = ("first_name", "company", "city", "business_type", "role", "audit_link", "my_name", "my_company")
+PLACEHOLDERS = ("first_name", "company", "city", "business_type", "role", "signal", "audit_link", "my_name", "my_company")
+OPTIONAL = ("audit_link", "signal")      # a line holding one of these is left out when the lead has none
 TOKEN = re.compile(r"\{([a-z_]+)\}")
 MAX_FORMATS = 5
 MAX_BODY = 1500
@@ -84,19 +85,44 @@ def approved(cfg):
 
 
 # ---------------------------------------------------------------- filling a format for a lead
+HIRING = re.compile(r"^Hiring(?: on [^:]{1,40}| \(HN[^)]*\))?:\s*(.+)$", re.I)
+SAFE = re.compile(r"[^A-Za-z0-9 .,&+#/()'-]")
+
+
+def signal_phrase(lead):
+    """Why we write now, as words that can go in an email ("you're hiring a React Developer"), or "" when the lead's
+    signal isn't one we can say (map listings, reviews, amounts). Outsiders' text: no links, emails or odd characters."""
+    raw = ""
+    try:
+        raw = (lead["signal"] or "").strip()
+    except (KeyError, IndexError):
+        pass
+    m = HIRING.match(raw)
+    if m:
+        title = re.sub(r"\s*\([^)]*\)\s*$", "", m.group(1)).split(" - ")[0].split(" | ")[0]
+        title = re.sub(r"\S*(@|https?:|www\.)\S*", "", title)
+        title = re.sub(r"\s+", " ", SAFE.sub("", title)).strip(" .,-")[:60]
+        if len(title) >= 3:
+            return f"you're hiring {'an' if title[0].lower() in 'aeiou' else 'a'} {title}"
+    if raw.lower().startswith("raised "):
+        return "your recent funding news"
+    return ""
+
+
 def values(lead, cfg, audit_link=None, role=None):
     offer = cfg.get("offer", {})
     first = (lead["contact_name"] or "").split()
     return {"first_name": first[0] if first else "there", "company": lead["company"] or "your team",
             "city": lead["city"] or "your area", "business_type": lead["niche"] or "your business",
-            "role": role or "developer", "audit_link": audit_link or "", "my_name": offer.get("sender_name") or "",
+            "role": role or "developer", "signal": signal_phrase(lead), "audit_link": audit_link or "", "my_name": offer.get("sender_name") or "",
             "my_company": offer.get("company") or ""}
 
 
 def fill(text, vals):
     lines = (text or "").split("\n")
-    if not vals.get("audit_link"):
-        lines = [ln for ln in lines if "{audit_link}" not in ln]      # no report for this lead: drop the line that links it
+    for key in OPTIONAL:                                              # nothing for this lead: drop the line that uses it
+        if not vals.get(key):
+            lines = [ln for ln in lines if "{" + key + "}" not in ln]
     out = TOKEN.sub(lambda m: str(vals.get(m.group(1), "")), "\n".join(lines))
     out = re.sub(r"[ \t]+\n", "\n", out)
     return re.sub(r"\n{3,}", "\n\n", out).strip()
@@ -212,6 +238,8 @@ story of how working together goes). Emails: 1 first email (with subject), 2 fol
 Rules:
 - Start every email with "Hi {{first_name}}," then a new line.
 - Use only these placeholders, exactly like this: {', '.join('{' + p + '}' for p in PLACEHOLDERS)}.
+- {{signal}} is why you write now, already worded (for example "you're hiring a React Developer"). Many leads have none
+  and then the whole line holding it is left out, so put it in its own short line and make the email read well without it.
 - Never invent facts, numbers, clients or results; use only the facts above. No prices unless they are in the facts.
 - No links except {{audit_link}} when a report is available. No signature, no unsubscribe line (added automatically).
 - No hype, no exclamation marks, no buzzwords. Subjects under 7 words, no clickbait.

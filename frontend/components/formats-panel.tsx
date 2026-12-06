@@ -12,7 +12,7 @@ const STEPS: { k: keyof EmailFormat["steps"]; label: string; subject: boolean }[
   { k: "3", label: "Follow-up 2", subject: false }, { k: "4", label: "Last follow-up", subject: false },
   { k: "5", label: "Check-in after a few months", subject: true },
 ];
-const TOKENS = ["first_name", "company", "city", "business_type", "role", "audit_link", "my_name", "my_company"];
+const TOKENS = ["first_name", "company", "city", "business_type", "role", "signal", "audit_link", "my_name", "my_company"];
 
 export function emptyFormats(f?: Partial<Formats>): Formats {
   return { items: f?.items || [], personal_line: !!f?.personal_line, approved: !!f?.approved };
@@ -59,7 +59,7 @@ export function FormatsPanel({ value, onChange, draftPayload, stats, savedApprov
       {value.items.length > 0 && (
         <>
           <p className="mb-2 text-[12.5px] text-muted">Placeholders: {TOKENS.map((t) => <code key={t} className="mr-1.5 rounded bg-sunken px-1">{`{${t}}`}</code>)}
-            A line with <code className="rounded bg-sunken px-1">{"{audit_link}"}</code> is left out when a lead has no report. Your signature, postal address and unsubscribe line are added to every email.</p>
+            <code className="rounded bg-sunken px-1">{"{signal}"}</code> is why you write now, already worded, for example &quot;you&apos;re hiring a React Developer&quot;. A line with <code className="rounded bg-sunken px-1">{"{signal}"}</code> or <code className="rounded bg-sunken px-1">{"{audit_link}"}</code> is left out when a lead has none. Your signature, postal address and unsubscribe line are added to every email.</p>
           <ul className="space-y-2">{value.items.map((f, i) => {
             const st = stats?.[f.id];
             const isOpen = open === f.id;
