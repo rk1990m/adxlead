@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 
-from . import brand, campaigns, db, mailboxes, master, net, notify, optout
+from . import brand, campaigns, db, mailboxes, mailsafety, master, net, notify, optout
 from .config import env
 from .schedule import in_window, iso, lead_tz, next_send_time, parse
 
@@ -231,20 +231,8 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
 
 
 def _text_of(msg):
-    if msg.is_multipart():
-        for part in msg.walk():
-            if part.get_content_type() == "text/plain" and "attachment" not in str(part.get("Content-Disposition")):
-                payload = part.get_payload(decode=True) or b""
-                return payload.decode(part.get_content_charset() or "utf-8", "replace")
-        for part in msg.walk():
-            if part.get_content_type() in ("message/delivery-status", "text/html"):
-                payload = part.get_payload(decode=True)
-                if payload:
-                    return payload.decode("utf-8", "replace")
-                return str(part.get_payload())
-        return ""
-    payload = msg.get_payload(decode=True) or b""
-    return payload.decode(msg.get_content_charset() or "utf-8", "replace")
+    from . import mailsafety
+    return mailsafety.text_of(msg)
 
 
 def strip_quoted(text):
@@ -271,9 +259,12 @@ def fetch_inbox(days=14, mailbox=None):
         im.select("INBOX", readonly=True)
         _, data = im.search(None, f'(SINCE "{since}")')
         for num in data[0].split():
-            _, parts = im.fetch(num, "(BODY.PEEK[])")
-            msg = email.message_from_bytes(parts[0][1])
+            raw, partial = mailsafety.fetch_message(im, num)
+            if not raw:
+                continue
+            msg = email.message_from_bytes(raw)
             text = _text_of(msg)
+            atts = mailsafety.attachments(msg, partial=partial)
             yield {
                 "from": parseaddr(msg.get("From", ""))[1].lower(),
                 "subject": msg.get("Subject", ""),
@@ -281,4 +272,6 @@ def fetch_inbox(days=14, mailbox=None):
                 "in_reply_to": msg.get("In-Reply-To", ""),
                 "body": strip_quoted(text)[:4000],
                 "raw_body": text[:8000],
+                "attachments": atts,
+                "risky_links": mailsafety.risky_links(text),
             }

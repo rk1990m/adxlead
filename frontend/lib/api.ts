@@ -135,6 +135,7 @@ export type Message = {
   category: string | null;
   note: string | null;
   quality?: number | null;
+  attachments?: string | null;
   scheduled_at: string | null;
   created_at: string;
   sent_at: string | null;

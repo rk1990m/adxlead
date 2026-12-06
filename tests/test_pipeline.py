@@ -242,3 +242,20 @@ def test_daily_report(conn, cfg):
     contacted(conn, cfg)
     text = report.build(conn)
     assert "Emails sent: first 1" in text and "Pipeline now" in text
+
+
+def test_reply_with_risky_attachment_never_auto_answered(conn, cfg, monkeypatch, quiet):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    contacted(conn, cfg)
+    msg = reply("Sounds interesting, see the attached brief")
+    msg["attachments"] = [{"name": "brief.pdf.exe", "type": "application/pdf", "size": 10, "risk": "dangerous",
+                           "reason": "double extension"}]
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as rsps:
+        rsps.post(llm.API_URL, json=claude({"category": "interested", "confidence": 0.95, "needs_human": False,
+                                            "reason": "wants a call", "reply": "Great, happy to talk."}))
+        rsps.post(llm.API_URL, json=claude({"score": 9, "notes": []}))
+        closer.run(conn, cfg, fetch=lambda: [msg])
+    inbound = conn.execute("SELECT * FROM messages WHERE kind='inbound'").fetchone()
+    assert "brief.pdf.exe" in inbound["attachments"] and "don't open" in inbound["note"]
+    r = conn.execute("SELECT * FROM messages WHERE kind='reply'").fetchone()
+    assert r["status"] == "escalated" and "risky attachment" in r["note"]

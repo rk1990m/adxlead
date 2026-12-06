@@ -1,4 +1,5 @@
 "use client";
+import { Attachments } from "@/components/attachments";
 import { CampaignFilter } from "@/components/campaign-select";
 import { useCampaignFilter } from "@/lib/hooks";
 import Link from "next/link";
@@ -114,6 +115,7 @@ function Thread({ leadId, onBack }: { leadId: number; onBack: () => void }) {
           <div key={m.id} className={cx("max-w-[92%] rounded-[var(--radius-panel)] border px-3.5 py-2.5", m.kind === "inbound" ? "border-line bg-canvas" : "ml-auto border-pine/20 bg-pine-tint/40")}>
             <div className="mb-1 flex gap-2 text-[12px] text-muted"><b className="font-medium text-ink">{m.kind === "inbound" ? lead.contact_name || lead.email : "You"}</b><span className="ml-auto">{dateTime(m.sent_at || m.created_at)}</span></div>
             <pre className="whitespace-pre-wrap font-[inherit] text-[13.5px] leading-relaxed">{m.body}</pre>
+            {m.kind === "inbound" && <Attachments json={m.attachments} />}
           </div>
         ))}
         {pending.map((m) => (

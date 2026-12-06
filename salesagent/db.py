@@ -64,7 +64,9 @@ CREATE TABLE IF NOT EXISTS messages (
     in_reply_to TEXT,
     scheduled_at TEXT,
     created_at TEXT NOT NULL,
-    sent_at TEXT
+    sent_at TEXT,
+    quality INTEGER,
+    attachments TEXT                 -- inbound: JSON list from mailsafety.attachments (never the files)
 );
 CREATE TABLE IF NOT EXISTS deals (
     id INTEGER PRIMARY KEY,
@@ -300,6 +302,7 @@ CREATE TABLE IF NOT EXISTS support_messages ( -- AdxLead's own support inbox (su
     category TEXT,                             -- how_to | plans | trial | technical | billing | refund | legal | account | complaint | other
     status TEXT NOT NULL,                      -- in: new | answered | escalated | ignored ; out: draft | approved | sent | skipped
     note TEXT,                                 -- why it waits for the owner / was ignored
+    attachments TEXT,                          -- JSON list from mailsafety.attachments (never the files)
     created_at TEXT NOT NULL, sent_at TEXT
 );
 CREATE TABLE IF NOT EXISTS invites (          -- a customer account's owner invites a team member (team.py)
@@ -578,6 +581,8 @@ def _migrate(conn):
     _add_column(conn, "campaigns", "account_id", "INTEGER NOT NULL DEFAULT 1")
     _add_column(conn, "suppression", "allowed", "INTEGER NOT NULL DEFAULT 0")
     _add_column(conn, "messages", "quality", "INTEGER")          # 0-100 from quality.review
+    _add_column(conn, "messages", "attachments", "TEXT")         # JSON list from mailsafety.attachments (inbound)
+    _add_column(conn, "support_messages", "attachments", "TEXT")
     _add_column(conn, "campaigns", "profile_id", "INTEGER")      # business profile the campaign sells for
     _add_column(conn, "campaigns", "playbook", "TEXT")           # JSON playbook (playbook.py)
     conn.execute("INSERT OR IGNORE INTO accounts (id, name, plan, created_at) VALUES (1, 'Owner', 'owner', ?)", (now(),))   # SaaS: the account that owns it

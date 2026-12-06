@@ -33,6 +33,17 @@ files are deleted, their hash is remembered, and harmful ones alert the owner (`
 The owner can require an authenticator-app code at sign-in (`twofa.py`), nightly backups also go encrypted to an
 S3-compatible bucket (`offsite.py`), and AdxLead's own emails go from a separate platform mailbox (`platform_mail.py`).
 
+## Added 6 December 2026: incoming email safety
+
+Replies from leads and emails to the support inbox can carry malware or phishing links. `mailsafety.py` reads only
+their text (HTML turned into plain text and shown as plain text, so nothing runs and links aren't clickable).
+Attachments are never saved, opened, forwarded or offered for download: they are listed and checked in memory
+(programs and scripts, double extensions like invoice.pdf.exe, Office macros, password-protected or disguised
+archives, EICAR, ClamAV when installed). Phishing-looking links (raw IP, punycode, shorteners, user@host) are listed.
+Such an email never gets an automatic answer; the person sees a warning, and a virus alerts the owner. Emails over
+15 MB are only partly downloaded and their attachments count as unchecked. What AdxLead can't do: protect the
+mailbox itself - the same email still sits in Gmail or Hostinger, whose own scanners apply there.
+
 ## Checked and fine
 
 - No real keys in the repository or its history (only placeholders such as `sk_live_...`).

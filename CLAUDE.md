@@ -250,6 +250,11 @@ Slash commands in `.claude/commands/` wrap these. Subagents are in `.claude/agen
   ClamAV when installed (`deploy/install-clamav.sh`), quarantine in data/vault/quarantine (random name, 0600, deleted
   after), log in `vault_files`, refused hashes stay refused, malware alerts the owner. Never save or serve an upload
   as a file. A new upload route needs a new purpose and a test in `tests/test_vault.py`.
+- Incoming email (replies in `closer.py`, support inbox in `support.py`) goes through `mailsafety.py`: text only (HTML made
+  plain, shown as plain text), attachments only listed + checked in memory (dangerous types, double extensions, macros,
+  encrypted/odd archives, EICAR, ClamAV via a 0600 quarantine file deleted at once) - never saved, opened or served;
+  phishing-looking links listed; emails over 15 MB only partly fetched. Risky = never auto-answered, note + owner alert
+  (`messages.attachments`, `support_messages.attachments`, `components/attachments.tsx`). Tests: `tests/test_mailsafety.py`.
 - Do not edit `.env` or print secrets. Do not run `send`/`work` against the real mailbox when testing; use tests.
 
 ## Pricing source of truth

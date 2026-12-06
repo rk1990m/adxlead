@@ -1,4 +1,5 @@
 "use client";
+import { Attachments } from "@/components/attachments";
 import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,7 +11,7 @@ import { Badge, Button, EmptyState, ErrorState, PageHeader, Panel, SkeletonRows,
 import { useToast } from "@/components/ui/feedback";
 
 type Answer = { id: number; subject: string; body: string; status: "draft" | "approved" | "sent" | "skipped"; note: string | null; created_at: string; sent_at: string | null };
-type Item = { id: number; from_email: string; subject: string; body: string; status: "new" | "escalated" | "answered" | "ignored"; note: string | null;
+type Item = { id: number; from_email: string; subject: string; body: string; status: "new" | "escalated" | "answered" | "ignored"; note: string | null; attachments?: string | null;
   category: string | null; verified: number; created_at: string; account?: { name: string; plan: string; status: string } | null; answers: Answer[] };
 type Data = { items: Item[]; counts: Record<string, number>; drafts: number; autopilot: boolean; configured: boolean; last_run: string | null };
 
@@ -140,6 +141,7 @@ export default function SupportInboxPage() {
                   </div>
                 </div>
                 <p className="mt-3 whitespace-pre-line rounded-[var(--radius-control)] bg-sunken/50 p-3 text-[13.5px]">{it.body}</p>
+                <Attachments json={it.attachments} />
                 {it.note && <p className="mt-2 text-[12.5px] text-muted">{it.note}</p>}
                 <div className="mt-3 space-y-3">
                   {it.answers.filter((a) => a.status !== "draft").map((a) => <Draft key={a.id} a={a} onDone={refresh} />)}

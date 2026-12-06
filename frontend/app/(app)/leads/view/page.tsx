@@ -1,4 +1,5 @@
 "use client";
+import { Attachments } from "@/components/attachments";
 import { useMeta } from "@/lib/hooks";
 import Link from "next/link";
 import { Suspense, useState } from "react";
@@ -254,6 +255,7 @@ function Conversation({ lead, messages }: { lead: Lead; messages: Message[] }) {
               <span className="ml-auto">{dateTime(m.sent_at || m.created_at)}</span>
             </div>
             <pre className="whitespace-pre-wrap font-[inherit] text-[13.5px] leading-relaxed">{m.body}</pre>
+            {m.kind === "inbound" && <Attachments json={m.attachments} />}
           </li>))}</ol>
       </Panel>
       <div className="space-y-3">

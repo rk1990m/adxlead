@@ -11,13 +11,14 @@
     out_of_office  -> sequence continues
   Anything sensitive (contract, refund, custom price...) or low confidence -> escalated to you.
 """
+import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
 
 from . import guard, quality
 from .deliverability import FREE
-from . import campaigns, db, llm, mailboxes, mailer, notify, pricing, master, optout
+from . import campaigns, db, llm, mailboxes, mailer, mailsafety, notify, pricing, master, optout
 from .schedule import iso
 from .writer import short_signature
 
@@ -182,8 +183,15 @@ def handle_reply(conn, lead, msg, cfg, now):
     ccfg = cfg.get("closer", {})
     a = analyse(conn, lead, msg["body"], cfg)
     cat = a["category"]
+    atts = msg.get("attachments") or []
+    unsafe, safety = mailsafety.verdict(atts, msg.get("risky_links") or [])
     db.add_message(conn, lead["id"], "inbound", msg["subject"], msg["body"], status="received",
-                   category=cat, message_id=msg["message_id"], in_reply_to=msg["in_reply_to"])
+                   category=cat, message_id=msg["message_id"], in_reply_to=msg["in_reply_to"],
+                   attachments=json.dumps(atts) if atts else None, note=safety or None)
+    if mailsafety.has_virus(atts):
+        notify.owner(f"Virus in an email from {lead['company']}",
+                     f"{lead['email']} sent: {msg['subject'][:120]}\n{safety}.\nAdxLead did not open it. "
+                     "Delete that email in your mail app.", cfg)
     db.log_event(conn, lead["id"], f"reply:{cat}", msg["body"][:200])
     sender = (msg.get("from") or lead["email"] or "").lower()
     master.email_event(conn, sender, "replied")   # a person answered: the address works, for everyone
@@ -234,7 +242,7 @@ def handle_reply(conn, lead, msg, cfg, now):
     escalate = (not ccfg.get("auto_reply", True) or not cfg.get("autopilot", True) or a["needs_human"] or topics or not a["reply"] or risky
                 or a["confidence"] < float(ccfg.get("min_confidence", 0.75))
                 or llm.contains_banned(a["reply"], cfg["offer"].get("banned_phrases", []))
-                or db.autopilot_paused(conn) or opted_out)
+                or db.autopilot_paused(conn) or opted_out or unsafe)
     if cat == "not_now" and not escalate:
         a["reply"] = a["reply"] or "No problem at all - I'll check back in a few months."
     subject = msg["subject"] if (msg["subject"] or "").lower().startswith("re:") else f"Re: {msg['subject']}"
@@ -246,6 +254,8 @@ def handle_reply(conn, lead, msg, cfg, now):
             note = f"mentions {', '.join(topics)}; " + note
         if opted_out:
             note = "this company unsubscribed earlier; this person wrote back themselves, so you decide; " + note
+        if unsafe:
+            note = safety + "; " + note
     db.add_message(conn, lead["id"], "reply", subject, body, status="escalated" if escalate else "approved",
                    category=cat, in_reply_to=msg["message_id"], note=note,
                    quality=review["score"] if review else None)

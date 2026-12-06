@@ -20,6 +20,7 @@ Each `work` run (owner/platform only):
 No email ever changes an account (plan, password, deletion): the answer points to the screen where the user does it.
 """
 import email
+import json
 import imaplib
 import logging
 import re
@@ -27,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 from pathlib import Path
 
-from . import db, guard, net, notify, plans
+from . import db, guard, mailsafety, net, notify, plans
 from .config import ROOT, env
 
 log = logging.getLogger(__name__)
@@ -67,16 +68,7 @@ def own_addresses():
 
 # ---------------------------------------------------------------- reading the inbox
 def _text(msg):
-    if msg.is_multipart():
-        for part in msg.walk():
-            if part.get_content_type() == "text/plain" and "attachment" not in str(part.get("Content-Disposition", "")):
-                return part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace")
-        for part in msg.walk():
-            if part.get_content_type() == "text/html":
-                html = part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace")
-                return re.sub(r"<[^>]+>", " ", html)
-        return ""
-    return (msg.get_payload(decode=True) or b"").decode(msg.get_content_charset() or "utf-8", "replace")
+    return mailsafety.text_of(msg)
 
 
 def parse(raw):
@@ -93,7 +85,9 @@ def parse(raw):
     service = any(msg.get(h) for h in SERVICE_HEADERS) or bool(SERVICE_DOMAIN.search(sender))
     return {"from": sender, "subject": str(msg.get("Subject", ""))[:300], "message_id": msg.get("Message-ID", "").strip(),
             "in_reply_to": msg.get("In-Reply-To", "").strip(), "references": msg.get("References", ""),
-            "body": strip_quoted(_text(msg))[:6000], "verified": verified, "automatic": automatic, "service": service}
+            "body": strip_quoted(_text(msg))[:6000], "verified": verified, "automatic": automatic, "service": service,
+            "attachments": mailsafety.attachments(msg, partial=msg.get("X-AdxLead-Partial") == "1"),
+            "risky_links": mailsafety.risky_links(_text(msg))}
 
 
 def fetch(days=7):
@@ -106,9 +100,9 @@ def fetch(days=7):
         im.select("INBOX", readonly=True)
         _, data = im.search(None, f'(SINCE "{since}")')
         for num in data[0].split()[-200:]:
-            _, parts = im.fetch(num, "(BODY.PEEK[])")
-            if parts and parts[0] and isinstance(parts[0], tuple):
-                yield parts[0][1]
+            raw, partial = mailsafety.fetch_message(im, num)
+            if raw:
+                yield (b"X-AdxLead-Partial: 1\r\n" + raw) if partial else raw
 
 
 # ---------------------------------------------------------------- the AI guide (editable in Admin)
@@ -256,6 +250,7 @@ def process(pc, raw, ask=None, alert=None):
     thread = (prior["thread"] if prior else None) or m["message_id"]
     acct, uid, ctx = account_context(pc, m["from"], m["verified"])
     status, note = "new", None
+    unsafe, safety = mailsafety.verdict(m["attachments"], m["risky_links"])
     if m["from"] in own_addresses():
         status, note = "ignored", "sent from one of AdxLead's own addresses"
     elif m["automatic"] or NO_REPLY.match(m["from"]) or not m["from"]:
@@ -268,11 +263,18 @@ def process(pc, raw, ask=None, alert=None):
                             (m["from"], day)).fetchone()[0]
         if recent >= MAX_ANSWERS_PER_DAY:
             status, note = "escalated", "many emails from this sender today: a person should look"
+    if unsafe and status != "ignored":
+        status, note = "escalated", safety
+    elif safety and not note:
+        note = safety
     rid = pc.execute("INSERT INTO support_messages (direction, message_id, thread, from_email, account_id, user_id, verified, "
-                     "subject, body, status, note, created_at) VALUES ('in',?,?,?,?,?,?,?,?,?,?,?)",
+                     "subject, body, status, note, attachments, created_at) VALUES ('in',?,?,?,?,?,?,?,?,?,?,?,?)",
                      (m["message_id"], thread, m["from"], acct, uid, int(m["verified"]), m["subject"], m["body"],
-                      status, note, _now())).lastrowid
+                      status, note, json.dumps(m["attachments"]) if m["attachments"] else None, _now())).lastrowid
     pc.commit()
+    if mailsafety.has_virus(m["attachments"]) or (unsafe and status == "escalated"):
+        (alert or notify.owner)("Risky support email" if not mailsafety.has_virus(m["attachments"]) else "Virus in a support email",
+                                f"From {m['from']}: {m['subject'][:120]}\n{safety}.\nAdxLead did not open it. Open Admin, Support inbox.")
     if status != "new":
         return rid
     covered = False
