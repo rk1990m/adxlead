@@ -1,12 +1,12 @@
 {
-  "company": "[Company legal name]",
-  "address": "[Registered address]",
-  "email": "[legal@your-domain]",
-  "grievanceOfficer": "[Grievance officer name]",
-  "governingLaw": "[Country, e.g. India]",
-  "courts": "[City, Country]",
-  "euRepresentative": "[EU representative, if appointed]",
-  "ukRepresentative": "[UK representative, if appointed]",
+  "company": "New Tech Solution (Cloudesk Work)",
+  "address": "B 273, Sector Omicron 3, Greater Noida, Gautam Buddha Nagar, Uttar Pradesh 201310, India",
+  "email": "support@cloudesk.work",
+  "grievanceOfficer": "Rohit Maurya",
+  "governingLaw": "India",
+  "courts": "Gautam Buddha Nagar, Uttar Pradesh, India",
+  "euRepresentative": "not appointed",
+  "ukRepresentative": "not appointed",
   "updated": "6 December 2026",
-  "version": "2026-12-06c"
+  "version": "2026-12-06d"
 }
