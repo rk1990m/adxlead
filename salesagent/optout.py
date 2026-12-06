@@ -133,6 +133,12 @@ def unsubscribe(conn, lead, how):
         bulk.remove(conn, lead["email"])
     except Exception as exc:
         log.warning("bulk unsubscribe failed: %s", exc)
+    try:      # remembered for every account (kind of offer + date only), so others can respect it too
+        from . import campaigns as _c, master as _m
+        camp = _c.get(conn, lead["campaign_id"] or _c.default_id(conn))
+        _m.signal(conn, lead["email"], "unsubscribed", _m.offer_category(_c.merged({}, camp) if camp else {}), lead["company_id"])
+    except Exception as exc:
+        log.warning("opt-out signal not recorded: %s", exc)
     db.suppress(conn, lead["email"], f"unsubscribed ({how})", account_id=account,
                 company_id=lead["company_id"] if is_role(lead["email"]) else None, campaign_id=lead["campaign_id"])
     camps = [r["id"] for r in conn.execute("SELECT id FROM campaigns WHERE account_id=?", (account,))]

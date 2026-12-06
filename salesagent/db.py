@@ -237,6 +237,16 @@ CREATE TABLE IF NOT EXISTS master_audits (     -- website audit reused for 30 da
     facts TEXT NOT NULL,
     audited_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS master_signals (    -- what recipients told any user: unsubscribed | spam | declined (master.signal)
+    id INTEGER PRIMARY KEY,
+    email TEXT NOT NULL,                       -- lower-case
+    company_id INTEGER REFERENCES master_companies(id),
+    kind TEXT NOT NULL,                        -- unsubscribed | spam | declined
+    category TEXT NOT NULL DEFAULT '',         -- kind of offer (campaign playbook type), never the reply text
+    at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS master_signals_email ON master_signals(email, kind, at);
+CREATE INDEX IF NOT EXISTS master_signals_company ON master_signals(company_id, kind, at);
 CREATE TABLE IF NOT EXISTS master_searches (   -- when a source last scraped a keyword + place
     source TEXT NOT NULL,
     keyword TEXT NOT NULL,
@@ -409,7 +419,7 @@ def connect(path=None):
 # database file (data/accounts/<id>.db) with every other table; the platform database is ATTACHed to it, so
 # unqualified names like master_companies resolve there while leads, messages, settings... stay the account's own.
 PLATFORM_TABLES = {"master_companies", "master_keywords", "master_sources", "master_emails", "master_audits",
-                   "master_searches", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log",
+                   "master_searches", "master_signals", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log",
                    "saas_events", "invites", "support_messages", "telegram_links", "telegram_chats"}
 
 

@@ -150,6 +150,7 @@ def erase(conn, email):
             finally:
                 other.close()
     conn.execute("DELETE FROM master_emails WHERE email=?", (email,))
+    conn.execute("DELETE FROM master_signals WHERE email=?", (email,))
     conn.execute("INSERT OR IGNORE INTO erased (email_hash, created_at) VALUES (?,?)", (_hash(email), _now()))
     conn.commit()
     return n
@@ -180,6 +181,40 @@ def email_event(conn, email, event):
     conn.execute(f"UPDATE master_emails SET {col}={col}+1, last_event_at=?{', status=?' if status else ''} WHERE email=?",
                  (_now(), *((status,) if status else ()), email))
     conn.commit()
+
+
+SIGNALS = ("unsubscribed", "spam", "declined")
+
+
+def offer_category(cfg):
+    """The kind of offer a campaign makes (its playbook type), used to remember what a business declined."""
+    return str(((cfg or {}).get("playbook") or {}).get("type") or "other")[:40]
+
+
+def signal(conn, email, kind, category="", company_id=None):
+    """Remember what a recipient told a user (unsubscribed, reported spam, declined a kind of offer), for every
+    account: only the kind, the offer category and the date, never the text. Erased addresses are never kept."""
+    email = (email or "").strip().lower()
+    if kind not in SIGNALS or "@" not in email or is_erased(conn, email):
+        return
+    conn.execute("INSERT INTO master_signals (email, company_id, kind, category, at) VALUES (?,?,?,?,?)",
+                 (email, company_id, kind, str(category or "")[:40], _now()))
+    conn.commit()
+
+
+def signals_for(conn, email=None, company_id=None, since=None):
+    """Signals recorded for an address or a business (newest first)."""
+    where, args = [], []
+    if email:
+        where.append("email=?"); args.append(email.strip().lower())
+    if company_id:
+        where.append("company_id=?"); args.append(company_id)
+    if not where:
+        return []
+    sql = f"SELECT kind, category, at FROM master_signals WHERE ({' OR '.join(where)})"
+    if since:
+        sql += " AND at >= ?"; args.append(since)
+    return [dict(r) for r in conn.execute(sql + " ORDER BY at DESC", args)]
 
 
 def best_email(conn, company_id, exclude=()):

@@ -70,7 +70,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   the master first). Email status is learned from all sending: delivered on send, valid on reply, invalid on
   bounce (never used again; the lead moves to the company's next email). Website audits reused 30 days; a maps
   keyword + city scraped in the last 30 days is answered from the master (`hunter._from_master`). One company gets
-  one cold sequence at a time (`sequencer.busy_elsewhere`). No global unsubscribe block in the master.
+  one cold sequence at a time (`sequencer.busy_elsewhere`). `master_signals` (`master.signal`) records what recipients told any
+  user - unsubscribed | spam | declined, with the offer category (campaign playbook type) and date, never the text; erase deletes
+  them. Not yet used to block other accounts (next step); terms s.9, privacy s.2-3 and the DPA already allow that use and
+  promise a user's emails, replies, leads, keywords and results are never shown to another user (only combined statistics).
 - Unsubscribe (`optout.py`): per account (`campaigns.account_id`, 1 = owner until SaaS accounts). Link `/u/<token>`
   (HMAC token, GET = confirm page, POST = unsubscribe, also RFC 8058 one-click from Gmail/Yahoo), reply
   "unsubscribe", or owner marking it - all stop every campaign of that account for that address. A shared inbox

@@ -205,6 +205,7 @@ def handle_reply(conn, lead, msg, cfg, now):
         return cat
     if cat == "not_interested":
         db.set_status(conn, lead["id"], "lost", "not interested")
+        master.signal(conn, sender, "declined", master.offer_category(cfg), lead["company_id"])
         return cat
     if cat == "out_of_office":
         return cat

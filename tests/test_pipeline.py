@@ -259,3 +259,18 @@ def test_reply_with_risky_attachment_never_auto_answered(conn, cfg, monkeypatch,
     assert "brief.pdf.exe" in inbound["attachments"] and "don't open" in inbound["note"]
     r = conn.execute("SELECT * FROM messages WHERE kind='reply'").fetchone()
     assert r["status"] == "escalated" and "risky attachment" in r["note"]
+
+
+def test_opt_outs_and_declines_are_remembered_for_everyone(conn, cfg):
+    from salesagent import master
+    a = contacted(conn, cfg)
+    closer.process(conn, reply("Please remove me", mid="<u2@x>"), cfg)
+    sig = master.signals_for(conn, email="jane@oldplumbing.com")
+    assert [s["kind"] for s in sig] == ["unsubscribed"] and sig[0]["category"]
+    b = make_lead(conn, status="in_sequence", company="Nope Co", email="no@nope.com", domain="nope.com")
+    closer.process(conn, reply("Not interested, thanks", mid="<n2@x>", frm="no@nope.com", irt=""), cfg)
+    assert db.get_lead(conn, b)["status"] == "lost"
+    assert [s["kind"] for s in master.signals_for(conn, email="no@nope.com")] == ["declined"]
+    assert "Please remove me" not in str(conn.execute("SELECT * FROM master_signals").fetchall())   # never the text
+    master.erase(conn, "no@nope.com")
+    assert master.signals_for(conn, email="no@nope.com") == []
