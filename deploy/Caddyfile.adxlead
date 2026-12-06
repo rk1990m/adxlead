@@ -1,0 +1,44 @@
+# AdxLead behind Caddy (use this instead of deploy/nginx.conf when Caddy already owns ports 80/443).
+# Add these blocks to the Caddyfile your Caddy uses, then reload Caddy. Caddy gets the HTTPS certificates itself
+# (no certbot). The app listens on 127.0.0.1:43140, so Caddy must run on the host or with network_mode: host.
+# Rate limits: stock Caddy has none; the app's own limits still apply (sign-in lockout, sign-ups per IP,
+# free tools per IP). Caddy passes the real visitor IP in X-Forwarded-For, which the app reads (ProxyFix).
+
+adxlead.com, www.adxlead.com {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	request_body {
+		max_size 6MB
+	}
+	# never serve dot-files or backups
+	@dotfiles {
+		path_regexp /\.
+		not path /.well-known/*
+	}
+	respond @dotfiles 404
+	@secretfiles path_regexp (?i)\.(db|sqlite|bak|env|pem|key)$
+	respond @secretfiles 404
+	reverse_proxy 127.0.0.1:43140 {
+		transport http {
+			read_timeout 120s
+		}
+	}
+}
+
+# A user's link domain (e.g. link.yourbusiness.com): only the public pages that emails link to, never the
+# dashboard, login or API. Copy this block once per link domain, with the domain in place of LINK_DOMAIN.
+# LINK_DOMAIN {
+# 	header -Server
+# 	request_body {
+# 		max_size 1MB
+# 	}
+# 	@public path_regexp ^/((audit|proposal|pay|u)/[A-Za-z0-9._~-]+|webhooks/(stripe|razorpay)/[0-9]+(/[0-9]+)?|privacy|static/fonts/.+)$
+# 	handle @public {
+# 		reverse_proxy 127.0.0.1:43140
+# 	}
+# 	handle {
+# 		respond 404
+# 	}
+# }

@@ -260,7 +260,8 @@ there, update `PREVIOUS_HOURLY` in `salesagent/pricing.py` and run `pytest tests
 `salesagent/` code · `salesagent/web/` Flask: JSON API `/api/v1/*` (`api.py`), public `/audit/<token>` and
 `/proposal/<token>` pages, old Jinja dashboard at `/classic/` · `frontend/` the app (Next.js static export,
 React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Flask at `/` ·
-`tests/` · `deploy/` install script, systemd, cron, nginx · `config.example.yaml` · `.env.example`.
+`tests/` · `deploy/` install script, systemd, cron, nginx (or `Caddyfile.adxlead` when Caddy already owns 80/443;
+`install.sh` then skips nginx) · `config.example.yaml` · `.env.example`.
 
 ## Frontend rules
 - Public website = route group `app/(site)` (layout with header/footer, `components/site/*`; copy in

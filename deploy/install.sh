@@ -5,7 +5,12 @@ APP=/opt/cloudesk-sales-agent
 
 apt-get update -y
 apt-get install -y python3 python3-venv sqlite3
-command -v nginx >/dev/null 2>&1 || apt-get install -y nginx
+# Another web server (e.g. Caddy) already on port 80/443? Then don't install nginx - put AdxLead behind it
+# (deploy/Caddyfile.adxlead). Force with NO_NGINX=1.
+WEB_PORTS="$(ss -tlnp 2>/dev/null | grep -E ':(80|443) ' || true)"
+if [ "${NO_NGINX:-}" != "1" ] && [ -n "$WEB_PORTS" ] && ! grep -q nginx <<<"$WEB_PORTS"; then NO_NGINX=1; fi
+if [ "${NO_NGINX:-}" = "1" ]; then echo "Port 80/443 is used by another web server - skipping nginx (see deploy/Caddyfile.adxlead)."
+else command -v nginx >/dev/null 2>&1 || apt-get install -y nginx; fi
 # Never install Ubuntu's docker.io over an existing Docker (it can stop running containers)
 command -v docker >/dev/null 2>&1 || apt-get install -y docker.io
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' \
@@ -43,7 +48,8 @@ systemctl enable --now salesagent-dashboard
 for i in $(seq 1 15); do curl -s -o /dev/null http://127.0.0.1:43140/api/v1/auth/me && break; sleep 1; done
 echo
 echo "Installed. Next:"
-echo "  1. Set up nginx + HTTPS with deploy/nginx.conf (see README)"
+if [ "${NO_NGINX:-}" = "1" ]; then echo "  1. Add deploy/Caddyfile.adxlead to your Caddy config and reload Caddy (HTTPS is automatic)"
+else echo "  1. Set up nginx + HTTPS with deploy/nginx.conf (see README)"; fi
 echo "  2. Open the dashboard -> Settings: fill in keys, email, Razorpay, Calendly link"
 echo "  3. Start the agent:  sudo -u salesagent crontab $APP/deploy/crontab.txt"
 if [ -f "$APP/data/FIRST_LOGIN_PASSWORD.txt" ]; then
