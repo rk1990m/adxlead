@@ -1,0 +1,159 @@
+"""Customer accounts can never see or change another account's data, or the owner's.
+
+Each customer account has its own database file (data/accounts/<id>.db) with the platform database attached
+for the shared business directory. These tests sign in as a customer and try every way to reach other data:
+lists, ids, settings, the process environment, jobs, public links, unsubscribe links and cron runs.
+"""
+import os
+
+import pytest
+
+from salesagent import campaigns, cli, db, master, optout, settings_store as ss
+from salesagent.config import account_env, env, tenant_config
+from salesagent.web import app as webapp
+from test_api import Api, client, seed  # noqa: F401  (fixture)
+
+
+@pytest.fixture
+def world(client, monkeypatch):  # noqa: F811
+    """The owner with one lead and saved settings, and customer account 2 with its own lead."""
+    monkeypatch.setenv("SMTP_USER", "owner@cloudesk.example")
+    monkeypatch.setenv("ADXLEAD_MASTER_KEY", __import__("cryptography.fernet", fromlist=["Fernet"]).Fernet.generate_key().decode())
+    a = Api(client)                                     # owner signs in (creates the platform database)
+    owner = webapp.conn()
+    owner_lead = seed(owner, company="Owner Secret Co", domain="ownersecret.example", email="ceo@ownersecret.example")
+    for _ in range(4):                                   # push owner lead ids above the customer's
+        seed(owner, company=f"Pad{_}", domain=f"pad{_}.example", email=f"x@pad{_}.example")
+    owner.execute("INSERT INTO waitlist (email, created_at) VALUES ('someone@else.example', ?)", (db.now(),))
+    owner.execute("INSERT INTO accounts (id, name, plan, created_at, status) VALUES (2, 'Customer', 'starter', ?, 'active')", (db.now(),))
+    owner.commit()
+    path = webapp.app.config["DB_PATH"]
+    tc = db.connect_tenant(2, path)
+    campaigns.ensure_default(tc, tenant_config())
+    tenant_lead = seed(tc, company="Customer Lead Co", domain="custlead.example", email="buyer@custlead.example")
+    ss.set_env_value(tc, "SMTP_USER", "sales@customer.example")
+    tc.commit()
+    return {"owner_api": a, "owner_lead": owner_lead, "tenant_lead": tenant_lead, "tc": tc, "path": path}
+
+
+def sign_in_as(client, account_id):  # noqa: F811
+    """Until sign-up exists, a customer session looks like the owner's with another account id."""
+    me = client.get("/api/v1/auth/me").get_json()
+    with client.session_transaction() as s:
+        s["account_id"] = account_id
+    return {"X-CSRF-Token": me["csrf"]}
+
+
+def test_customer_database_is_separate_and_cannot_hold_platform_tables(world):
+    tc = world["tc"]
+    assert db.account_id_of(tc) == 2 and db.is_tenant(tc)
+    own = {r[0] for r in tc.execute("SELECT name FROM main.sqlite_master WHERE type='table'")}
+    assert not own & db.PLATFORM_TABLES
+    assert tc.execute("SELECT account_id FROM campaigns").fetchone()[0] == 2     # never the owner's unlimited plan
+
+
+def test_customer_lists_and_ids_show_only_its_own_leads(client, world):  # noqa: F811
+    h = sign_in_as(client, 2)
+    leads = client.get("/api/v1/leads").get_json()["items"]
+    assert [l["company"] for l in leads] == ["Customer Lead Co"]
+    assert client.get(f"/api/v1/leads/{world['owner_lead'] + 4}").status_code == 404     # an owner-only id
+    found = client.get("/api/v1/search?q=Secret").get_json()["items"]
+    assert found == []
+    assert "Owner Secret" not in client.get("/api/v1/leads/export.csv").get_data(as_text=True)
+    assert client.get("/api/v1/overview").get_json()["metrics"]["total_leads"] == 1
+    r = client.patch(f"/api/v1/leads/{world['owner_lead'] + 4}", json={"company": "x"}, headers=h)
+    assert r.status_code == 404
+
+
+def test_customer_settings_never_show_owner_or_platform_values(client, world):  # noqa: F811
+    sign_in_as(client, 2)
+    s = client.get("/api/v1/settings").get_json()
+    names = {k["name"]: k for k in s["keys"]}
+    assert "ANTHROPIC_API_KEY" not in names and "GOOGLE_PLACES_API_KEY" not in names
+    assert names["SMTP_USER"]["value"] == "sales@customer.example"
+    assert "owner@cloudesk.example" not in str(s)
+    assert "hunter.maps.scraper.concurrency" not in {b["path"] for b in s["business"]}
+
+
+def test_customer_cannot_read_platform_lists_or_admin(client, world):  # noqa: F811
+    sign_in_as(client, 2)
+    assert client.get("/api/v1/waitlist").status_code == 403
+    assert client.get("/api/v1/admin/overview").status_code == 403
+
+
+def test_customer_clearing_a_setting_never_touches_the_process_environment(client, world):  # noqa: F811
+    h = sign_in_as(client, 2)
+    client.put("/api/v1/settings/keys", json={"clear": ["SMTP_USER", "ANTHROPIC_API_KEY"]}, headers=h)
+    assert os.environ.get("SMTP_USER") == "owner@cloudesk.example"
+
+
+def test_env_inside_a_customer_context_never_falls_back_to_the_owner(world):
+    assert env("SMTP_USER") == "owner@cloudesk.example"
+    with account_env(ss.account_values(world["tc"])):
+        assert env("SMTP_USER") == "sales@customer.example"
+        assert env("PUBLIC_BASE_URL") == ""          # not set for the customer: empty, not the owner's
+
+
+def test_jobs_are_per_account(client, world):  # noqa: F811
+    from salesagent.web import api
+    api._jobs["ownerjob"] = {"id": "ownerjob", "kind": "x", "label": "owner", "status": "done", "account": 1,
+                             "started_at": db.now(), "finished_at": None, "result": None, "error": None, "progress": ""}
+    sign_in_as(client, 2)
+    assert client.get("/api/v1/jobs").get_json()["items"] == []
+    assert client.get("/api/v1/jobs/ownerjob").status_code == 404
+
+
+def test_public_links_open_the_right_accounts_data(client, world):  # noqa: F811
+    tc = world["tc"]
+    tok = "tenant-report-token"
+    tc.execute("UPDATE leads SET audit_token=? WHERE id=?", (tok, world["tenant_lead"]))
+    db.register_token(tc, tok, "audit")
+    tc.commit()
+    page = client.get(f"/audit/{tok}").get_data(as_text=True)
+    assert "Customer Lead Co" in page and "Owner Secret" not in page
+    owner_tok = webapp.platform_conn().execute("SELECT audit_token FROM leads WHERE company='Owner Secret Co'").fetchone()[0]
+    assert "Owner Secret Co" in client.get(f"/audit/{owner_tok}").get_data(as_text=True)
+    assert client.get("/audit/not-a-token").status_code == 404
+
+
+def test_unsubscribe_links_carry_the_account_and_only_touch_it(client, world):  # noqa: F811
+    with account_env(ss.account_values(world["tc"])):
+        tok = optout.token(world["tenant_lead"])
+    assert tok.startswith("a2-")
+    assert optout.parse(tok) == (2, world["tenant_lead"])
+    assert optout.parse(tok.replace("a2-", "a3-"))[0] is None          # can't be moved to another account
+    client.post(f"/u/{tok}")
+    tc = db.connect_tenant(2, world["path"])
+    assert tc.execute("SELECT status FROM leads WHERE id=?", (world["tenant_lead"],)).fetchone()[0] == "unsubscribed"
+    owner_same_id = webapp.platform_conn().execute("SELECT status FROM leads WHERE id=?", (world["tenant_lead"],)).fetchone()[0]
+    assert owner_same_id != "unsubscribed"
+
+
+def test_cron_runs_each_account_with_its_own_database_and_settings(world):
+    seen = []
+
+    def fn(conn, cfg):
+        seen.append((db.account_id_of(conn), env("SMTP_USER"), conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0],
+                     cfg["offer"].get("company") or ""))
+        return "ok"
+    platform = webapp.platform_conn()
+    out = cli.run_accounts(platform, ss.config_for(platform, lambda: {"offer": {"company": "Cloudesk Work"}}), fn,
+                           load_config=lambda: {"offer": {"company": "Cloudesk Work"}})
+    assert out == {"owner": "ok", "account 2": "ok"}
+    assert seen[0][0] == 1 and seen[0][1] == "owner@cloudesk.example"
+    assert seen[1] == (2, "sales@customer.example", 1, "")       # own leads, own mailbox, never the owner's offer
+
+
+def test_suspended_accounts_do_not_run(world):
+    platform = webapp.platform_conn()
+    platform.execute("UPDATE accounts SET status='suspended' WHERE id=2")
+    platform.commit()
+    assert db.accounts_to_run(platform) == [1]
+
+
+def test_erase_reaches_every_account(world):
+    platform = webapp.platform_conn()
+    master.erase(platform, "buyer@custlead.example")
+    tc = db.connect_tenant(2, world["path"])
+    assert tc.execute("SELECT COUNT(*) FROM leads WHERE email='buyer@custlead.example'").fetchone()[0] == 0
+    assert master.is_erased(platform, "buyer@custlead.example")

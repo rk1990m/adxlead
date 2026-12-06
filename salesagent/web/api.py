@@ -118,19 +118,21 @@ def start_job(kind, label, fn):
     """Run fn(progress) in a thread. One job of each kind at a time."""
     with _jobs_lock:
         for j in _jobs.values():
-            if j["kind"] == kind and j["status"] == "running":
+            if j["kind"] == kind and j["status"] == "running" and j.get("account") == _app().current_account():
                 return None
         jid = uuid.uuid4().hex[:10]
-        job = {"id": jid, "kind": kind, "label": label, "status": "running", "progress": "",
+        job = {"id": jid, "kind": kind, "label": label, "status": "running", "progress": "", "account": _app().current_account(),
                "started_at": iso(now()), "finished_at": None, "result": None, "error": None}
         _jobs[jid] = job
 
     def progress(text):
         job["progress"] = str(text)[:200]
 
+    account = _app().current_account()
+
     def run():
         try:
-            job["result"] = fn(progress)
+            job["result"] = _app().run_as(account, fn, progress)
             job["status"] = "done"
         except Exception as exc:  # shown in the app; also logged as an event
             job["status"] = "failed"
@@ -149,14 +151,18 @@ def start_job(kind, label, fn):
 @bp.get("/jobs")
 @api_login_required
 def jobs_list():
-    items = sorted(_jobs.values(), key=lambda j: j["started_at"], reverse=True)[:30]
+    mine = [j for j in _jobs.values() if j.get("account") == _app().current_account()]
+    items = sorted(mine, key=lambda j: j["started_at"], reverse=True)[:30]
     return jsonify(items=items)
 
 
 @bp.get("/jobs/<jid>")
 @api_login_required
 def job_get(jid):
-    return jsonify(_jobs.get(jid) or abort(404))
+    job = _jobs.get(jid)
+    if not job or job.get("account") != _app().current_account():
+        abort(404)
+    return jsonify(job)
 
 
 # ------------------------------------------------------------------ auth
@@ -642,7 +648,7 @@ def leads_bulk():
     path = _app().app.config.get("DB_PATH")
 
     def work(progress):
-        c, conf, done = db.connect(path), cfg(), 0
+        c, conf, done = conn(), cfg(), 0
         for n, i in enumerate(ids, 1):
             lead = db.get_lead(c, i)
             if not lead:
@@ -691,7 +697,7 @@ def hunter_run():
     path = _app().app.config.get("DB_PATH")
 
     def work(progress):
-        c = db.connect(path)
+        c = conn()
         progress("Searching " + ", ".join(sources))
         added = hunter._run_one(c, conf, sources, camp["id"] if camp else None)
         out = {"new_leads": added}
@@ -775,7 +781,7 @@ def auditor_run():
     path = _app().app.config.get("DB_PATH")
 
     def work(progress):
-        c, conf, ids = db.connect(path), cfg(), []
+        c, conf, ids = conn(), cfg(), []
         for n, u in enumerate(urls, 1):
             url = net.normalize_url(u)
             dom = net.domain_of(url)
@@ -970,9 +976,9 @@ def run_now(what):
     from .. import cli
     path = _app().app.config.get("DB_PATH")
     if what == "work":
-        job = start_job("work", "Check inbox + send due emails", lambda p: cli.work(db.connect(path), cfg()))
+        job = start_job("work", "Check inbox + send due emails", lambda p: cli.work(conn(), cfg()))
     elif what == "find":
-        job = start_job("hunt", "Find + audit + qualify (all sources)", lambda p: cli.find_and_prepare(db.connect(path), cfg()))
+        job = start_job("hunt", "Find + audit + qualify (all sources)", lambda p: cli.find_and_prepare(conn(), cfg()))
     else:
         abort(404)
     if not job:
@@ -1308,7 +1314,8 @@ def _campaign_out(camp, with_stats=False):
                        "razorpay_key_id": pay.get("razorpay_key_id", ""), "razorpay_secret_set": bool(pay.get("razorpay_key_secret")),
                        "stripe_secret_set": bool(pay.get("stripe_secret")),
                        "stripe_webhook_set": bool(pay.get("stripe_webhook_secret")), "razorpay_webhook_set": bool(pay.get("razorpay_webhook_secret")),
-                       "webhook_urls": {p_: f"{env('PUBLIC_BASE_URL').rstrip('/')}/webhooks/{p_}/{camp['id']}" for p_ in ("stripe", "razorpay")},
+                       "webhook_urls": {p_: f"{env('PUBLIC_BASE_URL').rstrip('/')}/webhooks/{p_}/"
+                                        f"{'' if not db.is_tenant(conn()) else str(db.account_id_of(conn())) + '/'}{camp['id']}" for p_ in ("stripe", "razorpay")},
                        "effective": payments.settings_for(cfg(), camp)["provider"]}}
     if with_stats:
         one = lambda sql: c.execute(sql, (camp["id"],)).fetchone()[0]
@@ -1876,7 +1883,7 @@ def tool_spam():
 
 
 @bp.get("/waitlist")
-@api_login_required
+@admin_required
 def waitlist_list():
     return jsonify(items=rows(conn().execute(
         "SELECT id, email, name, company, website, sells, plan, created_at FROM waitlist ORDER BY id DESC LIMIT 500")))
@@ -1939,13 +1946,28 @@ def admin_overview():
     """Platform owner's view: AI, every account with its plan and usage, plans, and whether the jobs run."""
     c, conf = conn(), cfg()
     accounts = []
+    path = _app().app.config.get("DB_PATH")
     for a in c.execute("SELECT * FROM accounts ORDER BY id").fetchall():
         plan = plans.for_account(c, a["id"], conf)
-        use = plans.usage(c, a["id"])
+        if a["id"] == 1:
+            ac = c
+        elif db.tenant_path(a["id"], path).exists():
+            ac = db.connect_tenant(a["id"], path)
+        else:
+            ac = None                       # signed up, nothing created yet
+        try:
+            use = plans.usage(ac, a["id"]) if ac else {"campaigns": 0, "mailboxes": 0, "contacted_per_month": 0, "business_profiles": 0}
+            leads = ac.execute("SELECT COUNT(*) FROM leads").fetchone()[0] if ac else 0
+            boxes = ac.execute("SELECT COUNT(*) FROM mailboxes").fetchone()[0] if ac else 0
+        finally:
+            if ac is not None and ac is not c:
+                ac.close()
+        keys = a.keys()
         accounts.append({"id": a["id"], "name": a["name"], "plan": plan["name"], "plan_id": plan["id"], "created_at": a["created_at"],
-                         "usage": use, "limits": plan["limits"], "is_you": a["id"] == 1,
-                         "leads": c.execute("SELECT COUNT(*) FROM leads l JOIN campaigns k ON k.id=l.campaign_id WHERE k.account_id=?", (a["id"],)).fetchone()[0],
-                         "mailboxes": c.execute("SELECT COUNT(*) FROM mailboxes").fetchone()[0] if a["id"] == 1 else 0})
+                         "usage": use, "limits": plan["limits"], "is_you": a["id"] == 1, "leads": leads, "mailboxes": boxes,
+                         "status": a["status"] if "status" in keys else "active",
+                         "status_reason": a["status_reason"] if "status_reason" in keys else None,
+                         "domain": a["domain"] if "domain" in keys else None})
     order = llm.order()
     server = [env("SERVER_PUBLIC_IP")] if net.ip_allowed(env("SERVER_PUBLIC_IP") or "") else _ips(request.host.split(":")[0])
     return jsonify(
@@ -1971,18 +1993,31 @@ def link_dns():
                    found_ips=found, points=points if host else None)
 
 
+def _visible_env_fields():
+    """Owner: every setting. Customer account: only its own settings (never platform AI or data keys)."""
+    from ..config import ACCOUNT_ENV
+    tenant = db.is_tenant(conn())
+    return [f for f in ss.ENV_FIELDS if not tenant or f[0] in ACCOUNT_ENV]
+
+
+def _visible_config_fields():
+    platform_only = {"hunter.maps.scraper.concurrency"}
+    tenant = db.is_tenant(conn())
+    return [f for f in ss.CONFIG_FIELDS if not (tenant and f[0] in platform_only)]
+
+
 @bp.get("/settings")
 @api_login_required
 def settings_get():
     c, conf = conn(), cfg()
     keys = []
-    for name, label, help_, secret, group in ss.ENV_FIELDS:
-        saved = ss.get_env_value(c, name) or env(name)
+    for name, label, help_, secret, group in _visible_env_fields():
+        saved = ss.get_env_value(c, name) or (env(name) if not db.is_tenant(c) else "")
         keys.append({"name": name, "label": label, "help": help_, "secret": secret, "group": group,
                      "value": None if secret else saved, "is_set": bool(saved),
                      "masked": ss.masked(saved) if secret else None, "unreadable": ss.unreadable(c, name)})
     business = [{"path": p, "label": l, "help": h, "kind": k, "value": ss.config_value(conf, p)}
-                for p, l, h, k in ss.CONFIG_FIELDS]
+                for p, l, h, k in _visible_config_fields()]
     return jsonify(keys=keys, business=business, first_login=ss.FIRST_PASSWORD_FILE.exists(),
                    autopilot_paused=db.autopilot_paused(c))
 
@@ -1991,7 +2026,8 @@ def settings_get():
 @api_login_required
 def settings_keys():
     data, c, changed = body(), conn(), 0
-    for name, _l, _h, secret, _g in ss.ENV_FIELDS:
+    allowed = {f[0] for f in _visible_env_fields()}
+    for name, _l, _h, secret, _g in _visible_env_fields():
         if name not in data:
             continue
         val = str(data[name] or "").strip()
@@ -2004,10 +2040,11 @@ def settings_keys():
         ss.set_env_value(c, name, val)
         changed += 1
     for name in data.get("clear", []):
-        if name in ss.ENV_NAMES:
+        if name in allowed:
             ss.set_env_value(c, name, "")
-            import os
-            os.environ.pop(name, None)
+            if not db.is_tenant(c):          # a customer account never touches the process environment
+                import os
+                os.environ.pop(name, None)
             changed += 1
     return jsonify(ok=True, changed=changed)
 
@@ -2016,7 +2053,7 @@ def settings_keys():
 @api_login_required
 def settings_business():
     data, errors = body(), []
-    for path, label, _h, kind in ss.CONFIG_FIELDS:
+    for path, label, _h, kind in _visible_config_fields():
         if path not in data:
             continue
         v = data[path]

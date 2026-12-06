@@ -35,9 +35,15 @@ def _trial_from_master(conn, cfg, camp, r):
     h = cfg.get("hunter", {})
     pairs = [(n, c) for c in (h.get("maps", {}).get("cities") or []) for n in (h.get("maps", {}).get("niches") or [])]
     pairs += [(t, "") for t in (h.get("job_boards", {}).get("search_terms") or [])]
-    blocked = {row[0] for row in conn.execute(
-        f"SELECT l.company_id FROM leads l JOIN campaigns c ON c.id=l.campaign_id WHERE l.company_id IS NOT NULL "
-        f"AND (c.account_id=1 OR l.status IN ({','.join('?' * len(ACTIVE))}))", ACTIVE)}
+    marks = ",".join("?" * len(ACTIVE))
+    if db.is_tenant(conn):     # a customer database: the owner's leads live in the attached platform database
+        blocked = {row[0] for row in conn.execute("SELECT company_id FROM platform.leads WHERE company_id IS NOT NULL")}
+        blocked |= {row[0] for row in conn.execute(
+            f"SELECT company_id FROM leads WHERE company_id IS NOT NULL AND status IN ({marks})", ACTIVE)}
+    else:
+        blocked = {row[0] for row in conn.execute(
+            f"SELECT l.company_id FROM leads l JOIN campaigns c ON c.id=l.campaign_id WHERE l.company_id IS NOT NULL "
+            f"AND (c.account_id=1 OR l.status IN ({marks}))", ACTIVE)}
     n = 0
     for keyword, place in pairs:
         for co in master.companies_for(conn, keyword, place):

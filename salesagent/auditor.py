@@ -397,6 +397,7 @@ def audit_lead(conn, lead, cfg):
     update = {"status": "audited", "score": score, "email": emails[0] if emails else None}
     if not lead["audit_token"]:
         update["audit_token"] = secrets.token_urlsafe(9)
+        db.register_token(conn, update["audit_token"], "audit")
     db.update_lead(conn, lead["id"], **update)
     db.log_event(conn, lead["id"], "audited", f"score {score}, {len(issues)} issues, email: {update['email'] or 'none'}")
     return score

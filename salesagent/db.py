@@ -251,6 +251,43 @@ CREATE TABLE IF NOT EXISTS erased (           -- people who asked for their data
     email_hash TEXT PRIMARY KEY,               -- sha256 of the address only, so it is never stored or found again
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS users (            -- people who sign in (platform DB only); account 1 = the owner
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL,
+    email TEXT NOT NULL UNIQUE,                -- lower-case
+    name TEXT,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'owner',        -- owner (of the account) | member
+    email_verified_at TEXT,
+    terms_version TEXT,                        -- legal.json version accepted at sign-up
+    terms_accepted_at TEXT,
+    signup_ip TEXT,
+    last_login_at TEXT,
+    token_version INTEGER NOT NULL DEFAULT 0,  -- bumped on password change / sign out everywhere
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS auth_tokens (      -- email verification and password reset links (only a hash is stored)
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    purpose TEXT NOT NULL,                     -- verify | reset | invite
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS public_tokens (    -- which account a public link token belongs to (tenant databases)
+    token TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,                        -- audit | proposal
+    account_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS signup_log (       -- sign-up attempts, for rate limits and repeat-trial checks
+    id INTEGER PRIMARY KEY,
+    ip TEXT,
+    email TEXT,
+    domain TEXT,
+    outcome TEXT,                              -- created | blocked:<reason>
+    created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS ix_master_name ON master_companies(name_key);
 CREATE INDEX IF NOT EXISTS ix_master_kw ON master_keywords(keyword, location);
 CREATE INDEX IF NOT EXISTS ix_master_email_co ON master_emails(company_id);
@@ -281,6 +318,94 @@ def connect(path=None):
     return conn
 
 
+# Tables that exist only in the platform database (the owner's sales.db). Customer accounts each get their own
+# database file (data/accounts/<id>.db) with every other table; the platform database is ATTACHed to it, so
+# unqualified names like master_companies resolve there while leads, messages, settings... stay the account's own.
+PLATFORM_TABLES = {"master_companies", "master_keywords", "master_sources", "master_emails", "master_audits",
+                   "master_searches", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log"}
+
+
+def tenant_schema():
+    import re
+    out = []
+    for stmt in [x.strip() for x in re.split(r";\s*\n", SCHEMA) if x.strip()]:
+        m = re.search(r"CREATE (?:TABLE|INDEX|UNIQUE INDEX) IF NOT EXISTS (\w+)(?: ON (\w+))?", stmt)
+        table = m and (m.group(2) or m.group(1))
+        if table in PLATFORM_TABLES:
+            continue
+        out.append(re.sub(r"\s+REFERENCES master_companies\(id\)", "", stmt))
+    return ";\n".join(out) + ";\n"
+
+
+def tenant_path(account_id, platform_path=None):
+    return db_path(platform_path).parent / "accounts" / f"{int(account_id)}.db"
+
+
+def connect_tenant(account_id, platform_path=None):
+    """The database of a customer account (never account 1: the owner uses the platform database)."""
+    account_id = int(account_id)
+    if account_id == 1:
+        return connect(platform_path)
+    plat = db_path(platform_path)
+    path = tenant_path(account_id, platform_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), check_same_thread=False, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("ATTACH DATABASE ? AS platform", (str(plat),))
+    conn.executescript(tenant_schema())
+    for table, col, decl in TENANT_COLUMNS:
+        _add_column(conn, table, col, decl)
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('_account_id', ?)", (str(account_id),))
+    # every row that carries an account id is this account's, whatever the inserting code passed
+    for table in ("campaigns", "business_profiles"):
+        conn.execute(f"CREATE TRIGGER IF NOT EXISTS {table}_own_account AFTER INSERT ON {table} BEGIN "
+                     f"UPDATE {table} SET account_id = {account_id} WHERE rowid = NEW.rowid; END")
+    conn.execute(f"UPDATE campaigns SET account_id = {account_id} WHERE account_id != {account_id}")
+    conn.execute(f"UPDATE business_profiles SET account_id = {account_id} WHERE account_id != {account_id}")
+    conn.commit()
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+    return conn
+
+
+def platform_file(conn):
+    """Path of the platform database file seen from this connection (None for an in-memory database)."""
+    rows = {r["name"]: r["file"] for r in conn.execute("PRAGMA database_list")}
+    path = rows.get("platform") or rows.get("main")
+    return path or None
+
+
+def account_id_of(conn):
+    """1 for the platform (owner) database, else the customer account the database belongs to."""
+    try:
+        row = conn.execute("SELECT value FROM main.settings WHERE key='_account_id'").fetchone()
+    except sqlite3.OperationalError:
+        return 1
+    return int(row["value"]) if row else 1
+
+
+def is_tenant(conn):
+    return account_id_of(conn) != 1
+
+
+def register_token(conn, token, kind):
+    """Remember which account a public link token belongs to, so /audit, /proposal and /pay can find it."""
+    if token and is_tenant(conn):
+        conn.execute("INSERT OR REPLACE INTO platform.public_tokens (token, kind, account_id, created_at) VALUES (?,?,?,?)",
+                     (token, kind, account_id_of(conn), now()))
+
+
+def accounts_to_run(platform_conn):
+    """Account ids whose campaigns may run (owner first, then active customer accounts)."""
+    ids = [r["id"] for r in platform_conn.execute(
+        "SELECT id FROM accounts WHERE id != 1 AND COALESCE(status,'active')='active' ORDER BY id")]
+    return [1] + ids
+
+
 def db_path(path=None):
     path = path or env("SALESAGENT_DB") or "data/sales.db"
     p = Path(path)
@@ -305,8 +430,10 @@ def backup(path=None, keep=14, tag="daily"):
 
 
 def _add_column(conn, table, col, decl):
-    if col not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+    if not conn.execute("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+        return
+    if col not in {r[1] for r in conn.execute(f"PRAGMA main.table_info({table})")}:
+        conn.execute(f"ALTER TABLE main.{table} ADD COLUMN {col} {decl}")
 
 
 def _rebuild_leads(conn):
@@ -350,6 +477,19 @@ def _rebuild_suppression(conn):
     conn.commit()
 
 
+TENANT_COLUMNS = [
+    ("campaigns", "account_id", "INTEGER NOT NULL DEFAULT 1"), ("suppression", "allowed", "INTEGER NOT NULL DEFAULT 0"),
+    ("messages", "quality", "INTEGER"), ("campaigns", "profile_id", "INTEGER"), ("campaigns", "playbook", "TEXT"),
+    ("leads", "campaign_id", "INTEGER REFERENCES campaigns(id)"), ("leads", "mailbox_id", "INTEGER"),
+    ("leads", "company_id", "INTEGER"), ("messages", "mailbox_id", "INTEGER"),
+    ("campaigns", "mode", "TEXT NOT NULL DEFAULT 'settings'"), ("campaigns", "mailbox_ids", "TEXT NOT NULL DEFAULT '[]'"),
+    ("campaigns", "price_list", "TEXT NOT NULL DEFAULT '[]'"), ("campaigns", "currency", "TEXT NOT NULL DEFAULT 'USD'"),
+    ("campaigns", "payment", "TEXT NOT NULL DEFAULT '{}'"), ("deals", "payment_provider", "TEXT"),
+    ("deals", "payment_meta", "TEXT NOT NULL DEFAULT '{}'"), ("mailboxes", "health", "TEXT"), ("mailboxes", "pause_reason", "TEXT"),
+    ("mailboxes", "role", "TEXT DEFAULT 'cold'"), ("leads", "reply_mailbox_id", "INTEGER"),
+]
+
+
 def _migrate(conn):
     _rebuild_leads(conn)
     _rebuild_suppression(conn)
@@ -374,7 +514,11 @@ def _migrate(conn):
     _add_column(conn, "mailboxes", "pause_reason", "TEXT")      # set when paused automatically (bounces)
     _add_column(conn, "mailboxes", "role", "TEXT DEFAULT 'cold'")  # cold = sends cold emails; replies = hot leads only
     _add_column(conn, "leads", "reply_mailbox_id", "INTEGER")
-    _add_column(conn, "accounts", "trial_ends_at", "TEXT")      # plan 'trial': when it ends (plans.trial_ends)   # the hot leads mailbox that answers this lead (sticky)
+    _add_column(conn, "accounts", "trial_ends_at", "TEXT")
+    _add_column(conn, "accounts", "status", "TEXT NOT NULL DEFAULT 'active'")   # pending | active | suspended | banned
+    _add_column(conn, "accounts", "domain", "TEXT")             # business email domain (one trial per domain)
+    _add_column(conn, "accounts", "status_reason", "TEXT")
+    _add_column(conn, "accounts", "approved_at", "TEXT")      # plan 'trial': when it ends (plans.trial_ends)   # the hot leads mailbox that answers this lead (sticky)
     conn.execute("CREATE INDEX IF NOT EXISTS ix_messages_mailbox ON messages(mailbox_id, sent_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_leads_campaign ON leads(campaign_id, status)")
     conn.execute("CREATE INDEX IF NOT EXISTS ix_leads_domain ON leads(domain)")
@@ -506,7 +650,9 @@ def cancel_pending(conn, lead_id, kinds=("first", "followup", "nurture")):
 
 
 def account_of(conn, lead):
-    """The AdxLead account a lead belongs to (through its campaign)."""
+    """The AdxLead account a lead belongs to. A customer database belongs to one account, always."""
+    if is_tenant(conn):
+        return account_id_of(conn)
     if lead is not None and lead["campaign_id"]:
         row = conn.execute("SELECT account_id FROM campaigns WHERE id=?", (lead["campaign_id"],)).fetchone()
         if row:
@@ -514,9 +660,10 @@ def account_of(conn, lead):
     return 1
 
 
-def is_suppressed(conn, email, account_id=1):
+def is_suppressed(conn, email, account_id=None):
     """True if this account must not email the address: it unsubscribed from this account (or, for a shared
     inbox like info@, another shared inbox of the company did), or it bounced for anyone (master: invalid)."""
+    account_id = account_id or account_id_of(conn)
     if not email:
         return False
     email = email.lower()
@@ -535,7 +682,8 @@ def is_suppressed(conn, email, account_id=1):
                         (account_id, email)).fetchone() is not None
 
 
-def suppress(conn, email, reason, account_id=1, company_id=None, campaign_id=None):
+def suppress(conn, email, reason, account_id=None, company_id=None, campaign_id=None):
+    account_id = account_id or account_id_of(conn)
     if not email:
         return
     conn.execute("INSERT INTO suppression (account_id, email, company_id, campaign_id, reason, created_at) VALUES (?,?,?,?,?,?) "
@@ -544,8 +692,9 @@ def suppress(conn, email, reason, account_id=1, company_id=None, campaign_id=Non
     conn.commit()
 
 
-def allow(conn, email, account_id=1, reason="wrote back after opt-out"):
+def allow(conn, email, account_id=None, reason="wrote back after opt-out"):
     """One person at an opted-out company may be answered again (their own reply, newer than the opt-out)."""
+    account_id = account_id or account_id_of(conn)
     conn.execute("INSERT INTO suppression (account_id, email, reason, allowed, created_at) VALUES (?,?,?,1,?) "
                  "ON CONFLICT(account_id, email) DO UPDATE SET allowed=1, reason=excluded.reason",
                  (account_id, email.lower(), reason, now()))

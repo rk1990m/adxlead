@@ -68,22 +68,37 @@ def _key():
     return k.encode() if k else None
 
 
-def token(lead_id):
+def token(lead_id, account_id=None):
+    """Unsubscribe token. The owner's look like "<lead>.<sig>" (unchanged); a customer account's carry the
+    account too ("a<acct>-<lead>.<sig>") because each account has its own lead ids."""
+    from .config import current_account_id
     key = _key()
+    acct = int(account_id or current_account_id())
     if not key or not lead_id:
         return None
-    sig = hmac.new(key, PURPOSE + str(lead_id).encode(), hashlib.sha256).hexdigest()[:20]
-    return f"{lead_id}.{sig}"
+    ident = str(lead_id) if acct == 1 else f"a{acct}-{lead_id}"
+    sig = hmac.new(key, PURPOSE + ident.encode(), hashlib.sha256).hexdigest()[:20]
+    return f"{ident}.{sig}"
+
+
+def parse(tok):
+    """(account_id, lead_id) inside a valid token, else (None, None)."""
+    ident = str(tok).split(".", 1)[0]
+    try:
+        if ident.startswith("a") and "-" in ident:
+            acct, lid = (int(x) for x in ident[1:].split("-", 1))
+        else:
+            acct, lid = 1, int(ident)
+    except (ValueError, TypeError):
+        return None, None
+    good = token(lid, acct)
+    return (acct, lid) if good and hmac.compare_digest(good, str(tok)) else (None, None)
 
 
 def lead_id_from(tok):
-    """The lead id inside a valid token, else None."""
-    try:
-        lid = int(str(tok).split(".", 1)[0])
-    except (ValueError, TypeError):
-        return None
-    good = token(lid)
-    return lid if good and hmac.compare_digest(good, str(tok)) else None
+    """The lead id inside a valid owner token, else None (kept for older callers)."""
+    acct, lid = parse(tok)
+    return lid if acct == 1 else None
 
 
 def url(lead):

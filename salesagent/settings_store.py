@@ -110,12 +110,31 @@ def migrate_plaintext(conn):
 
 
 def apply_env(conn):
-    """Copy saved values into the process environment (they win over .env)."""
+    """Copy saved values into the process environment (they win over .env). Owner/platform database only:
+    a customer account's values are never put in the process environment (see config.account_env)."""
+    if db.is_tenant(conn):
+        return False
     for name in ENV_NAMES:
         v = get_env_value(conn, name)
         if v:
             os.environ[name] = v
     return True
+
+
+def account_values(conn):
+    """A customer account's own settings for config.account_env(); None for the owner (process environment)."""
+    from .config import ACCOUNT_ENV
+    if not db.is_tenant(conn):
+        return None
+    out = {name: get_env_value(conn, name) for name in ACCOUNT_ENV if name in ENV_NAMES}
+    out["__account__"] = str(db.account_id_of(conn))
+    return out
+
+
+def config_for(conn, owner_cfg_loader):
+    """The config a database's campaigns run with: the owner's config.yaml, or clean defaults for a customer."""
+    from .config import tenant_config
+    return apply_config(conn, tenant_config() if db.is_tenant(conn) else owner_cfg_loader())
 
 
 def masked(value):

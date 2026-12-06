@@ -61,6 +61,30 @@ def work(conn, cfg, send=True):
     return out
 
 
+def run_accounts(platform_conn, owner_cfg, fn, load_config=load_config):
+    """Run fn(conn, cfg) for the owner and then for each active customer account, each with its own database
+    and its own settings. One account failing never stops the others."""
+    from .config import account_env
+    results = {}
+    for acct in db.accounts_to_run(platform_conn):
+        try:
+            if acct == 1:
+                results["owner"] = fn(platform_conn, owner_cfg)
+                continue
+            tc = db.connect_tenant(acct, db.platform_file(platform_conn))
+            try:
+                with account_env(settings_store.account_values(tc)):
+                    tcfg = settings_store.config_for(tc, load_config)
+                    campaigns.ensure_default(tc, tcfg)
+                    results[f"account {acct}"] = fn(tc, tcfg)
+            finally:
+                tc.close()
+        except Exception as exc:
+            log.exception("account %s failed", acct)
+            results[f"account {acct}"] = f"failed: {exc}"
+    return results
+
+
 def stats(conn):
     counts = report.pipeline_counts(conn)
     counts["escalated_replies"] = conn.execute("SELECT COUNT(*) FROM messages WHERE status='escalated'").fetchone()[0]
@@ -132,6 +156,15 @@ def main(argv=None):
     campaigns.ensure_default(conn, cfg)
     mailboxes.ensure_main(conn)
     out = None
+    if args.cmd in ("find", "work"):          # every account: the owner, then each active customer account
+        with lock("find" if args.cmd == "find" else "send") as ok:
+            if not ok:
+                out = "already running"
+            else:
+                out = run_accounts(conn, cfg, (lambda c, f: find_and_prepare(c, f, args.source)) if args.cmd == "find" else work,
+                                   load_config=lambda: load_config(args.config))
+        print(json.dumps(out, indent=2, default=str) if not isinstance(out, str) else out)
+        return 0
     if args.cmd == "hunt":
         out = {"new_leads": hunter.run(conn, cfg, only=args.source, campaign_id=args.campaign)}
     elif args.cmd == "audit":

@@ -107,8 +107,10 @@ def create_proposal(conn, lead_id, roles, cfg, package=None, billing=None, notes
     dcfg = cfg.get("deals", {})
     q["valid_until"] = (datetime.now(timezone.utc) + timedelta(days=int(dcfg.get("proposal_valid_days", 14)))).date().isoformat()
     scope = write_scope(lead, notes, q, cfg)
+    tok = secrets.token_urlsafe(10)
     cur = conn.execute("INSERT INTO deals (lead_id, status, quote, scope, notes, token, created_at) VALUES (?,?,?,?,?,?,?)",
-                       (lead_id, "draft", json.dumps(q), scope, notes, secrets.token_urlsafe(10), db.now()))
+                       (lead_id, "draft", json.dumps(q), scope, notes, tok, db.now()))
+    db.register_token(conn, tok, "proposal")
     conn.commit()
     db.log_event(conn, lead_id, "proposal_created", f"${q['first_payment']} first payment")
     return cur.lastrowid

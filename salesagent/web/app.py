@@ -13,12 +13,12 @@ from collections import defaultdict, deque
 from datetime import date, timedelta
 from functools import wraps
 
-from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, has_request_context, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .. import campaigns, net, cli, db, deals, mailboxes, optout, webhooks, payments, pricing
 from .. import settings_store as ss
-from ..config import env, load_config
+from ..config import env, load_config, reset_account_env, set_account_env
 
 app = Flask(__name__)
 log = logging.getLogger(__name__)
@@ -68,11 +68,57 @@ def conn():
         path = app.config.get("DB_PATH")
         _local.c = first if path == ":memory:" else db.connect(path)
         _local.owner = first
-    return _local.c
+        _local.tenants = {}
+    acct = current_account()
+    if acct == 1:
+        return _local.c
+    tenants = _local.__dict__.setdefault("tenants", {})
+    if acct not in tenants:
+        tenants[acct] = db.connect_tenant(acct, app.config.get("DB_PATH"))
+    return tenants[acct]
+
+
+def platform_conn():
+    """The platform (owner) database: accounts, users, the shared business directory."""
+    acct = getattr(_local, "account", None)
+    _local.account = 1
+    try:
+        return conn()
+    finally:
+        _local.account = acct
+
+
+def current_account():
+    """The account this request or background job works for. Set only by sign-in (session) or by a job
+    started from that session. Anything else is the owner/platform."""
+    forced = getattr(_local, "account", None)
+    if forced:
+        return int(forced)
+    if has_request_context():
+        try:
+            return int(session.get("account_id") or 1)
+        except (TypeError, ValueError):
+            return 1
+    return 1
+
+
+def run_as(account_id, fn, *a, **kw):
+    """Run fn in this thread as an account (its database and its own settings)."""
+    prev = getattr(_local, "account", None)
+    _local.account = int(account_id)
+    try:
+        values = ss.account_values(conn())
+        token = set_account_env(values)
+        try:
+            return fn(*a, **kw)
+        finally:
+            reset_account_env(token)
+    finally:
+        _local.account = prev
 
 
 def _password_version():
-    h = db.get_setting(conn(), ss.PASSWORD_KEY) or ""
+    h = db.get_setting(platform_conn(), ss.PASSWORD_KEY) or ""
     return hashlib.sha256(h.encode()).hexdigest()[:16]
 
 
@@ -107,12 +153,21 @@ def _record_fail(*keys):
 
 
 def cfg():
-    return ss.apply_config(conn(), load_config())
+    return ss.config_for(conn(), load_config)
 
 
 @app.before_request
 def init_store():
     conn()
+    # a customer account's own settings answer env() for this request (never the owner's environment)
+    g.account_env_token = set_account_env(ss.account_values(conn()))
+
+
+@app.teardown_request
+def end_account_env(_exc=None):
+    token = g.pop("account_env_token", None)
+    if token is not None:
+        reset_account_env(token)
 
 
 def login_required(fn):
@@ -120,6 +175,8 @@ def login_required(fn):
     def wrapper(*a, **kw):
         if not session.get("user"):
             return redirect(url_for("login", next=request.path))
+        if int(session.get("account_id") or 1) != 1:     # the classic dashboard is the owner's only
+            return redirect("/")
         if session.get("pv") != _password_version():  # password changed -> other sessions end
             session.clear()
             return redirect(url_for("login", next=request.path))
@@ -546,7 +603,36 @@ def _count_view(table, col_id, token_col, token):
     return row
 
 
+def _token_account(token, kind):
+    """Which account a public link belongs to: the owner's database first, then the platform index."""
+    pc = platform_conn()
+    owner_sql = {"audit": "SELECT 1 FROM leads WHERE audit_token=?", "proposal": "SELECT 1 FROM deals WHERE token=?"}[kind]
+    if pc.execute(owner_sql, (token,)).fetchone():
+        return 1
+    row = pc.execute("SELECT account_id FROM public_tokens WHERE token=? AND kind=?", (token, kind)).fetchone()
+    return int(row["account_id"]) if row else None
+
+
+def as_link_account(kind):
+    """Public pages (no sign-in) run as the account that owns the link: its database and its own settings."""
+    def deco(fn):
+        @wraps(fn)
+        def wrapper(token, *a, **kw):
+            if kind == "unsubscribe":
+                acct, _lid = optout.parse(token)
+            else:
+                acct = _token_account(token, kind)
+            if not acct:
+                if kind == "unsubscribe":
+                    return render_template("unsubscribe.html", state="invalid", sender=None), 404
+                abort(404)
+            return run_as(acct, fn, token, *a, **kw)
+        return wrapper
+    return deco
+
+
 @app.route("/audit/<token>")
+@as_link_account("audit")
 def audit_page(token):
     row = _count_view("leads", "id", "audit_token", token)
     lcfg = campaigns.for_lead(conn(), cfg(), row)
@@ -555,9 +641,16 @@ def audit_page(token):
 
 
 @app.route("/webhooks/<provider>/<int:campaign_id>", methods=["POST"])
-def payment_webhook(provider, campaign_id):
+@app.route("/webhooks/<provider>/<int:account_id>/<int:campaign_id>", methods=["POST"])
+def payment_webhook(provider, campaign_id, account_id=1):
     body = request.get_data(cache=False)[:1_000_000]
-    status, msg = webhooks.receive(conn(), cfg(), provider, campaign_id, body, request.headers)
+    if account_id != 1 and not platform_conn().execute(
+            "SELECT 1 FROM accounts WHERE id=? AND id != 1", (account_id,)).fetchone():
+        return {"ok": False, "result": "unknown account"}, 404
+
+    def receive():
+        return webhooks.receive(conn(), cfg(), provider, campaign_id, body, request.headers)
+    status, msg = run_as(account_id, receive)
     return {"ok": status == 200, "result": msg}, status
 
 
@@ -578,11 +671,12 @@ def privacy_page():
 
 
 @app.route("/u/<token>", methods=["GET", "POST"])
+@as_link_account("unsubscribe")
 def unsubscribe_page(token):
     """Opt-out link from cold emails. GET shows a confirm button (mail scanners open links; they must not
     unsubscribe anyone); POST unsubscribes - also the RFC 8058 one-click POST from Gmail/Yahoo."""
     c = conn()
-    lid = optout.lead_id_from(token)
+    _acct, lid = optout.parse(token)
     lead = db.get_lead(c, lid) if lid else None
     if lead is None:
         return render_template("unsubscribe.html", state="invalid", sender=None), 404
@@ -597,10 +691,12 @@ def unsubscribe_page(token):
 
 
 @app.route("/proposal/<token>")
+@as_link_account("proposal")
 def proposal_page(token):
     draft = conn().execute("SELECT status FROM deals WHERE token=?", (token,)).fetchone()
-    if draft and draft["status"] == "draft" and not session.get("user"):
-        abort(404)          # not sent yet: only the owner can preview it
+    signed_in_here = bool(session.get("user")) and int(session.get("account_id") or 1) == current_account()
+    if draft and draft["status"] == "draft" and not signed_in_here:
+        abort(404)          # not sent yet: only its own account can preview it
     row = _count_view("deals", "id", "token", token)
     d = deals.get_deal(conn(), row["id"])
     lead = db.get_lead(conn(), d["lead_id"])
@@ -614,6 +710,7 @@ def proposal_page(token):
 
 
 @app.get("/pay/<token>")
+@as_link_account("proposal")
 def pay_page(token):
     """Opens a fresh Stripe Checkout for a sent proposal (sessions expire, this address doesn't)."""
     c = conn()

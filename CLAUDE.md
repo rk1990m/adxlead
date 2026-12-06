@@ -123,6 +123,23 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 - `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,
   pages fetched with `net.fetch_page`); AI target suggestions; price file parsing. Nothing is saved there.
 
+## Customer accounts (tenancy)
+- Owner = account 1 = the platform database (`data/sales.db`): owner's data plus platform-only tables
+  (`db.PLATFORM_TABLES`: master_*, accounts, users, auth_tokens, public_tokens, signup_log, erased, waitlist).
+- Every other account has its OWN database file `data/accounts/<id>.db` (`db.connect_tenant`), with the platform
+  database ATTACHed as `platform`: unqualified master_* names resolve there, everything else is the account's own.
+  `db.account_id_of(conn)` / `db.is_tenant(conn)`. Triggers force campaigns/business_profiles.account_id to the account.
+- Web: `web/app.py::conn()` returns the database of `current_account()` (session `account_id`, or the account a
+  background job / public link runs as via `run_as`). `platform_conn()` = owner/platform database.
+- Settings: `config.env()` answers `config.ACCOUNT_ENV` names (mailbox, link domain, payments, alerts, bulk email) from the
+  running account's own saved settings while `config.account_env(...)` is active; NEVER from the process environment for a
+  customer. Platform keys (AI, data) stay shared. `ss.apply_env` is owner-only. Customer base config = `config.tenant_config()`.
+- Public links: audit/proposal tokens are registered in `platform.public_tokens` (`db.register_token`); unsubscribe tokens
+  for customers are `a<acct>-<lead>.<sig>` (`optout.parse`); webhooks for customers `/webhooks/<p>/<acct>/<campaign>`.
+- Cron `find`/`work` run every active account (`cli.run_accounts`); suspended/banned/pending accounts don't run.
+  `master.erase` reaches every account database. Isolation tests: `tests/test_isolation.py` (add one for every new route).
+- Known gap: "one company, one cold sequence at a time" (`sequencer.busy_elsewhere`) is per account, not across accounts.
+
 ## Commands
 ```bash
 python -m salesagent find            # Hunter + Auditor + Qualifier (cron: daily, every active campaign)

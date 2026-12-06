@@ -87,14 +87,9 @@ def is_erased(conn, email):
     return bool(email) and conn.execute("SELECT 1 FROM erased WHERE email_hash=?", (_hash(email),)).fetchone() is not None
 
 
-def erase(conn, email):
-    """Right to erasure: delete everything about this person, in the master and in every account's leads.
-    Only a hash stays, so no search or import can add the address again. A lead with a paid deal keeps the
-    company and the invoice record but loses the person's details. Returns the number of leads changed."""
-    email = (email or "").strip().lower()
-    if "@" not in email:
-        return 0
-    try:      # also delete them from the user's Mailchimp / Brevo list
+def _erase_in(conn, email):
+    """Delete this person from one account database (its leads, messages, bulk list, opt-out list)."""
+    try:      # also delete them from that account's Mailchimp / Brevo list
         from . import bulk
         bulk.remove(conn, email, erase=True)
     except Exception:
@@ -111,8 +106,37 @@ def erase(conn, email):
                 conn.execute(f"DELETE FROM {t} WHERE lead_id=?", (lead["id"],))
             conn.execute("DELETE FROM leads WHERE id=?", (lead["id"],))
         n += 1
-    conn.execute("DELETE FROM master_emails WHERE email=?", (email,))
     conn.execute("DELETE FROM suppression WHERE email=?", (email,))
+    conn.commit()
+    return n
+
+
+def erase(conn, email):
+    """Right to erasure: delete everything about this person, in the master and in EVERY account's database.
+    Only a hash stays, so no search or import can add the address again. A lead with a paid deal keeps the
+    company and the invoice record but loses the person's details. Returns the number of leads changed."""
+    from .config import account_env
+    from . import db, settings_store
+    email = (email or "").strip().lower()
+    if "@" not in email:
+        return 0
+    n = _erase_in(conn, email)
+    here = db.account_id_of(conn)
+    plat = db.platform_file(conn)
+    if plat:                                  # the other databases: the owner's and every customer account's
+        ids = [r["id"] for r in conn.execute("SELECT id FROM accounts")]
+        for acct in ids:
+            if acct == here:
+                continue
+            if acct != 1 and not db.tenant_path(acct, plat).exists():
+                continue
+            other = db.connect(plat) if acct == 1 else db.connect_tenant(acct, plat)
+            try:
+                with account_env(settings_store.account_values(other)):
+                    n += _erase_in(other, email)
+            finally:
+                other.close()
+    conn.execute("DELETE FROM master_emails WHERE email=?", (email,))
     conn.execute("INSERT OR IGNORE INTO erased (email_hash, created_at) VALUES (?,?)", (_hash(email), _now()))
     conn.commit()
     return n

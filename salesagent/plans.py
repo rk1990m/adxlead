@@ -13,6 +13,8 @@ Prices: USD for the world (Stripe), INR for India (Razorpay) - Dec 2026, owner.
 """
 from datetime import datetime, timedelta, timezone
 
+from . import db
+
 UNLIMITED = None
 
 PLANS = [
@@ -70,7 +72,8 @@ def public_list(cfg=None):
              "featured": bool(p.get("featured"))} for p in all_plans(cfg)][:6]
 
 
-def for_account(conn, account_id=1, cfg=None):
+def for_account(conn, account_id=None, cfg=None):
+    account_id = account_id or db.account_id_of(conn)
     row = conn.execute("SELECT plan FROM accounts WHERE id=?", (account_id,)).fetchone()
     plan_id = row["plan"] if row else ("owner" if account_id == 1 else "starter")
     if plan_id == "owner":
@@ -85,7 +88,8 @@ def _month_start():
     return n.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
 
 
-def usage(conn, account_id=1):
+def usage(conn, account_id=None):
+    account_id = account_id or db.account_id_of(conn)
     camps = [r["id"] for r in conn.execute("SELECT id FROM campaigns WHERE account_id=?", (account_id,))]
     q = ",".join("?" * len(camps)) or "NULL"
     contacted = conn.execute(f"SELECT COUNT(DISTINCT m.lead_id) FROM messages m JOIN leads l ON l.id=m.lead_id "
@@ -96,8 +100,9 @@ def usage(conn, account_id=1):
             "contacted_per_month": contacted, "business_profiles": profiles}
 
 
-def check(conn, what, account_id=1, adding=1, cfg=None):
+def check(conn, what, account_id=None, adding=1, cfg=None):
     """Raise LimitReached if adding `adding` more of `what` goes over the plan."""
+    account_id = account_id or db.account_id_of(conn)
     plan = for_account(conn, account_id, cfg)
     limit = plan["limits"].get(what)
     if limit is UNLIMITED:
@@ -106,8 +111,9 @@ def check(conn, what, account_id=1, adding=1, cfg=None):
         raise LimitReached(what, limit, plan)
 
 
-def room(conn, what, account_id=1, cfg=None):
+def room(conn, what, account_id=None, cfg=None):
     """How many more are allowed (None = no limit)."""
+    account_id = account_id or db.account_id_of(conn)
     plan = for_account(conn, account_id, cfg)
     limit = plan["limits"].get(what)
     return None if limit is UNLIMITED else max(0, limit - usage(conn, account_id)[what])
@@ -123,9 +129,10 @@ def trial_ends(conn, account_id):
     return datetime.fromisoformat(row["created_at"]) + timedelta(days=TRIAL["rules"]["days"])
 
 
-def rules(conn, account_id=1, cfg=None):
+def rules(conn, account_id=None, cfg=None):
     """What this account's plan allows beyond the counted limits. Empty for paid plans and the owner.
     'expired' = the trial is over: nothing new is found or sent (replies still come in)."""
+    account_id = account_id or db.account_id_of(conn)
     plan = for_account(conn, account_id, cfg)
     r = dict(plan.get("rules") or {})
     if plan["id"] == "trial":
