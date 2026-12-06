@@ -1,22 +1,23 @@
 @import "tailwindcss";
-@import "@fontsource-variable/instrument-sans";
 @import "@fontsource-variable/sora";
 @import "@fontsource/spectral/400.css";
 
-/* AdxLead design tokens */
+/* AdxLead design tokens: one theme for the website, the app and the sign-in pages (owner's pick, Dec 2026):
+   light slate + lavender, Sora for the interface, Spectral for letters. "pine" is the accent name the app has always
+   used (links, selected items, positive states); it is lavender ink now. Solid buttons use slate (`post`). */
 @theme {
-  --font-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif;
-  --color-canvas: #f3f4f1;
+  --font-sans: "Sora Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-canvas: #f5f5fa;
   --color-surface: #ffffff;
-  --color-sunken: #eceee9;
-  --color-line: #e3e6e0;
-  --color-line-strong: #cfd3cb;
-  --color-ink: #14171c;
-  --color-muted: #5e6570;
-  --color-faint: #8b919a;
-  --color-pine: #126148;
-  --color-pine-deep: #0c4a37;
-  --color-pine-tint: #e5f1ec;
+  --color-sunken: #ededf4;
+  --color-line: #e3e3ec;
+  --color-line-strong: #cbcbd8;
+  --color-ink: #1d2430;
+  --color-muted: #5a6170;
+  --color-faint: #8a8f9c;
+  --color-pine: #5b44c4;
+  --color-pine-deep: #3f2f99;
+  --color-pine-tint: #eeeaff;
   --color-amber: #b45309;
   --color-amber-tint: #fdf1e3;
   --color-danger: #b42318;
@@ -57,7 +58,7 @@ body {
 @keyframes fade { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: none } }
 html { scroll-padding-top: 72px; }
 .skeleton {
-  background: linear-gradient(90deg, var(--color-sunken) 0, #f6f7f4 50%, var(--color-sunken) 100%);
+  background: linear-gradient(90deg, var(--color-sunken) 0, #f7f7fb 50%, var(--color-sunken) 100%);
   background-size: 800px 100%;
   animation: shimmer 1.4s infinite linear;
   border-radius: 4px;

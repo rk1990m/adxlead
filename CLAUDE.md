@@ -250,9 +250,11 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
 - Public website = route group `app/(site)` (layout with header/footer, `components/site/*`; copy in
   `components/site/content.ts`): home, features, solutions/[slug] (5 targets), pricing (USD + INR toggle, numbers
   from `/public/plans`), agencies, safety, security, help + help/[slug] guides, about, contact (early-access form),
-  terms, acceptable-use, cookies, refunds; sitemap.ts/robots.ts. Light theme (owner's pick): paper #f5f5fa, slate
-  `post` #2f3a4a (buttons, logo), lavender `lav` #b9a7ff (marks) and `lav-ink` #5b44c4 (links, stamps); Google Fonts
-  Sora (UI/headings) + Spectral (letters), self-hosted via fontsource. No AI-template tells:
+  terms, acceptable-use, cookies, refunds; sitemap.ts/robots.ts. ONE theme everywhere - website, app, sign-in pages and
+  the Flask public pages (owner's pick): paper #f5f5fa, slate `post` #2f3a4a (solid buttons, logo, sign-in panel), lavender
+  `lav` #b9a7ff (marks) and `lav-ink` #5b44c4 (links, stamps); in the app the token `pine` IS lavender ink (accent,
+  selected, positive). Google Fonts Sora (UI/headings) + Spectral (letters), self-hosted via fontsource; Flask pages load
+  copies from `salesagent/web/static/fonts` (OFL). Never bring back green or another font. No AI-template tells:
   no eyebrow caps, no gradients/glass, no fake logos/testimonials/numbers, no icon-card grids, no arrows in links.
   One animation moment (hero letter, CSS, reduced-motion safe). /privacy is the Flask page.
 - Free tools (`salesagent/tools.py`, pages `app/(site)/tools/*`, list in `components/site/tools-list.ts`): SPF/DKIM/DMARC

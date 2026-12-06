@@ -11,7 +11,7 @@ export function cx(...c: (string | false | null | undefined)[]) {
 // ------------------------------------------------------------------ Button
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 const VARIANTS: Record<Variant, string> = {
-  primary: "bg-pine text-white hover:bg-pine-deep border border-pine",
+  primary: "bg-post text-white hover:bg-post-deep border border-post",
   secondary: "bg-surface text-ink border border-line-strong hover:bg-sunken",
   ghost: "bg-transparent text-ink border border-transparent hover:bg-sunken",
   danger: "bg-surface text-danger border border-line-strong hover:bg-danger-tint",

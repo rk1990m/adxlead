@@ -13,7 +13,7 @@
   <p class="lede">{% if lead.contact_name %}Prepared for {{ lead.contact_name }}. {% endif %}We checked {{ lead.domain or 'your website' }} for speed, mobile experience, security and search basics. Here is what we found.</p>
 
   <div class="card score">
-    <div class="ring" style="--p:{{ health }};--c:{{ '#1f6f5c' if health >= 75 else ('#b54708' if health >= 50 else '#b42318') }}"><b>{{ health }}</b></div>
+    <div class="ring" style="--p:{{ health }};--c:{{ '#5b44c4' if health >= 75 else ('#b54708' if health >= 50 else '#b42318') }}"><b>{{ health }}</b></div>
     <div>
       <b>Website health score: {{ health }}/100</b>
       <p class="mut" style="margin:4px 0 0">{{ issues|length }} issue{{ '' if issues|length == 1 else 's' }} found{% if audit and audit.facts.load_seconds %} · homepage loaded in {{ audit.facts.load_seconds }}s{% endif %}{% if audit and audit.facts.platform %} · built on {{ audit.facts.platform }}{% endif %}</p>

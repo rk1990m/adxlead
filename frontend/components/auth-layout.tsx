@@ -2,8 +2,8 @@
 export function AuthLayout({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
   return (
     <main className="grid min-h-screen lg:grid-cols-[1fr_minmax(420px,520px)]">
-      <section className="hidden flex-col justify-between bg-pine-deep p-10 text-white lg:flex">
-        <a href="/" className="flex items-center gap-2 text-[15px] font-semibold"><span className="grid size-7 place-items-center rounded-[7px] bg-white text-pine-deep">A</span> AdxLead</a>
+      <section className="hidden flex-col justify-between bg-post p-10 text-white lg:flex">
+        <a href="/" className="flex items-center gap-2 text-[15px] font-semibold"><span className="grid size-7 place-items-center rounded-[7px] bg-white text-post">A</span> AdxLead</a>
         <div className="max-w-[460px]">
           <p className="text-[30px] font-semibold leading-[1.15] tracking-[-0.02em]">Find better leads. Automate your sales. Close more deals.</p>
           <ol className="mt-8 space-y-3 text-[14px] text-white/80">

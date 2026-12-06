@@ -1,4 +1,4 @@
-export function Logo({ className = "size-7", color = "var(--color-pine)" }: { className?: string; color?: string }) {
+export function Logo({ className = "size-7", color = "var(--color-post)" }: { className?: string; color?: string }) {
   return (
     <svg viewBox="0 0 28 28" className={`${className} shrink-0`} aria-hidden>
       <rect width="28" height="28" rx="7" fill={color} />
