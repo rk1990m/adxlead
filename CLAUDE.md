@@ -200,6 +200,12 @@ Slash commands in `.claude/commands/` wrap these. Subagents are in `.claude/agen
   https://hooks.slack.com/. Draft proposals are never public. Uploads are read with row caps.
 - Public address / links in a user's emails: always the user's own website, email or link domain - never suggest
   or show the app's own domain (adxlead.com) as their address, in help text, examples or advice.
+- Every uploaded file goes through the vault (`vault.receive(conn, file, purpose, user, notify.owner)`) before it is
+  read: allow-list per purpose (`vault.PURPOSES`: leads_csv = .csv 5 MB, price_list = .csv/.xlsx 2 MB), real content
+  checked (magic bytes; CSV plain text; XLSX without macros/embeds/ActiveX/external links/encryption/zip bombs), EICAR,
+  ClamAV when installed (`deploy/install-clamav.sh`), quarantine in data/vault/quarantine (random name, 0600, deleted
+  after), log in `vault_files`, refused hashes stay refused, malware alerts the owner. Never save or serve an upload
+  as a file. A new upload route needs a new purpose and a test in `tests/test_vault.py`.
 - Do not edit `.env` or print secrets. Do not run `send`/`work` against the real mailbox when testing; use tests.
 
 ## Pricing source of truth

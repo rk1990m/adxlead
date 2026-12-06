@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, ChevronDown, Circle, Globe, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { api } from "@/lib/api";
+import { fileProblem } from "@/lib/format";
 import type { BusinessProfile, Campaign, Mailbox, CampaignsResponse, PlaybookDraft, PriceItem, ProfileResponse } from "@/lib/campaigns";
 import { Badge, Button, Checkbox, Field, Input, Panel, PasswordInput, Select, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
@@ -364,11 +365,11 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
                 <h3 className="text-[13.5px] font-semibold">Price list</h3>
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="w-28"><Select aria-label="Currency" value={f.currency} onChange={set("currency")}>{data.currencies.map((c) => <option key={c}>{c}</option>)}</Select></div>
-                  <input ref={fileRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) upload.mutate(file); e.target.value = ""; }} />
+                  <input ref={fileRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (!file) return; const bad = fileProblem(file, [".xlsx", ".csv"], 2); if (bad) toast.error(bad); else upload.mutate(file); }} />
                   <Button type="button" size="sm" icon={<Upload className="size-3.5" />} loading={upload.isPending} onClick={() => fileRef.current?.click()}>Upload Excel or CSV</Button>
                 </div>
               </div>
-              <p className="mb-3 text-[12.5px] text-muted">Columns we understand: name, price, billing (one-time, hourly, weekly, monthly, yearly), description. Or fill it from your website above.</p>
+              <p className="mb-3 text-[12.5px] text-muted">Columns we understand: name, price, billing (one-time, hourly, weekly, monthly, yearly), description. Excel (.xlsx, no macros) or CSV, up to 2 MB; files are checked for viruses first. Or fill it from your website above.</p>
               <div className="overflow-x-auto rounded-[var(--radius-control)] border border-line">
                 <table className="w-full min-w-[640px] text-[13px]">
                   <thead className="bg-canvas text-[12px] text-muted"><tr>

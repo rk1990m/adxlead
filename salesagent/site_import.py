@@ -137,7 +137,7 @@ def parse_price_file(filename, data):
     """Excel (.xlsx) or CSV price list -> cleaned items. Columns are matched by name."""
     rows = []
     name = (filename or "").lower()
-    if name.endswith((".xlsx", ".xlsm")):
+    if name.endswith(".xlsx"):          # .xlsm (macros) is refused by the upload vault
         import io
         from openpyxl import load_workbook
         try:
@@ -155,7 +155,7 @@ def parse_price_file(filename, data):
             if any(v not in (None, "") for v in r):
                 rows.append(dict(zip(header, r)))
         wb.close()
-    elif name.endswith((".csv", ".txt")):
+    elif name.endswith(".csv"):
         import csv
         import io
         reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig", "replace")))

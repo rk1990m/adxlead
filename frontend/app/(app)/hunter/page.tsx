@@ -9,7 +9,7 @@ import { Briefcase, Building2, MapPin, Newspaper, Search, Star, Upload } from "l
 import { api } from "@/lib/api";
 import type { Job, Lead } from "@/lib/api";
 import { useJob, useMeta } from "@/lib/hooks";
-import { ago } from "@/lib/format";
+import { ago, fileProblem } from "@/lib/format";
 import { Button, Checkbox, EmptyState, Field, PageHeader, Panel, SkeletonRows, StatusBadge, Textarea, cx } from "@/components/ui";
 import { JobBar, LeadTable } from "@/components/shared";
 import { useToast } from "@/components/ui/feedback";
@@ -125,9 +125,9 @@ export default function HunterPage() {
 
         <div className="space-y-6">
           <Panel title="Import a CSV">
-            <p className="text-[13px] text-muted">Columns we understand: company, website, email, phone, contact name, city, country. Duplicates are skipped.{(camps.data?.items.length || 0) > 1 && chosen ? ` Rows join ${chosen.name}.` : ""}</p>
+            <p className="text-[13px] text-muted">Columns we understand: company, website, email, phone, contact name, city, country. Duplicates are skipped. CSV only, up to 5 MB; every file is checked for viruses before it's read.{(camps.data?.items.length || 0) > 1 && chosen ? ` Rows join ${chosen.name}.` : ""}</p>
             <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden"
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = ""; }} />
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; const bad = fileProblem(f, [".csv"], 5); if (bad) toast.error(bad); else upload.mutate(f); }} />
             <Button className="mt-3 w-full" icon={<Upload className="size-4" />} loading={upload.isPending} onClick={() => fileRef.current?.click()}>Choose CSV file</Button>
           </Panel>
           <Panel title="Search history" pad={false}>

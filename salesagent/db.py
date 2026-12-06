@@ -131,6 +131,19 @@ CREATE TABLE IF NOT EXISTS campaigns (   -- one per website/offer the owner sell
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS vault_files (     -- every uploaded file, checked in the quarantine vault (vault.py)
+    id INTEGER PRIMARY KEY,
+    purpose TEXT NOT NULL,                   -- leads_csv | price_list
+    name TEXT,                               -- the file name the user's computer gave (cleaned)
+    size INTEGER,
+    sha256 TEXT NOT NULL,
+    status TEXT NOT NULL,                    -- clean | rejected
+    reason TEXT,                             -- why it was refused (shown to the user)
+    scanner TEXT,                            -- built-in | built-in+clamav
+    user_name TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vault_sha ON vault_files(sha256);
 CREATE TABLE IF NOT EXISTS bulk_contacts (   -- people handed to the user's Mailchimp / Brevo list (bulk.py)
     id INTEGER PRIMARY KEY,
     account_id INTEGER NOT NULL DEFAULT 1,

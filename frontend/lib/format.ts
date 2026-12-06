@@ -86,3 +86,12 @@ export function safeHref(url: string | null | undefined) {
   const u = (url || "").trim();
   return /^(https?:\/\/|mailto:)/i.test(u) ? u : "#";
 }
+
+/** Quick check before uploading; the server's upload vault checks the real content and scans it again. */
+export function fileProblem(file: File, types: string[], maxMb: number): string | null {
+  const ext = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")).toLowerCase() : "";
+  if (!types.includes(ext)) return `Choose ${types.join(" or ")} file. Other file types aren't accepted.`;
+  if (file.size === 0) return "The file is empty.";
+  if (file.size > maxMb * 1024 * 1024) return `The file must be under ${maxMb} MB.`;
+  return null;
+}

@@ -20,6 +20,14 @@ unless it says otherwise.
 | 10 | Low | nginx rate-limited only the login endpoint, not sign-up, verify, resend, forgot and reset. | All of them share the strict login zone. | config |
 | 11 | Low | `.gitignore` did not cover keys, database files or other env files. | Added `*.pem`, `*.key`, `.master_key`, `*.db*`, `.env.*`. | n/a |
 
+## Added after the audit: upload vault
+
+Every uploaded file (leads CSV, price list) now waits in a quarantine folder and is checked before anything is
+read into the database: allowed types per upload, real content by magic bytes, no macros or embedded objects in
+Excel, zip-bomb limits, the EICAR test signature, and ClamAV when installed (`deploy/install-clamav.sh`). Refused
+files are deleted, their hash is remembered, and harmful ones alert the owner (`salesagent/vault.py`,
+`tests/test_vault.py`).
+
 ## Checked and fine
 
 - No real keys in the repository or its history (only placeholders such as `sk_live_...`).

@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import abuse, accounts, auditor, billing, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools
+from .. import abuse, accounts, auditor, billing, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -940,13 +940,14 @@ def _import_rows(text):
 def hunter_import():
     f = request.files.get("file")
     if not f:
-        return jsonify(error="no_file"), 400
-    data = f.read(5 * 1024 * 1024 + 1)
-    if len(data) > 5 * 1024 * 1024:
-        return jsonify(error="too_large", message="CSV must be under 5 MB."), 400
+        return jsonify(error="no_file", message="Choose a CSV file."), 400
     cid = _campaign_arg(request.form.get("campaign_id"))
     if cid is False:
         return jsonify(error="bad_campaign", message="That campaign doesn't exist."), 400
+    try:                                    # quarantine + scan first; nothing reaches the database before that
+        data, fname = vault.receive(conn(), f, "leads_csv", session.get("user"), notify.owner)
+    except vault.Rejected as exc:
+        return jsonify(error="file_refused", message=exc.message), 400
     added = dup = bad = 0
     for row in _import_rows(data.decode("utf-8-sig", "replace")):
         website = net.normalize_url(row["website"]) if row["website"] else None
@@ -960,7 +961,7 @@ def hunter_import():
         lid = db.add_lead(conn(), source="import", company=company, website=website, domain=domain,
                           email=(row["email"] or "").lower() or None, phone=row["phone"],
                           contact_name=row["contact_name"], city=row["city"], country=row["country"],
-                          signal=f"Imported from {f.filename}"[:200], campaign_id=cid)
+                          signal=f"Imported from {fname}"[:200], campaign_id=cid)
         if lid:
             added += 1
         else:
@@ -1824,11 +1825,12 @@ def campaign_parse_price_list():
     f = request.files.get("file")
     if not f:
         return jsonify(error="no_file", message="Choose a file."), 400
-    data = f.read(2 * 1024 * 1024 + 1)
-    if len(data) > 2 * 1024 * 1024:
-        return jsonify(error="too_large", message="The file must be under 2 MB."), 400
+    try:                                    # quarantine + scan first; nothing is read before that
+        data, fname = vault.receive(conn(), f, "price_list", session.get("user"), notify.owner)
+    except vault.Rejected as exc:
+        return jsonify(error="file_refused", message=exc.message), 400
     try:
-        return jsonify(items=site_import.parse_price_file(f.filename, data))
+        return jsonify(items=site_import.parse_price_file(fname, data))
     except site_import.ImportError_ as exc:
         return jsonify(error="bad_file", message=str(exc)), 400
 
