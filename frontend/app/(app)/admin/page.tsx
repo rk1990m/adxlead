@@ -13,7 +13,7 @@ import { BusinessForm, type BizField } from "@/components/settings-form";
 type Limits = { business_profiles: number | null; campaigns: number | null; mailboxes: number | null; contacted_per_month: number | null };  // null = no limit
 type Overview = {
   accounts: { id: number; name: string; plan: string; plan_id: string; created_at: string; is_you: boolean; leads: number; mailboxes: number;
-    status: "pending" | "active" | "suspended" | "banned"; status_reason: string | null; domain: string | null;
+    status: "pending" | "active" | "suspended" | "banned" | "closed"; status_reason: string | null; domain: string | null;
     usage: Partial<Record<keyof Limits, number>>; limits: Limits;
     health: { sent: number; bounce_rate: number; unsub_rate: number } | null }[];
   plans: { id: string; name: string; price_usd: number; for: string; limits: Limits; features?: string[] }[];
@@ -73,7 +73,7 @@ function PlanPicker({ id, value, plans }: { id: number; value: string; plans: { 
   );
 }
 
-const STATUS: Record<string, string> = { pending: "Waiting for approval", active: "Active", suspended: "Paused", banned: "Banned" };
+const STATUS: Record<string, string> = { pending: "Waiting for approval", active: "Active", suspended: "Paused", banned: "Banned", closed: "Closed by customer" };
 
 /** Approve a new sign-up, pause an account while you look into it, or ban it (no refund, domain can't sign up again). */
 function AccountActions({ id, name, status }: { id: number; name: string; status: string }) {
@@ -204,7 +204,7 @@ export default function AdminPage() {
                       <td className="num px-4 py-2.5">{a.usage.campaigns ?? 0} of {lim(a.limits.campaigns)}</td>
                       <td className="num px-4 py-2.5">{a.leads.toLocaleString()}</td>
                       <td className="px-4 py-2.5 text-muted">{a.created_at ? ago(a.created_at) : ""}</td>
-                      <td className="px-4 py-2.5 text-right">{!a.is_you && <AccountActions id={a.id} name={a.name} status={a.status} />}</td>
+                      <td className="px-4 py-2.5 text-right">{!a.is_you && a.status !== "closed" && <AccountActions id={a.id} name={a.name} status={a.status} />}</td>
                     </tr>
                   ))}
                 </tbody>

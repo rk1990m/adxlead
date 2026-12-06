@@ -44,6 +44,7 @@ export default function BillingPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Plan and billing" description="Plans renew every month until you cancel. Taxes are added where they apply." />
+      {me?.role === "member" && <p className="rounded-[var(--radius-control)] bg-sunken px-3 py-2.5 text-[13px] text-muted">Only the account owner can change or cancel the plan.</p>}
       <Panel>
         <dl className="grid gap-4 text-[14px] sm:grid-cols-3">
           <div><dt className="text-muted">Current plan</dt><dd className="mt-0.5 font-semibold">{b.plan.name}</dd></div>

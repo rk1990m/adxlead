@@ -158,6 +158,17 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   go through `platform_mail.send`: the platform mailbox (Admin group "AdxLead email", PLATFORM_SMTP_*), else the owner's
   main SMTP from the process environment - never a customer's mailbox. Tests collect them (`conftest.platform_outbox`).
   Tests: `tests/test_signup.py`.
+- Team (`team.py`, platform table `invites`, Settings tab "Team" `components/team-tab.tsx`, page `/invite`): the sign-up user
+  is the account's `owner` (users.role), invited people are `member`s. Seats per plan (`plans.*["seats"]`: trial 1, Starter 1,
+  Growth 3, Agency 10; waiting invites count). Invite = 7-day one-time link (SHA-256 stored) from the platform mailbox; 10 a
+  day per account, no disposable or already-registered addresses, account must be active. `/auth/invite` (info),
+  `/auth/accept-invite` (name, password, terms). `api.account_owner_required` (team, billing checkout/cancel, export,
+  close); `/auth/me` returns `role`. Removing a member deletes the login.
+- Customer data (`account_data.py`, Settings tab "Your data"): `GET /account/export` = ZIP of every table as CSV + account.json,
+  never secrets (encrypted values, password/secret/token/key columns, settings table, images), once per 10 min.
+  `POST /account/close {confirm, password}`: cancels the subscription, deletes users/invites/tokens, the account database
+  and its local backups, sets the account `closed` (no name/domain, domain can sign up again). `db.connect_tenant` raises
+  `db.AccountClosed` rather than recreating a closed account's database. Tests: `tests/test_team.py`.
 - Owner two-step sign-in (`twofa.py`, TOTP RFC 6238, Settings > Security for admins, `components/two-step.tsx`, QR drawn in
   the browser): secret encrypted in settings `owner_2fa`, replay guard on the time step, 10 recovery codes (SHA-256 only).
   When on, `/auth/login` answers `code_required` until a code comes; `/classic/login` refuses and sends to /login. Turning

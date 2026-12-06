@@ -287,6 +287,17 @@ CREATE TABLE IF NOT EXISTS users (            -- people who sign in (platform DB
     token_version INTEGER NOT NULL DEFAULT 0,  -- bumped on password change / sign out everywhere
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS invites (          -- a customer account's owner invites a team member (team.py)
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL,
+    email TEXT NOT NULL,                       -- lower-case
+    token_hash TEXT NOT NULL UNIQUE,           -- only a SHA-256 of the link's token
+    invited_by INTEGER,                        -- users.id
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    accepted_at TEXT,
+    cancelled_at TEXT
+);
 CREATE TABLE IF NOT EXISTS auth_tokens (      -- email verification and password reset links (only a hash is stored)
     token_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL,
@@ -353,7 +364,7 @@ def connect(path=None):
 # unqualified names like master_companies resolve there while leads, messages, settings... stay the account's own.
 PLATFORM_TABLES = {"master_companies", "master_keywords", "master_sources", "master_emails", "master_audits",
                    "master_searches", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log",
-                   "saas_events"}
+                   "saas_events", "invites"}
 
 
 def tenant_schema():
@@ -372,6 +383,10 @@ def tenant_path(account_id, platform_path=None):
     return db_path(platform_path).parent / "accounts" / f"{int(account_id)}.db"
 
 
+class AccountClosed(LookupError):
+    """The account was closed and its data deleted (or never existed)."""
+
+
 def connect_tenant(account_id, platform_path=None):
     """The database of a customer account (never account 1: the owner uses the platform database)."""
     account_id = int(account_id)
@@ -379,6 +394,11 @@ def connect_tenant(account_id, platform_path=None):
         return connect(platform_path)
     plat = db_path(platform_path)
     path = tenant_path(account_id, platform_path)
+    if not path.exists():           # never bring back the database of a closed (deleted) account
+        with sqlite3.connect(str(plat), timeout=30) as check:
+            row = check.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
+        if not row or row[0] == "closed":
+            raise AccountClosed(account_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), check_same_thread=False, timeout=30)
     conn.row_factory = sqlite3.Row

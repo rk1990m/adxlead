@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import abuse, accounts, platform_mail, twofa, auditor, billing, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
+from .. import abuse, account_data, accounts, platform_mail, team, twofa, auditor, billing, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -120,6 +120,27 @@ def admin_required(fn):
     return wrapper
 
 
+def user_role():
+    """owner for the platform owner and for the person who signed the account up; member for invited people."""
+    uid = session.get("uid")
+    if not uid:
+        return "owner"
+    row = _app().platform_conn().execute("SELECT role FROM users WHERE id=?", (int(uid),)).fetchone()
+    return row["role"] if row else "member"
+
+
+def account_owner_required(fn):
+    """Team, billing, data export and closing the account: only the account's owner, never invited members."""
+    @wraps(fn)
+    def wrapper(*a, **kw):
+        if not signed_in():
+            return jsonify(error="not_authenticated"), 401
+        if user_role() != "owner":
+            return jsonify(error="forbidden", message="Only the account owner can do this. Ask them to do it for you."), 403
+        return fn(*a, **kw)
+    return wrapper
+
+
 def rows(cur):
     return [dict(r) for r in cur]
 
@@ -204,7 +225,8 @@ def me():
                    autopilot_paused=db.autopilot_paused(conn()) if ok else None,
                    workspace={"name": name or cfg()["offer"].get("company") or "My workspace",
                               "kind": "customer" if session.get("uid") else "owner"} if ok else None,
-                   account_status=status, is_admin=is_admin() if ok else False, plan=_plan_info() if ok else None)
+                   account_status=status, is_admin=is_admin() if ok else False, plan=_plan_info() if ok else None,
+                   role=user_role() if ok else None)
 
 
 @bp.post("/auth/login")
@@ -352,7 +374,7 @@ def billing_get():
 
 
 @bp.post("/billing/checkout")
-@api_login_required
+@account_owner_required
 def billing_checkout():
     acct = int(session.get("account_id") or 1)
     d = body()
@@ -368,7 +390,7 @@ def billing_checkout():
 
 
 @bp.post("/billing/cancel")
-@api_login_required
+@account_owner_required
 def billing_cancel():
     if not body().get("confirm"):
         return jsonify(error="confirm", message="Confirm to cancel."), 400
@@ -2294,6 +2316,144 @@ def twofa_disable():
         return jsonify(error="bad_code", message="That code isn't right."), 400
     db.log_event(pc, None, "twofa_off", session.get("user"))
     return jsonify(twofa.status(pc))
+
+
+# ------------------------------------------------------------------ team members (customer accounts)
+def _customer_account():
+    acct = db.account_id_of(conn())
+    if acct == 1:
+        abort(404)                 # the platform owner signs in with DASHBOARD_USER; no team page there
+    return acct
+
+
+@bp.get("/team")
+@api_login_required
+def team_get():
+    acct = _customer_account()
+    out = team.summary(_app().platform_conn(), acct, cfg())
+    out["can_manage"] = user_role() == "owner"
+    out["you"] = session.get("uid")
+    return jsonify(out)
+
+
+@bp.post("/team/invite")
+@account_owner_required
+def team_invite():
+    acct = _customer_account()
+    pc = _app().platform_conn()
+    email = str(body().get("email") or "")
+    try:
+        raw = team.invite(pc, acct, email, session.get("uid"), cfg())
+    except team.TeamError as exc:
+        return jsonify(error=exc.reason, message=exc.message), 429 if exc.reason == "rate_limited" else 400
+    me = pc.execute("SELECT name FROM users WHERE id=?", (session.get("uid"),)).fetchone()
+    name = pc.execute("SELECT name FROM accounts WHERE id=?", (acct,)).fetchone()["name"]
+    try:
+        team.send_invite(email.strip().lower(), name, me["name"] if me else None, _app_url(f"/invite?token={raw}"))
+    except Exception as exc:
+        log.warning("invite email failed: %s", exc)
+    return jsonify(team.summary(pc, acct, cfg()))
+
+
+@bp.post("/team/invites/<int:iid>/resend")
+@account_owner_required
+def team_resend(iid):
+    acct = _customer_account()
+    pc = _app().platform_conn()
+    try:
+        email, raw = team.resend(pc, acct, iid)
+    except team.TeamError as exc:
+        return jsonify(error=exc.reason, message=exc.message), 400
+    me = pc.execute("SELECT name FROM users WHERE id=?", (session.get("uid"),)).fetchone()
+    name = pc.execute("SELECT name FROM accounts WHERE id=?", (acct,)).fetchone()["name"]
+    try:
+        team.send_invite(email, name, me["name"] if me else None, _app_url(f"/invite?token={raw}"))
+    except Exception as exc:
+        log.warning("invite email failed: %s", exc)
+    return jsonify(team.summary(pc, acct, cfg()))
+
+
+@bp.delete("/team/invites/<int:iid>")
+@account_owner_required
+def team_cancel(iid):
+    acct = _customer_account()
+    team.cancel(_app().platform_conn(), acct, iid)
+    return jsonify(team.summary(_app().platform_conn(), acct, cfg()))
+
+
+@bp.delete("/team/members/<int:uid>")
+@account_owner_required
+def team_remove(uid):
+    acct = _customer_account()
+    try:
+        team.remove(_app().platform_conn(), acct, uid)
+    except team.TeamError as exc:
+        return jsonify(error=exc.reason, message=exc.message), 400
+    return jsonify(team.summary(_app().platform_conn(), acct, cfg()))
+
+
+@bp.get("/auth/invite")
+def auth_invite_info():
+    """What an invite link is for (account name and email), so the page can show it. Nothing when it's not valid."""
+    row = team.lookup(_app().platform_conn(), str(request.args.get("token") or "")[:200])
+    if not row:
+        return jsonify(error="bad_token", message="This invite has expired, was cancelled or was already used. Ask the person who invited you to send a new one."), 400
+    return jsonify(email=row["email"], account=row["account_name"])
+
+
+@bp.post("/auth/accept-invite")
+def auth_accept_invite():
+    if session.get("user"):
+        return jsonify(error="signed_in", message="Log out first, then open the invite link again."), 400
+    data = body()
+    pc = _app().platform_conn()
+    try:
+        team.accept(pc, str(data.get("token") or "")[:200], data.get("name"), data.get("password"), data.get("accept_terms") is True, _client_ip())
+    except team.TeamError as exc:
+        return jsonify(error=exc.reason, message=exc.message), 400
+    return jsonify(ok=True)
+
+
+# ------------------------------------------------------------------ the customer's own data: export, close
+@bp.get("/account/export")
+@account_owner_required
+def account_export():
+    acct = _customer_account()
+    c = conn()
+    last = db.get_setting(c, "last_export_at")
+    if last and (datetime.now(timezone.utc) - datetime.fromisoformat(last)).total_seconds() < 600:
+        return jsonify(error="rate_limited", message="You exported a few minutes ago. Try again in 10 minutes."), 429
+    data = account_data.export_zip(c, _app().platform_conn(), acct)
+    db.set_setting(c, "last_export_at", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    resp = Response(data, mimetype="application/zip")
+    resp.headers["Content-Disposition"] = f'attachment; filename="adxlead-data-{datetime.now(timezone.utc).date()}.zip"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@bp.post("/account/close")
+@account_owner_required
+def account_close():
+    acct = _customer_account()
+    data = body()
+    if data.get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm that you want to close the account and delete its data."), 400
+    pc = _app().platform_conn()
+    user = pc.execute("SELECT email, password_hash FROM users WHERE id=?", (session.get("uid"),)).fetchone()
+    from werkzeug.security import check_password_hash
+    if not user or not check_password_hash(user["password_hash"], str(data.get("password") or "")):
+        return jsonify(error="bad_password", message="Wrong password."), 400
+    w = _app()
+    tenants = getattr(w._local, "tenants", {})
+    old = tenants.pop(acct, None)
+    if old is not None:
+        old.close()
+    result = account_data.close(pc, acct, user["email"])
+    notify.owner(f"Account #{acct} closed by its owner", f"{user['email']} closed the account and its data was deleted. "
+                 + ("Their subscription was cancelled." if result["subscription_cancelled"] else
+                    "Check the payment provider: the subscription could not be cancelled automatically." if result["had_subscription"] else ""))
+    session.clear()
+    return jsonify(ok=True, **result)
 
 
 @bp.post("/admin/customers-paused")

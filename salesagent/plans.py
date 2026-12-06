@@ -19,25 +19,25 @@ UNLIMITED = None
 
 PLANS = [
     {"id": "starter", "name": "Starter", "price_usd": 49, "price_inr": 1999, "for": "One person finding their first clients",
-     "limits": {"business_profiles": 1, "campaigns": 1, "mailboxes": 1, "contacted_per_month": 500},
+     "limits": {"business_profiles": 1, "campaigns": 1, "mailboxes": 1, "contacted_per_month": 500}, "seats": 1,
      "features": ["500 new leads contacted a month", "1 campaign, 1 sending mailbox",
                   "AI builds your playbook from your website", "Leads checked, emails written and checked by AI",
                   "Replies sorted, booking link sent", "Proposals with your prices"]},
     {"id": "growth", "name": "Growth", "price_usd": 149, "price_inr": 5999, "for": "A small team that wants a steady pipeline", "featured": True,
-     "limits": {"business_profiles": 1, "campaigns": 3, "mailboxes": 3, "contacted_per_month": 1500},
-     "features": ["1,500 new leads contacted a month", "3 campaigns, 3 sending mailboxes",
+     "limits": {"business_profiles": 1, "campaigns": 3, "mailboxes": 3, "contacted_per_month": 1500}, "seats": 3,
+     "features": ["1,500 new leads contacted a month", "3 campaigns, 3 sending mailboxes", "3 team members",
                   "Learns from your customer list", "Gets better from your replies (A/B tests)",
                   "Payment links and subscriptions (Stripe, Razorpay)", "Everything in Starter"]},
     {"id": "agency", "name": "Agency", "price_usd": 399, "price_inr": 16999, "for": "Agencies finding clients for several businesses",
-     "limits": {"business_profiles": 10, "campaigns": 20, "mailboxes": 10, "contacted_per_month": 5000},
+     "limits": {"business_profiles": 10, "campaigns": 20, "mailboxes": 10, "contacted_per_month": 5000}, "seats": 10,
      "features": ["5,000 new leads contacted a month", "Up to 10 businesses (one per client), 20 campaigns",
-                  "10 sending mailboxes", "Team members", "Reports under your own name", "Everything in Growth"]},
+                  "10 sending mailboxes", "10 team members", "Reports under your own name", "Everything in Growth"]},
 ]
 # Free trial: shows the product without AI costs or abuse risk. Only leads the master database already has (no
 # new searches), never the owner's leads or companies another account is talking to. The first 30 cold emails are
 # written by AI and go out automatically; after that emails use the plain template and each one waits for approval.
 # Replies are never answered automatically. One AI campaign draft. Bulk email off. Not shown on the pricing page.
-TRIAL = {"id": "trial", "name": "Trial", "price_usd": 0, "price_inr": 0, "public": False, "for": "14 days to try AdxLead, free",
+TRIAL = {"id": "trial", "name": "Trial", "price_usd": 0, "price_inr": 0, "public": False, "seats": 1, "for": "14 days to try AdxLead, free",
          "limits": {"business_profiles": 1, "campaigns": 1, "mailboxes": 1, "contacted_per_month": 100},
          "rules": {"days": 14, "leads": 100, "ai_emails": 30, "auto_send": 30, "ai_drafts": 1, "proposals": 2,
                    "search": False, "ai_qualify": False, "ai_replies": False, "bulk": False, "keep_days": 30},

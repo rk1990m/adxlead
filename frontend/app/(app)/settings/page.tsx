@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { Badge, Button, ErrorState, Field, Input, PageHeader, Panel, PasswordInput, SkeletonRows, Switch, Tabs, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { TwoStepPanel } from "@/components/two-step";
+import { DataTab, TeamTab } from "@/components/team-tab";
 import { useAuth } from "@/components/providers";
 import { IntegrationGroup, type KeyField } from "@/components/integration-group";
 import Link from "next/link";
@@ -20,6 +21,8 @@ const TABS = [
   { id: "integrations", label: "Integrations" },
   { id: "bulk", label: "Bulk email" },
   { id: "security", label: "Security" },
+  { id: "team", label: "Team", customers: true },
+  { id: "data", label: "Your data", customers: true },
 ];
 const BIZ_TAB: Record<string, string[]> = {
   general: ["offer.sender_name", "offer.sender_title", "offer.postal_address", "offer.booking_link", "offer.call_to_action", "offer.banned_phrases", "deals.max_extra_discount"],
@@ -67,13 +70,14 @@ function SecurityTab({ first }: { first: boolean }) {
 function SettingsInner() {
   const params = useSearchParams();
   const router = useRouter();
-  const tab = TABS.some((t) => t.id === params.get("tab")) ? params.get("tab")! : "general";
+  const { me } = useAuth();
+  const tabs = TABS.filter((t) => !("customers" in t) || (me?.workspace?.kind === "customer"));
+  const tab = tabs.some((t) => t.id === params.get("tab")) ? params.get("tab")! : "general";
   useEffect(() => {    // old tabs moved: mailboxes to Mailboxes, lead targets to each campaign, sending to Mailboxes and the top bar
     const old = params.get("tab");
     if (old === "mailboxes" || old === "sending") router.replace("/mailboxes");
     else if (old === "hunter") router.replace("/campaigns");
   }, [params, router]);
-  const { me } = useAuth();
   const first = params.get("first") === "1";
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["settings"], queryFn: () => api.get<SettingsData>("/settings") });
   const groups = useMemo(() => {
@@ -90,10 +94,12 @@ function SettingsInner() {
   return (
     <>
       <PageHeader title="Settings" description="Your business details, connections and login. Lead targets are set in each campaign; email accounts in Mailboxes." />
-      <Tabs value={tab} onChange={(id) => router.replace(`/settings?tab=${id}`)} tabs={TABS} />
+      <Tabs value={tab} onChange={(id) => router.replace(`/settings?tab=${id}`)} tabs={tabs.map(({ id, label }) => ({ id, label }))} />
       <div className="mt-5">
         {error ? <ErrorState error={error} retry={refetch} /> : isLoading || !data ? <SkeletonRows rows={8} /> : (
           tab === "security" ? <SecurityTab first={first || data.first_login} />
+          : tab === "team" ? <TeamTab />
+          : tab === "data" ? <DataTab canManage={me?.role === "owner"} />
           : tab === "bulk" ? <BulkEmailTab keys={data.keys.filter((k) => k.group === "Bulk email")} />
           : tab === "integrations" ? (
             <div className="space-y-4">
