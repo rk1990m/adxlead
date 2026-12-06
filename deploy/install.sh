@@ -2,6 +2,7 @@
 # One-time setup on an Ubuntu 22.04+ VPS. Run from the project folder:  sudo bash deploy/install.sh
 set -euo pipefail
 APP=/opt/cloudesk-sales-agent
+SRC="$(pwd)"
 
 apt-get update -y
 apt-get install -y python3 python3-venv sqlite3
@@ -44,6 +45,9 @@ docker pull gosom/google-maps-scraper
 cp deploy/salesagent-dashboard.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now salesagent-dashboard
+
+# Build the app pages (without this "/" falls back to the classic dashboard) - same step as every update
+bash "$SRC/deploy/update.sh" || echo "App build failed - run: cd $SRC && sudo bash deploy/update.sh" >&2
 
 for i in $(seq 1 15); do curl -s -o /dev/null http://127.0.0.1:43140/api/v1/auth/me && break; sleep 1; done
 echo
