@@ -99,6 +99,14 @@ AdxLead does not send bulk newsletters and does not sell email lists.
 
 ## 9. Campaign extras
 
+- Doing it by hand: on Campaigns, "Find leads" asks how many (paid plans up to 1,000 a press, the trial up to its 100
+  leads), searches the database, Google Maps and job boards, checks each website and email, and leaves out leads that
+  don't fit. More business types and cities find more. "Start sending" approves every waiting email; then each mailbox
+  sends one email every few minutes (campaign, Sending step: "Minutes between emails", default 3, and "When cold emails go":
+  the lead's morning or working day), up to its daily limit. More mailboxes = more emails a day. Mailchimp or Brevo are
+  never used for cold email. Replies written in the Inbox go out at once.
+- Booking page needs the customer's own link address (Settings, Integrations, Website). Without it, interested people are
+  asked for a time by email.
 - Email formats (campaign, Sending step, "Email formats"): the customer writes or gets AI drafts of up to 5 formats
   for each email (first, follow-ups, last, nurture) with fill-ins like {first_name}, {company} and {signal} (why we write now,
   e.g. "you're hiring a React Developer"; the line is left out when a lead has none), and approves them once.

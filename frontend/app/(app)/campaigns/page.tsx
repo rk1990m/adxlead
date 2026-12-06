@@ -8,6 +8,7 @@ import { STATUS_TEXT } from "@/lib/campaigns";
 import { SOURCE_LABEL, money, number } from "@/lib/format";
 import { Badge, Button, ErrorState, SkeletonRows } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
+import { FindLeads, StartSending } from "@/components/campaign-run";
 
 const STATUS_TONE: Record<string, string> = {
   draft: "bg-sunken text-muted", active: "bg-pine-tint text-pine", paused: "bg-amber-tint text-amber", stopped: "bg-danger-tint text-danger",
@@ -73,7 +74,9 @@ export default function CampaignsPage() {
                     </p>
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    {c.status !== "active" && <Button size="sm" variant="primary" icon={<Play className="size-3.5" />} loading={busy && status.variables?.status === "active"} onClick={() => act(c, "active")}>{c.status === "draft" ? "Start" : "Resume"}</Button>}
+                    {c.status !== "stopped" && <FindLeads campaignId={c.id} name={c.name} />}
+                    {c.status !== "stopped" && <StartSending campaignId={c.id} name={c.name} />}
+                    {(c.status === "paused" || c.status === "stopped") && <Button size="sm" icon={<Play className="size-3.5" />} loading={busy && status.variables?.status === "active"} onClick={() => act(c, "active")}>{c.status === "stopped" ? "Start again" : "Resume"}</Button>}
                     {c.status === "active" && <Button size="sm" icon={<Pause className="size-3.5" />} loading={busy && status.variables?.status === "paused"} onClick={() => act(c, "paused")}>Pause</Button>}
                     {(c.status === "active" || c.status === "paused") && <Button size="sm" icon={<Square className="size-3.5" />} loading={busy && status.variables?.status === "stopped"} onClick={() => act(c, "stopped")}>Stop</Button>}
                     <Link href={`/campaigns/results?id=${c.id}`}><Button size="sm" variant="ghost">Results</Button></Link>

@@ -105,7 +105,8 @@ sending:
   window_start: "09:00"     # prospect's local time
   window_end: "11:30"
   weekdays_only: true
-  min_seconds_between: 60
+  min_seconds_between: 10  # pause between two emails in one run (different mailboxes)
+  gap_minutes: 3            # minutes between two cold emails from one mailbox (campaigns can change it)
   timezones:                # default time zone per country
     US: America/Chicago
     GB: Europe/London

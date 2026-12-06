@@ -19,10 +19,10 @@ export function EmailCard({ m, showLead = false, invalidate = [] }: { m: Message
   const [body, setBody] = useState(m.body || "");
   const pending = ["draft", "escalated", "approved"].includes(m.status);
   const act = useMutation({
-    mutationFn: (action: string) => api.post(`/messages/${m.id}`, { action, subject, body }),
-    onSuccess: (_r, action) => {
+    mutationFn: (action: string) => api.post<{ sent?: boolean }>(`/messages/${m.id}`, { action, subject, body }),
+    onSuccess: (r, action) => {
       setEditing(false);
-      toast.success(action === "approve" ? (m.kind === "reply" ? "Reply approved. It goes out on the next run." : "Approved. It will be sent in the prospect's morning.")
+      toast.success(action === "approve" ? (m.kind === "reply" ? (r.sent ? "Reply sent." : "Reply approved. Couldn't send right now, so it goes out on the next run.") : "Approved. It goes out in the campaign's sending time.")
         : action === "skip" ? "Email won't be sent." : "Changes saved.");
       [["today"], ["inbox"], ["campaign"], ["lead", String(m.lead_id)], ["nav-counts"], ["notifications"], ...invalidate].forEach((k) => qc.invalidateQueries({ queryKey: k }));
     },

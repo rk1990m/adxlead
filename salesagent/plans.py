@@ -161,6 +161,22 @@ def leads_total(conn, account_id):
                         (account_id,)).fetchone()[0]
 
 
+FIND_PER_CLICK = 1000        # most new leads one press of a campaign's Find leads button may add (paid plans)
+FIND_PER_CLICK_OWNER = 2000
+
+
+def find_cap(conn, account_id, cfg=None):
+    """How many new leads one Find leads press may add for this account: the trial's leads left, else the plan's
+    per-press limit. 0 = nothing (trial used up or plan expired)."""
+    plan = for_account(conn, account_id, cfg)
+    r = rules(conn, account_id, cfg)
+    if r.get("expired"):
+        return 0
+    if plan["id"] == "trial":
+        return max(0, int(r.get("leads", 100)) - leads_total(conn, account_id))
+    return FIND_PER_CLICK_OWNER if plan["id"] == "owner" else FIND_PER_CLICK
+
+
 class NotInPlan(Exception):
     """A clear, user-facing reason this plan doesn't include the action."""
 

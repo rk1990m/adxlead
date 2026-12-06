@@ -67,7 +67,7 @@ export function InterestPanel({ value, onChange, bookingLink, onBookingLink, eff
       {mode === "booking" && allowed("booking") && (
         <div className="mt-4 space-y-4">
           {opts.data && !opts.data.link_domain && <p className="rounded-[var(--radius-control)] bg-amber-tint px-3 py-2 text-[13px] text-amber">
-            Set your link address first (Settings, Integrations, Website). The booking page opens on it.</p>}
+            The booking page needs your own link address (Settings, Integrations, Website), for example link.yourbusiness.com. Until it is set, interested people are asked for a time by email instead.</p>}
           <div>
             <p className="mb-1.5 text-[13px] font-medium">Days people can book</p>
             <div className="flex flex-wrap gap-3">{DAYS.map((d, i) => (

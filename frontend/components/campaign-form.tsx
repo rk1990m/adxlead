@@ -28,7 +28,7 @@ type Form = {
   provider: string; link_url: string; instructions: string; razorpay_key_id: string; razorpay_key_secret: string; stripe_secret: string; stripe_webhook_secret: string; razorpay_webhook_secret: string;
   markets: string; niches: string; cities: string; search_terms: string; countries: string; hiring_keywords: string; funding: boolean; agency_reviews: boolean;
   ideal_customer: string; min_score: string; d1: string; d2: string; d3: string;
-  mailbox_ids: number[]; from_name: string; checks: string[]; reply_mailbox_ids: number[];
+  mailbox_ids: number[]; from_name: string; checks: string[]; reply_mailbox_ids: number[]; window: string; gap_minutes: string;
   pb_type: string; contact_roles: string; angle: string; report: boolean; answers: BusinessProfile;
   interest: Interest;
   formats: Formats;
@@ -52,6 +52,7 @@ function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
     min_score: s.qualifier?.min_score != null ? String(s.qualifier.min_score) : "",
     d1: d[0] ? String(d[0]) : "", d2: d[1] ? String(d[1]) : "", d3: d[2] ? String(d[2]) : "",
     mailbox_ids: c?.mailbox_ids || [], from_name: s.sending?.from_name || "", checks: s.auditor?.checks || [],
+    window: s.sending?.window || "morning", gap_minutes: s.sending?.gap_minutes ? String(s.sending.gap_minutes) : "3",
     reply_mailbox_ids: s.sending?.reply_mailbox_ids?.length ? s.sending.reply_mailbox_ids : s.sending?.reply_mailbox_id ? [s.sending.reply_mailbox_id] : [],
     pb_type: c?.playbook?.type || "", contact_roles: lines(c?.playbook?.contact_roles), angle: c?.playbook?.angle || "",
     report: c?.playbook ? !!c.playbook.report : false, answers: { ...(c?.profile || {}) },
@@ -75,7 +76,7 @@ function toPayload(f: Form) {
         hiring: { keywords: split(f.hiring_keywords) }, funding: { enabled: f.funding }, agency_reviews: { enabled: f.agency_reviews } },
       qualifier: { ideal_customer: f.ideal_customer, min_score: f.min_score },
       sequence: { followup_days: f.d1 && f.d2 && f.d3 ? [f.d1, f.d2, f.d3] : [] },
-      sending: { from_name: f.from_name, reply_mailbox_ids: f.reply_mailbox_ids },
+      sending: { from_name: f.from_name, reply_mailbox_ids: f.reply_mailbox_ids, window: f.window, gap_minutes: f.gap_minutes || "3" },
       auditor: { checks: f.checks },
       interest: f.interest,
       formats: f.formats,
@@ -511,6 +512,17 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
             <div className="mt-4 max-w-md"><Field label="From name on the main mailbox" htmlFor="c-from" hint="What people see for this campaign, e.g. Asha from Rank Studio.">
               <Input id="c-from" value={f.from_name} onChange={set("from_name")} placeholder={main.sender_name || ""} /></Field></div>
           )}
+          <div className="mt-4 grid max-w-xl gap-3 sm:grid-cols-2">
+            <Field label="When cold emails go" htmlFor="c-window" hint="In each lead's own time zone, on weekdays.">
+              <Select id="c-window" value={f.window} onChange={set("window")}>
+                <option value="morning">Their morning, 9:00 to 11:30</option>
+                <option value="workday">Their working day, 9:00 to 17:30</option>
+              </Select>
+            </Field>
+            <Field label="Minutes between emails" htmlFor="c-gap" hint="From each mailbox. 3 or more looks like a person writing.">
+              <Input id="c-gap" type="number" inputMode="numeric" min={1} max={30} value={f.gap_minutes} onChange={set("gap_minutes")} />
+            </Field>
+          </div>
           <div className="mt-6">
             <BoxPicker title="Hot leads emails" hint="When someone replies, answers, proposals and payment emails come from these, in the same thread. With more than one, new hot leads are shared between them and each lead keeps the person who first answered. They never send this campaign's cold emails."
               items={hotChoices} chosen={chosenHot}

@@ -132,7 +132,7 @@ function LeadView() {
             <Panel title="Company" action={<Button size="sm" variant="ghost" icon={<Pencil className="size-3.5" />} onClick={() => setEditing(true)}>Edit</Button>}>
               <dl className="grid grid-cols-[110px_1fr] gap-y-2 text-[13px]">
                 <dt className="text-muted">Contact</dt><dd>{lead.contact_name || "–"}{lead.contact_role ? `, ${lead.contact_role}` : ""}</dd>
-                <dt className="text-muted">Email</dt><dd className="break-all">{lead.email || "–"}</dd>
+                <dt className="text-muted">Email</dt><dd className="break-all">{lead.email || "–"}{lead.email && lead.email_kind && <span className="ml-2 text-[12px] text-muted">{lead.email_kind === "person" ? "(a person's own address)" : "(shared inbox)"}</span>}</dd>
                 <dt className="text-muted">Phone</dt><dd>{lead.phone || "–"}</dd>
                 <dt className="text-muted">Location</dt><dd>{[lead.city, lead.country].filter(Boolean).join(", ") || "–"}</dd>
                 <dt className="text-muted">Lead score</dt><dd><ScorePill score={lead.score} /></dd>

@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import abuse, account_data, accounts, bookcal, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
+from .. import abuse, account_data, accounts, bookcal, mailer, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -670,7 +670,8 @@ def lead_get(lead_id):
     c = conn()
     lead = db.get_lead(c, lead_id) or abort(404)
     return jsonify(
-        lead=dict(lead), report_url=_report_url(lead), audit=db.latest_audit(c, lead_id),
+        lead={**dict(lead), "email_kind": optout.kind(lead["email"]) if lead["email"] else None},
+        report_url=_report_url(lead), audit=db.latest_audit(c, lead_id),
         messages=rows(c.execute("SELECT * FROM messages WHERE lead_id=? ORDER BY id", (lead_id,))),
         events=rows(c.execute("SELECT * FROM events WHERE lead_id=? ORDER BY id DESC LIMIT 100", (lead_id,))),
         deals=_deal_rows("d.lead_id=?", (lead_id,)),
@@ -1125,7 +1126,8 @@ def message_action(msg_id):
               "THEN NULL ELSE scheduled_at END WHERE id=?", (subject, text, status, status, msg_id))
     c.commit()
     db.log_event(c, m["lead_id"], f"message_{action}", subject)
-    return jsonify(message=dict(c.execute("SELECT * FROM messages WHERE id=?", (msg_id,)).fetchone()))
+    sent = _send_reply_now(c, msg_id) if action == "approve" and m["kind"] == "reply" else False
+    return jsonify(sent=sent, message=dict(c.execute("SELECT * FROM messages WHERE id=?", (msg_id,)).fetchone()))
 
 
 @bp.post("/leads/<int:lead_id>/reply")
@@ -1146,7 +1148,18 @@ def reply_create(lead_id):
     mid = db.add_message(c, lead_id, "reply", subject, text + short_signature(cfg()["offer"]), status="approved",
                          in_reply_to=last["message_id"])
     db.log_event(c, lead_id, "message_written", subject)
-    return jsonify(message=dict(c.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone())), 201
+    sent = _send_reply_now(c, mid) if body().get("now", True) else False
+    return jsonify(sent=sent, message=dict(c.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone())), 201
+
+
+def _send_reply_now(c, mid):
+    """The user pressed Send: the reply goes at once. On any failure it stays queued for the next run."""
+    from .. import mailer
+    try:
+        return mailer.send_now(c, cfg(), mid)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("send now failed for message %s: %s", mid, type(exc).__name__)
+        return False
 
 
 # ------------------------------------------------------------------ campaign (the email sequence)
@@ -1492,6 +1505,8 @@ def _clean_settings(data):
             "qualifier": {"ideal_customer": str(q.get("ideal_customer") or "").strip()[:1500], "min_score": _num(q.get("min_score"), 0, 100)},
             "sequence": {"followup_days": days if len(days) == 3 else []},
             "sending": {"daily_limit": _num(snd.get("daily_limit"), 1, 500), "from_name": str(snd.get("from_name") or "").strip()[:100],
+                        "gap_minutes": _num(snd.get("gap_minutes"), 1, 30),
+                        "window": snd.get("window") if snd.get("window") in campaigns.WINDOWS else None,
                         "reply_mailbox_ids": _reply_boxes(snd.get("reply_mailbox_ids"), snd.get("reply_mailbox_id"))},
             "auditor": {"checks": [x for x in ((data.get("auditor") or {}).get("checks") or []) if x in auditor.ALL_CHECKS]},
             "interest": booking.clean(data.get("interest")),
@@ -1751,6 +1766,109 @@ def campaign_results_get(cid):
     return jsonify(campaign={"id": camp["id"], "name": camp["name"], "status": camp["status"]},
                    counts={k: len(v) for k, v in res.items()}, labels=RESULT_BUCKETS,
                    lists={k: v[:300] for k, v in res.items()})
+
+
+@bp.post("/campaigns/<int:cid>/find")
+@api_login_required
+def campaign_find(cid):
+    """The campaign's Find leads button: search (directory first, then the campaign's sources) until `count` new
+    leads were added, then check their websites and qualify them. Runs in the background."""
+    c = conn()
+    camp = campaigns.get(c, cid) or abort(404)
+    if camp["status"] == "stopped":
+        return jsonify(error="stopped", message="This campaign is stopped. Start it again to find leads."), 409
+    acct = camp["account_id"] or 1
+    cap = plans.find_cap(c, acct, cfg())
+    if cap <= 0:
+        return jsonify(error="plan", message="Your plan has no new leads left right now."), 402
+    try:
+        count = max(1, min(cap, int(body().get("count") or min(cap, 200))))
+    except (TypeError, ValueError):
+        return jsonify(error="count", message="Enter how many leads you want."), 400
+
+    def work(progress):
+        from .. import auditor, qualifier
+        progress("Searching for leads...")
+        found = hunter.run(conn(), cfg(), campaign_id=cid, target=count, progress=progress)
+        progress(f"Found {found} new leads. Checking their websites and emails...")
+        audited = auditor.run(conn(), cfg(), limit=found + 50)
+        progress("Picking the ones that fit...")
+        ready = qualifier.run(conn(), cfg(), limit=found + 50)
+        db.set_setting(conn(), "last_run:find", db.now())
+        return {"new_leads": found, "audited": audited, "ready": ready, "asked": count}
+
+    job = start_job("hunt", f"Find {count} leads for {camp['name']}", work)
+    if not job:
+        return jsonify(error="busy", message="A search is already running. Wait for it to finish."), 409
+    return jsonify(job=job, count=count, cap=cap), 202
+
+
+@bp.get("/campaigns/<int:cid>/find")
+@api_login_required
+def campaign_find_info(cid):
+    c = conn()
+    camp = campaigns.get(c, cid) or abort(404)
+    return jsonify(cap=plans.find_cap(c, camp["account_id"] or 1, cfg()))
+
+
+COLD = ("first", "followup", "nurture")
+
+
+def _sending_state(c, camp):
+    lc = campaigns.merged(cfg(), camp)
+    snd = lc.get("sending") or {}
+    boxes = [b for b in mailboxes.for_campaign(c, camp) if b is not None and b["status"] == "active"]
+    marks = ",".join("?" * len(COLD))
+    one = lambda sql, *a: c.execute(sql, a).fetchone()[0]
+    in_camp = "lead_id IN (SELECT id FROM leads WHERE campaign_id=?)"
+    return {"status": camp["status"],
+            "ready_leads": one("SELECT COUNT(*) FROM leads WHERE campaign_id=? AND status='ready'", camp["id"]),
+            "waiting_approval": one(f"SELECT COUNT(*) FROM messages WHERE status IN ('draft','escalated') AND kind IN ({marks}) AND {in_camp}", *COLD, camp["id"]),
+            "queued": one(f"SELECT COUNT(*) FROM messages WHERE status='approved' AND kind IN ({marks}) AND {in_camp}", *COLD, camp["id"]),
+            "sent_today": one(f"SELECT COUNT(*) FROM messages WHERE status='sent' AND kind IN ({marks}) AND sent_at LIKE ? AND {in_camp}",
+                              *COLD, datetime.now(timezone.utc).date().isoformat() + "%", camp["id"]),
+            "per_day": sum(mailboxes.daily_cap(c, b, cfg()) for b in boxes) if boxes else mailer.daily_cap(c, cfg()),
+            "mailboxes": len(boxes),
+            "gap_minutes": int(snd.get("gap_minutes", (cfg().get("sending") or {}).get("gap_minutes", campaigns.GAP_MINUTES))),
+            "window": snd.get("window") or "morning"}
+
+
+@bp.get("/campaigns/<int:cid>/sending")
+@api_login_required
+def campaign_sending(cid):
+    c = conn()
+    return jsonify(**_sending_state(c, campaigns.get(c, cid) or abort(404)))
+
+
+@bp.post("/campaigns/<int:cid>/start-sending")
+@api_login_required
+def campaign_start_sending(cid):
+    """The campaign's Start sending button: start the campaign, write the first email for every ready lead, and
+    approve every cold email waiting for approval. They then go out paced, one per mailbox every few minutes."""
+    data = body()
+    if data.get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm to approve the emails and start sending."), 400
+    c = conn()
+    camp = campaigns.get(c, cid) or abort(404)
+    if camp["status"] != "active":
+        campaigns.set_status(c, camp, "active")
+
+    def work(progress):
+        from .. import sequencer
+        cc = conn()
+        progress("Writing the first emails...")
+        sequencer.tick(cc, cfg())
+        marks = ",".join("?" * len(COLD))
+        n = cc.execute(f"UPDATE messages SET status='approved', note=NULL WHERE status IN ('draft','escalated') AND kind IN ({marks}) "
+                       "AND lead_id IN (SELECT id FROM leads WHERE campaign_id=?)", (*COLD, cid)).rowcount
+        cc.commit()
+        db.log_event(cc, None, "sending_started", f"campaign {cid}: {n} emails approved")
+        return {"approved": n, **_sending_state(cc, campaigns.get(cc, cid))}
+
+    job = start_job("send", "Start sending", work)
+    if not job:
+        return jsonify(error="busy", message="Already starting. Wait a moment."), 409
+    return jsonify(job=job), 202
 
 
 @bp.get("/campaigns/<int:cid>/demand")

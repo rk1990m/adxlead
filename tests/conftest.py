@@ -23,7 +23,9 @@ BASE_CFG["hunter"]["job_boards"]["search_terms"] = ["react developer", "shopify 
 
 @pytest.fixture
 def cfg():
-    return copy.deepcopy(BASE_CFG)
+    c = copy.deepcopy(BASE_CFG)
+    c.setdefault("sending", {})["gap_minutes"] = 0     # most tests send several emails in one pass; pacing has its own tests
+    return c
 
 
 @pytest.fixture

@@ -194,7 +194,9 @@ with sync_playwright() as p:
     expect(page.get_by_text("Start it from the list")).to_be_visible()
     row = page.locator("section", has_text=name).first
     expect(row.get_by_text("Not started")).to_be_visible()
-    row.get_by_role("button", name="Start").click()
+    row.get_by_role("button", name="Start sending").click()
+    page.get_by_role("dialog").get_by_role("button", name="Start campaign").click()
+    page.get_by_role("dialog").get_by_role("button", name="Done").click()
     expect(row.get_by_text("Running")).to_be_visible()
     row.get_by_role("button", name="Pause").click()
     page.get_by_role("dialog").get_by_role("button", name="Pause").click()

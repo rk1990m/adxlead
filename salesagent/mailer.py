@@ -116,15 +116,46 @@ def daily_cap(conn, cfg, now=None):
 
 
 def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
-    """Send approved emails whose time has come. Returns how many were sent.
+    """Send approved emails whose time has come, pacing cold emails: one per mailbox every few minutes
+    (campaign `sending.gap_minutes`, default 3) until each mailbox's daily limit. The `send` cron runs every
+    3 minutes, so each run sends at most one cold email per mailbox."""
+    return _send_pass(conn, cfg, now or datetime.now(timezone.utc), sender, sleep)[0]
+
+
+def _gap(lead_cfg, cfg):
+    g = (lead_cfg.get("sending") or {}).get("gap_minutes", (cfg.get("sending") or {}).get("gap_minutes", campaigns.GAP_MINUTES))
+    return timedelta(minutes=max(0, int(g or 0)))
+
+
+def send_now(conn, cfg, message_id, sender=send):
+    """Send one approved reply at once (the user pressed Send). True if it went out; otherwise it stays queued
+    for the next run."""
+    _send_pass(conn, cfg, datetime.now(timezone.utc), sender, lambda *_: None, only_id=message_id)
+    row = conn.execute("SELECT status FROM messages WHERE id=?", (message_id,)).fetchone()
+    return bool(row and row["status"] == "sent")
+
+
+def _send_pass(conn, cfg, now, sender, sleep, only_id=None):
+    """One pass over due emails. Returns (sent, when the next paced cold email could go or None).
 
     Cold emails (first, follow-ups, check-in) only go for running campaigns, inside the prospect's morning,
     and within each mailbox's daily limit. A lead's first cold email picks the campaign mailbox with the most
     room left; everything after that comes from the same mailbox."""
-    now = now or datetime.now(timezone.utc)
     if db.autopilot_paused(conn):
         log.info("Sender: autopilot paused")
-        return 0
+        return 0, None
+    last = {r[0]: parse(r[1]) for r in conn.execute(
+        f"SELECT mailbox_id, MAX(sent_at) FROM messages WHERE status='sent' AND kind IN ({','.join('?' * len(WINDOWED))}) "
+        "AND sent_at IS NOT NULL GROUP BY mailbox_id", tuple(WINDOWED))}
+    pending = {"next": None}
+
+    def ready(box_id, gap):
+        """This mailbox may send its next cold email now; otherwise remember when it can."""
+        t = last.get(box_id)
+        if not gap or t is None or now - t >= gap:
+            return True
+        pending["next"] = min(pending["next"] or t + gap, t + gap)
+        return False
     camps = {c["id"]: c for c in campaigns.all_campaigns(conn)}
     use_boxes = bool(mailboxes.all_mailboxes(conn))
     rooms = {}
@@ -139,6 +170,8 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
     rows = conn.execute(
         "SELECT m.*, l.email AS to_email FROM messages m JOIN leads l ON l.id=m.lead_id "
         "WHERE m.status='approved' AND (m.scheduled_at IS NULL OR m.scheduled_at <= ?)", (iso(now),)).fetchall()
+    if only_id is not None:
+        rows = [m for m in rows if m["id"] == only_id and m["kind"] not in WINDOWED]
     rows = sorted(rows, key=lambda m: (-PRIORITY.get(m["kind"], 0), m["id"]))
     n = 0
     for m in rows:
@@ -181,19 +214,21 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
             if box is not None and cold and (not mailboxes.is_cold(box) or box["id"] in hot_ids):
                 box = None      # that mailbox became the hot-leads mailbox: cold emails pick another one
             if box is not None:
-                if cold and (box["status"] != "active" or room(box) <= 0):
+                if cold and (box["status"] != "active" or room(box) <= 0 or not ready(box["id"], _gap(lead_cfg, cfg))):
                     continue
             if box is None:
                 pool = mailboxes.for_campaign(conn, camp) if camp is not None else [mailboxes.get(conn, mailboxes.main_id(conn))]
                 pool = [b for b in pool if b is not None and (not cold or room(b) > 0)
                         and not (cold and b["id"] in hot_ids)]
+                if cold:
+                    pool = [b for b in pool if ready(b["id"], _gap(lead_cfg, cfg))]
                 if not pool:
                     continue  # every mailbox of this campaign is at today's limit
                 box = max(pool, key=room) if cold else pool[0]
         elif cold:
             if legacy["room"] is None:
                 legacy["room"] = daily_cap(conn, cfg, now) - sent_today(conn, now)
-            if legacy["used"] >= legacy["room"]:
+            if legacy["used"] >= legacy["room"] or not ready(None, _gap(lead_cfg, cfg)):
                 continue
         details = mailboxes.creds(box, lead_cfg.get("sending", {}).get("from_name")) if box is not None else None
         extra = {}
@@ -225,13 +260,14 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
         db.log_event(conn, m["lead_id"], f"sent:{m['kind']}", m["subject"])
         n += 1
         if cold:
+            last[box["id"] if box is not None else None] = now
             if box is not None:
                 rooms[box["id"]] = room(box) - 1
             else:
                 legacy["used"] += 1
-        sleep(int(cfg.get("sending", {}).get("min_seconds_between", 60)) + random.randint(0, 30))
+        sleep(int(cfg.get("sending", {}).get("min_seconds_between", 10)) + random.randint(0, 5))   # mailboxes take turns
     log.info("Sender: sent %d emails", n)
-    return n
+    return n, pending["next"]
 
 
 def _text_of(msg):

@@ -102,9 +102,12 @@ def settings_for(cfg):
     mode = s.get("mode") or ("link" if own_link(cfg.get("offer", {})) else "ask_time")
     if mode == "booking" and ((cfg.get("_plan") or {}).get("booking") is False or not b.get("weekdays")):
         mode = "ask_time"                      # the trial (or a page with no open days) asks for a time instead
+    needs_domain = mode == "booking" and not env("PUBLIC_BASE_URL")
+    if needs_domain:
+        mode = "ask_time"                      # no link domain of their own: never send leads to the app's domain
     if mode == "link" and not own_link(cfg.get("offer", {})):
         mode = "ask_time"
-    return {"mode": mode, "instructions": s.get("instructions") or "", "booking": b}
+    return {"mode": mode, "instructions": s.get("instructions") or "", "booking": b, "needs_domain": needs_domain}
 
 
 def prompt_lines(conn, lead, cfg):
@@ -143,7 +146,7 @@ def rule_reply(conn, lead, cfg):
 
 # ---------------------------------------------------------------- links
 def _base():
-    return (env("PUBLIC_BASE_URL") or env("APP_URL") or "").rstrip("/")
+    return (env("PUBLIC_BASE_URL") or "").rstrip("/")     # the user's own link domain only (settings_for checks it)
 
 
 def invite(conn, lead, cfg):

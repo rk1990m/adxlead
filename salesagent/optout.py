@@ -29,7 +29,9 @@ PURPOSE = b"adxlead-unsubscribe:"
 ROLE = {"info", "contact", "contacts", "hello", "hi", "hey", "sales", "admin", "office", "support", "help", "enquiries",
         "enquiry", "inquiries", "inquiry", "mail", "email", "team", "general", "reception", "frontdesk", "booking",
         "bookings", "appointments", "service", "services", "customerservice", "care", "marketing", "accounts", "billing",
-        "hr", "jobs", "careers", "noreply", "no-reply", "webmaster", "web", "studio", "clinic", "shop", "store", "orders"}
+        "hr", "jobs", "careers", "noreply", "no-reply", "webmaster", "web", "studio", "clinic", "shop", "store", "orders",
+        "privacy", "legal", "abuse", "press", "media", "news", "newsletter", "feedback", "security", "compliance", "gdpr",
+        "dpo", "partners", "partnerships", "events", "editor", "editorial", "hiring", "recruitment", "finance", "invoices"}
 
 
 SENIOR = {"ceo", "founder", "cofounder", "owner", "director", "md", "president", "cto", "coo", "cfo", "cmo", "cio",

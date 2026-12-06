@@ -241,9 +241,10 @@ def main(argv=None):
         out = {"ready": qualifier.run(conn, cfg)}
     elif args.cmd == "sequence":
         out = {"queued": sequencer.tick(conn, cfg)}
-    elif args.cmd == "send":
+    elif args.cmd == "send":          # cron every 3 minutes: paced cold emails and queued replies, every account
         with lock("send") as ok:
-            out = {"sent": mailer.send_due(conn, cfg) if ok else "already running"}
+            out = run_accounts(conn, cfg, lambda c, f: {"sent": mailer.send_due(c, f)},
+                               load_config=lambda: load_config(args.config)) if ok else "already running"
     elif args.cmd == "inbox":
         out = {"processed": closer.run(conn, cfg)}
     elif args.cmd == "deals":

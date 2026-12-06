@@ -9,6 +9,9 @@ APP=/opt/cloudesk-sales-agent
 # Emails only go out in each prospect's 9:00-11:30 local window, weekdays, within the daily cap.
 */15 * * * *  cd $APP && venv/bin/python -m salesagent work >> data/cron.log 2>&1
 
+# Every 3 minutes - Sender only: one cold email per mailbox (campaign gap, default 3 min) and any queued replies.
+*/3 * * * *  cd $APP && venv/bin/python -m salesagent send >> data/cron.log 2>&1
+
 # Daily report to OWNER_EMAIL at 21:07 IST
 7 21 * * *  cd $APP && venv/bin/python -m salesagent report >> data/cron.log 2>&1
 

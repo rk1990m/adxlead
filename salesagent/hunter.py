@@ -9,10 +9,12 @@ from .sources import SOURCES
 log = logging.getLogger(__name__)
 
 
-def run(conn, cfg, only=None, campaign_id=None):
+def run(conn, cfg, only=None, campaign_id=None, target=None, progress=None):
     """Hunt for every active campaign (or one), each with its own targets. New leads are tagged
-    with the campaign whose search found them."""
-    camps = [c for c in campaigns.all_campaigns(conn) if c["status"] == "active" and (campaign_id is None or c["id"] == campaign_id)]
+    with the campaign whose search found them. With `target` (the campaign's Find leads button) one campaign that
+    isn't stopped is searched until that many new leads were added or its searches run out."""
+    ok = ("draft", "active", "paused") if campaign_id is not None and target else ("active",)
+    camps = [c for c in campaigns.all_campaigns(conn) if c["status"] in ok and (campaign_id is None or c["id"] == campaign_id)]
     if not camps:
         return _run_one(conn, cfg, only, None) if campaign_id is None and not campaigns.all_campaigns(conn) else 0
     total = 0
@@ -21,12 +23,50 @@ def run(conn, cfg, only=None, campaign_id=None):
         if r.get("expired"):
             continue                      # trial over: nothing new is found
         m = campaigns.merged(cfg, c)
-        total += _warm(conn, m, c, r)
-        total += _trial_from_master(conn, m, c, r) if r.get("search") is False else _run_one(conn, m, only, c["id"])
+        budget = {"left": int(target)} if target else {"left": None}
+        if target:
+            m = scaled(m, int(target))
+        total += _warm(conn, m, c, r, budget)
+        if budget["left"] is not None and budget["left"] <= 0:
+            continue
+        if progress:
+            progress(f"Found {total} so far, searching more...")
+        total += (_trial_from_master(conn, m, c, r, budget) if r.get("search") is False
+                  else _run_one(conn, m, only, c["id"], budget))
     return total
 
 
-def _warm(conn, cfg, camp, r):
+def _room(budget):
+    return budget is None or budget["left"] is None or budget["left"] > 0
+
+
+def _took(budget):
+    if budget is not None and budget["left"] is not None:
+        budget["left"] -= 1
+
+
+def scaled(cfg, target):
+    """Bigger searches for the Find leads button: enough per business type x city (and per job title) to reach
+    `target`, with room for the ones the quality check drops. Google Places gives at most 20 per search."""
+    cfg = copy.deepcopy(cfg)
+    h = cfg.setdefault("hunter", {})
+    want = int(target * 1.5)
+    maps = h.setdefault("maps", {})
+    pairs = max(1, len(maps.get("niches") or []) * len(maps.get("cities") or []))
+    per = max(20, min(120, -(-want // pairs)))
+    maps["per_search"] = max(int(maps.get("per_search", 20)), per)
+    sc = maps.setdefault("scraper", {})
+    sc["depth"] = max(int(sc.get("depth", 2)), min(10, -(-per // 20) + 1))
+    jb = h.setdefault("job_boards", {})
+    terms = max(1, len(jb.get("search_terms") or []))
+    jb["results_per_search"] = max(int(jb.get("results_per_search", 15)), min(100, -(-want // terms)))
+    jb["max_results"] = max(int(jb.get("max_results", 60)), want)
+    for name in ("hiring", "funding"):
+        h.setdefault(name, {})["max_results"] = max(int(h[name].get("max_results", 40)), want)
+    return cfg
+
+
+def _warm(conn, cfg, camp, r, budget=None):
     """First, businesses that showed interest in this kind of offer before (through anyone, long enough ago and ended,
     see master.warm_companies), matching this campaign's keywords. Added like any directory lead."""
     h = cfg.get("hunter", {})
@@ -35,6 +75,8 @@ def _warm(conn, cfg, camp, r):
     limit = master.WARM_PER_RUN
     if r.get("search") is False:          # trial: inside its lead limit
         limit = min(limit, max(0, int(r.get("leads", 100)) - plans.leads_total(conn, camp["account_id"])))
+    if budget is not None and budget["left"] is not None:
+        limit = min(limit, budget["left"])
     if not limit or not keywords:
         return 0
     n = 0
@@ -45,12 +87,13 @@ def _warm(conn, cfg, camp, r):
         row["campaign_id"] = camp["id"]
         if db.add_lead(conn, keyword=kw["keyword"] if kw else None, location=kw["location"] if kw else "", **row):
             n += 1
+            _took(budget)
     if n:
         log.info("Hunter: campaign %s got %d leads that liked this kind of offer before", camp["id"], n)
     return n
 
 
-def _trial_from_master(conn, cfg, camp, r):
+def _trial_from_master(conn, cfg, camp, r, budget=None):
     """Trial accounts don't search: they get companies the master database already has for their targets, up to the
     trial's lead limit. Never the owner's leads, and never a company any account is talking to right now."""
     from .sequencer import ACTIVE
@@ -72,7 +115,7 @@ def _trial_from_master(conn, cfg, camp, r):
     n = 0
     for keyword, place in pairs:
         for co in master.companies_for(conn, keyword, place):
-            if n >= room:
+            if n >= room or not _room(budget):
                 return n
             if co["id"] in blocked:
                 continue
@@ -80,12 +123,13 @@ def _trial_from_master(conn, cfg, camp, r):
             row["campaign_id"] = camp["id"]
             if db.add_lead(conn, keyword=keyword, location=place, **row):
                 n += 1
+                _took(budget)
                 blocked.add(co["id"])
     log.info("Hunter: trial campaign %s got %d leads from the master database", camp["id"], n)
     return n
 
 
-def _from_master(conn, cfg, campaign_id):
+def _from_master(conn, cfg, campaign_id, budget=None):
     """Maps searches the master database already has (scraped in the last master.SEARCH_DAYS days) are
     answered from it; only the rest are scraped. Returns (leads added, cfg limited to the searches left)."""
     mcfg = cfg.get("hunter", {}).get("maps", {})
@@ -94,11 +138,14 @@ def _from_master(conn, cfg, campaign_id):
     n = 0
     for niche, city in known:
         for co in master.companies_for(conn, niche, city):
+            if not _room(budget):
+                break
             row = master.lead_row(conn, co, niche=niche, city=city)
             if campaign_id:
                 row["campaign_id"] = campaign_id
             if db.add_lead(conn, keyword=niche, location=city, **row):
                 n += 1
+                _took(budget)
     left = [list(p) for p in pairs if p not in known]
     cfg = copy.deepcopy(cfg)
     cfg.setdefault("hunter", {}).setdefault("maps", {})["searches"] = left
@@ -107,17 +154,19 @@ def _from_master(conn, cfg, campaign_id):
     return n, cfg, left
 
 
-def _run_one(conn, cfg, only, campaign_id):
+def _run_one(conn, cfg, only, campaign_id, budget=None):
     added = 0
     hcfg = cfg.get("hunter", {})
     for name, fn in SOURCES.items():
         if only and name not in only:
             continue
+        if not _room(budget):
+            break
         if not hcfg.get(name, {}).get("enabled", True):
             continue
         n, scfg, left, found = 0, cfg, None, {}
         if name == "maps":
-            n, scfg, left = _from_master(conn, cfg, campaign_id)
+            n, scfg, left = _from_master(conn, cfg, campaign_id, budget)
             if not left:
                 log.info("Hunter: maps added %d leads from the master database (campaign %s)", n, campaign_id or "-")
                 added += n
@@ -135,8 +184,11 @@ def _run_one(conn, cfg, only, campaign_id):
                 row["email"] = row["email"].lower()
             if campaign_id:
                 row["campaign_id"] = campaign_id
+            if not _room(budget):
+                continue          # enough: let the source finish so its searches are still recorded
             if db.add_lead(conn, **row):
                 n += 1
+                _took(budget)
         for niche, city in left or []:
             master.record_search(conn, "maps", niche, city, found.get((niche, city), 0))
         log.info("Hunter: %s added %d new leads (campaign %s)", name, n, campaign_id or "-")

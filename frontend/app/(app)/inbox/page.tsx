@@ -88,7 +88,7 @@ function Thread({ leadId, onBack }: { leadId: number; onBack: () => void }) {
     queryFn: () => api.get<{ lead: Lead; messages: Message[] }>(`/leads/${leadId}`),
   });
   const inv = () => { qc.invalidateQueries({ queryKey: ["lead", String(leadId)] }); qc.invalidateQueries({ queryKey: ["inbox"] }); };
-  const write = useMutation({ mutationFn: () => api.post(`/leads/${leadId}/reply`, { body: text }), onSuccess: () => { setText(""); inv(); toast.success("Reply queued. It goes out on the next run."); }, onError: toast.error });
+  const write = useMutation({ mutationFn: () => api.post<{ sent: boolean }>(`/leads/${leadId}/reply`, { body: text }), onSuccess: (r) => { setText(""); inv(); toast.success(r.sent ? "Reply sent." : "Couldn't send right now. It's queued and goes out on the next run."); }, onError: toast.error });
   const status = useMutation({
     mutationFn: (s: string) => api.patch(`/leads/${leadId}`, { status: s }),
     onSuccess: (_r, s) => { inv(); toast.success(s === "nurture" ? "Will follow up in about 90 days." : `Marked as ${STATUS_LABEL[s]}.`); },
@@ -124,7 +124,7 @@ function Thread({ leadId, onBack }: { leadId: number; onBack: () => void }) {
         ))}
       </div>
       <div className="border-t border-line p-3">
-        <Textarea aria-label="Write a reply" value={text} onChange={(e) => setText(e.target.value)} placeholder="Write your own reply. Your signature is added automatically." className="min-h-20" />
+        <Textarea aria-label="Write a reply" value={text} onChange={(e) => setText(e.target.value)} placeholder="Write your own reply. It goes out as soon as you press Send. Your signature is added automatically." className="min-h-20" />
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <Button size="sm" variant="primary" disabled={!text.trim()} loading={write.isPending} onClick={() => write.mutate()}>Send reply</Button>
           <Button size="sm" onClick={() => status.mutate("meeting_booked")}>Meeting booked</Button>

@@ -23,6 +23,8 @@ JUNK_EMAIL = ("example.", "sentry", "wixpress", "domain.com", "email.com", "your
 GOOD_PREFIXES = ("hello", "info", "contact", "hi", "team", "founder", "ceo", "sales", "office",
                  "enquiries", "inquiries", "admin")
 CONTACT_WORDS = ("contact", "about", "team", "get-in-touch", "reach")
+PEOPLE_WORDS = ("team", "people", "leadership", "management", "founder", "staff", "who-we-are", "meet", "our-story", "about")
+MAX_CONTACT_PAGES = 5
 
 # Base score from why they are a lead (before website problems are added)
 SOURCE_BASE = {"maps": 10, "hiring": 50, "funding": 50, "agency_reviews": 55}
@@ -128,11 +130,17 @@ def clean_emails(found, domain=None):
         if e not in out:
             out.append(e)
 
+    from .optout import SENIOR, kind
+
     def rank(e):
+        """Own domain first; then a senior person (ceo@, founder@), then a named person (rohit@, j.smith@), then a
+        shared inbox (info@, hello@ before odd ones). Only addresses the site shows - nothing is guessed."""
         local, _, host = e.partition("@")
         own = 0 if domain and host.endswith(domain) else 1
+        tokens = set(re.split(r"[._\-+]+", local))
+        who = 0 if tokens & SENIOR else 1 if kind(e) == "person" else 2
         good = 0 if local.startswith(GOOD_PREFIXES) else 1
-        return (own, good)
+        return (own, who, good)
 
     return sorted(out, key=rank)
 
@@ -186,11 +194,13 @@ def contact_links(soup, base_url):
     for a in soup.find_all("a", href=True):
         href = a["href"]
         text = (a.get_text() or "").lower()
-        if any(w in href.lower() or w in text for w in CONTACT_WORDS):
-            full = urljoin(base_url, href)
-            if urlparse(full).netloc == host and full not in links:
+        if any(w in href.lower() or w in text for w in CONTACT_WORDS + PEOPLE_WORDS):
+            full = urljoin(base_url, href).split("#")[0]
+            if urlparse(full).netloc == host and full not in links and full.rstrip("/") != base_url.rstrip("/"):
                 links.append(full)
-    return links[:3]
+    # team / about pages first: that is where people's own addresses are (rohit@, ceo@), then the contact page
+    people = lambda u: 0 if any(w in u.lower() for w in PEOPLE_WORDS) else 1
+    return sorted(links, key=people)[:MAX_CONTACT_PAGES]
 
 
 SOCIAL_HOSTS = {"linkedin.com": "linkedin", "facebook.com": "facebook", "instagram.com": "instagram", "x.com": "x",

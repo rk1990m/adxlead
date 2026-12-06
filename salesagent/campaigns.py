@@ -21,6 +21,8 @@ INHERITED_OFFER_KEYS = ("sender_name", "postal_address")
 MAILBOX_KEYS = ("from_name", "from_email", "smtp_host", "smtp_port", "smtp_user", "smtp_password", "imap_host", "imap_port")
 PRICING = ("cloudesk", "list", "none")
 STATUSES = ("draft", "active", "paused", "stopped")
+WINDOWS = {"morning": "11:30", "workday": "17:30"}     # lead's 09:00 until this time
+GAP_MINUTES = 3                                         # default minutes between two cold emails from one mailbox
 MODES = ("settings", "auto", "manual")
 SOURCES = ("maps", "job_boards", "hiring", "funding", "agency_reviews")
 
@@ -145,6 +147,10 @@ def merged(base, camp):
         out.setdefault("sending", {})["daily_limit"] = int(snd["daily_limit"])
     if snd.get("from_name"):
         out.setdefault("sending", {})["from_name"] = snd["from_name"]
+    if snd.get("gap_minutes") not in (None, ""):
+        out.setdefault("sending", {})["gap_minutes"] = max(1, min(30, int(snd["gap_minutes"])))
+    if snd.get("window") in WINDOWS:          # when cold emails go, in the lead's own time
+        out.setdefault("sending", {}).update(window=snd["window"], window_start="09:00", window_end=WINDOWS[snd["window"]])
     reply_ids = [int(i) for i in (snd.get("reply_mailbox_ids") or []) if str(i).isdigit()]
     if not reply_ids and snd.get("reply_mailbox_id"):
         reply_ids = [int(snd["reply_mailbox_id"])]      # older campaigns saved one hot leads mailbox

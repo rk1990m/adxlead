@@ -17,7 +17,7 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 | Qualifier | `qualifier.py` | Rules + Claude: fit yes/no, decision-maker name/role, competitor -> disqualified ("competitor: ...") |
 | Writer | `writer.py` | Writes each sequence step (1 first w/ audit link, 2-3 follow-ups, 4 breakup, 5 nurture) |
 | Sequencer | `sequencer.py` | Decides when each step is due; nurture after step 4 |
-| Sender | `mailer.py` | Sends in the prospect's 9:00-11:30 local window, weekdays, warm-up caps |
+| Sender | `mailer.py` | Sends in the prospect's local window (morning 9:00-11:30 or working day to 17:30), weekdays, warm-up caps, one cold email per mailbox every `gap_minutes` (default 3) |
 | Closer | `closer.py` | Inbox: replies (auto-answer or escalate), bounces, Calendly bookings |
 | Deal agent | `deals.py` | Proposal (real pricing + discounts), Razorpay payment link, follow-ups, won + welcome |
 | Pricing | `pricing.py` | Mirrors Cloudesk Work prices from rk1990m/cloudesk |
@@ -154,6 +154,18 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   Which model writes what (`llm.task`, Admin > AI): `AI_COLD_EMAIL_MODEL` (default haiku; or gemini/sonnet/openai) writes
   cold emails, `AI_REPLY_MODEL` (default sonnet) writes replies, proposals and support answers. The chosen provider goes
   first, the rest are fallbacks; the quality check uses a different provider than the one that wrote (`llm.review_provider`).
+- Manual way (`components/campaign-run.tsx`, buttons on each campaign card): "Find leads" = `POST /campaigns/<id>/find {count}`
+  (background job: `hunter.run(target=count)` for that campaign even as a draft - warm leads, directory, then its sources with
+  bigger searches `hunter.scaled`, stops at the count - then auditor + qualifier); per press `plans.find_cap` (trial: leads
+  left of 100, paid 1000, owner 2000). "Start sending" = `POST /campaigns/<id>/start-sending {confirm}`: campaign active,
+  sequencer writes first emails, every draft/escalated cold email of the campaign approved (the user's explicit approval;
+  `abuse` still holds prohibited ones). State `GET /campaigns/<id>/sending`. Pacing (`mailer._send_pass`): one cold email per
+  mailbox per `sending.gap_minutes` (campaign, 1-30, default 3; tests set 0); `sending.window` morning|workday
+  (`campaigns.WINDOWS`). Cron `send` every 3 min (single pass per account). Replies are never paced: writing or approving a
+  reply sends it at once (`mailer.send_now`, stays queued on failure). Leads show `email_kind` (person | shared,
+  `optout.kind`); the auditor reads team/about pages first and ranks senior and named addresses above shared inboxes.
+  Booking page needs the user's own link domain (`booking.settings_for` -> ask_time + `needs_domain` without
+  PUBLIC_BASE_URL; never APP_URL). Tests: `tests/test_manual_flow.py`.
 - Email formats (`formats.py`, campaign Sending step "Email formats", `components/formats-panel.tsx`): up to 5 formats per step
   (1-5) with placeholders {first_name} {company} {city} {business_type} {role} {signal} {audit_link} {my_name} {my_company}
   ({signal} = `formats.signal_phrase`: hiring title or funding news, cleaned; a line with an empty {signal}/{audit_link} is dropped); the
@@ -254,6 +266,7 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 ```bash
 python -m salesagent find            # Hunter + Auditor + Qualifier (cron: daily, every active campaign)
 python -m salesagent work            # inbox + deals + sequence + send (cron: every 15 min)
+python -m salesagent send            # paced sending only, every account (cron: every 3 min)
 python -m salesagent audit acme.com  # audit one domain
 python -m salesagent propose 42 --role full-stack-developer:2 --package growth --billing monthly --notes "..." [--send]
 python -m salesagent stats | report | pause | resume | export leads.csv | backup | forget a@b.com
