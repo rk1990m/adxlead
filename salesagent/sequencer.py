@@ -63,6 +63,14 @@ def queue_step(conn, lead, step, cfg, now):
     if status == "approved" and review and not review["ok"]:
         status = "draft"
         note = "Low quality score, please check. " + (note or "")
+    if db.is_tenant(conn):
+        from . import abuse
+        why = abuse.prohibited(subject, body)
+        spam = None if why else abuse.spammy(subject, body)
+        if why or spam:
+            status = "draft"
+            note = (f"Not allowed by the acceptable use policy ({why}); it can't be sent. " if why
+                    else f"Looks like spam ({spam}); please rewrite before approving. ") + (note or "")
     if status == "approved" and "auto_send" in rules and done >= rules["auto_send"]:
         status = "draft"
         note = f"Trial: the first {rules['auto_send']} emails went out automatically; approve each one from here. " + (note or "")

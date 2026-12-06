@@ -77,6 +77,11 @@ def run_accounts(platform_conn, owner_cfg, fn, load_config=load_config):
                     tcfg = settings_store.config_for(tc, load_config)
                     campaigns.ensure_default(tc, tcfg)
                     results[f"account {acct}"] = fn(tc, tcfg)
+                    if fn is work:
+                        from . import abuse
+                        reason = abuse.check_account(platform_conn, acct, tc)
+                        if reason:
+                            results[f"account {acct} paused"] = reason
             finally:
                 tc.close()
         except Exception as exc:

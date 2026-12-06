@@ -411,6 +411,8 @@ def register_token(conn, token, kind):
 
 def accounts_to_run(platform_conn):
     """Account ids whose campaigns may run (owner first, then active customer accounts)."""
+    if get_setting(platform_conn, "platform_paused") == "1":
+        return [1]                       # the owner paused every customer account
     ids = [r["id"] for r in platform_conn.execute(
         "SELECT id FROM accounts WHERE id != 1 AND COALESCE(status,'active')='active' ORDER BY id")]
     return [1] + ids

@@ -14,11 +14,46 @@ type Limits = { business_profiles: number | null; campaigns: number | null; mail
 type Overview = {
   accounts: { id: number; name: string; plan: string; plan_id: string; created_at: string; is_you: boolean; leads: number; mailboxes: number;
     status: "pending" | "active" | "suspended" | "banned"; status_reason: string | null; domain: string | null;
-    usage: Partial<Record<keyof Limits, number>>; limits: Limits }[];
+    usage: Partial<Record<keyof Limits, number>>; limits: Limits;
+    health: { sent: number; bounce_rate: number; unsub_rate: number } | null }[];
   plans: { id: string; name: string; price_usd: number; for: string; limits: Limits; features?: string[] }[];
   ai: { order: string[]; ready: boolean; writer: string | null; reviewer: string | null };
-  platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string };
+  platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string; customers_paused: boolean };
+  limits: { bounce: number; unsubscribe: number; min_sent: number; days: number };
 };
+
+const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
+
+/** Sending health of one customer account over the last days; an account over a limit is paused automatically. */
+function Health({ h, l }: { h: Overview["accounts"][number]["health"]; l: Overview["limits"] }) {
+  if (!h) return <span className="text-muted">-</span>;
+  if (h.sent < l.min_sent) return <span className="text-muted">{h.sent} sent</span>;
+  const bad = h.bounce_rate > l.bounce || h.unsub_rate > l.unsubscribe;
+  return (
+    <span className={bad ? "text-danger" : ""}>{h.sent} sent<span className="block text-[12px] text-muted">
+      {pct(h.bounce_rate)} bounced, {pct(h.unsub_rate)} unsubscribed</span></span>
+  );
+}
+
+/** One switch that stops every customer account from finding and sending; your own work keeps running. */
+function CustomersSwitch({ paused }: { paused: boolean }) {
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const m = useMutation({
+    mutationFn: (v: boolean) => api.post("/admin/customers-paused", { paused: v }),
+    onSuccess: (_r, v) => { qc.invalidateQueries({ queryKey: ["admin"] }); toast.success(v ? "Customer accounts paused" : "Customer accounts running again"); },
+    onError: (e: Error) => toast.error(e),
+  });
+  const flip = async () => {
+    if (!paused && !(await confirm({ title: "Pause every customer account?", body: "No customer account finds leads or sends emails until you resume. Your own campaigns keep running.", confirm: "Pause customers", danger: true }))) return;
+    m.mutate(!paused);
+  };
+  return (
+    <button className={cx("rounded-md border border-line px-3 py-1.5 text-[13px] font-medium hover:bg-sunken disabled:opacity-50", paused ? "text-pine" : "text-danger")}
+      disabled={m.isPending} onClick={flip}>{paused ? "Resume customer accounts" : "Pause all customer accounts"}</button>
+  );
+}
 
 /** Set a customer's plan by hand (for example after a bank transfer). */
 function PlanPicker({ id, value, plans }: { id: number; value: string; plans: { id: string; name: string }[] }) {
@@ -110,6 +145,10 @@ export default function AdminPage() {
               <Item label="Inbox and sending (every 15 min)" value={d.platform.last_work ? `Last run ${ago(d.platform.last_work)}` : "Never ran"} warn={stale(d.platform.last_work, 30)} />
               <Item label="Autopilot" value={d.platform.autopilot_paused ? "Paused for everyone" : "On"} warn={d.platform.autopilot_paused} />
             </dl>
+            <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-4">
+              <CustomersSwitch paused={d.platform.customers_paused} />
+              <p className="text-[12.5px] text-muted">{d.platform.customers_paused ? "Customer accounts are paused. Only your own work is running." : "Use it if something looks wrong across many accounts at once."}</p>
+            </div>
             {(stale(d.platform.last_work, 30) || stale(d.platform.last_find, 26 * 60)) &&
               <p className="mt-3 text-[12.5px] text-amber">A job hasn&apos;t run on time. On the server, check the schedule with: crontab -l</p>}
           </Panel>
@@ -119,13 +158,13 @@ export default function AdminPage() {
         <section aria-labelledby="ac-h" className="space-y-3">
           <div>
             <h2 id="ac-h" className="text-[15px] font-semibold">Accounts</h2>
-            <p className="text-[13px] text-muted">Everyone using the platform, their plan and this month&apos;s use. New sign-ups wait here until you approve them; nothing is searched or sent before that.</p>
+            <p className="max-w-[72ch] text-[13px] text-muted">Everyone using the platform, their plan and this month&apos;s use. New sign-ups wait here until you approve them; nothing is searched or sent before that. An account is paused automatically when, over {d.limits.days} days and at least {d.limits.min_sent} cold emails, more than {pct(d.limits.bounce)} bounce or more than {pct(d.limits.unsubscribe)} unsubscribe.</p>
           </div>
           <Panel pad={false}>
             <div className="overflow-x-auto">
               <table className="w-full text-[13px]">
                 <thead className="text-left text-muted"><tr className="border-b border-line">
-                  {["Account", "Status", "Plan", "Leads contacted this month", "Campaigns", "Leads", "Since", ""].map((h) => <th key={h} className="px-4 py-2.5 font-medium">{h}</th>)}
+                  {["Account", "Status", "Plan", "Sending health", "Leads contacted this month", "Campaigns", "Leads", "Since", ""].map((h) => <th key={h} className="px-4 py-2.5 font-medium">{h}</th>)}
                 </tr></thead>
                 <tbody className="divide-y divide-line">
                   {d.accounts.map((a) => (
@@ -133,6 +172,7 @@ export default function AdminPage() {
                       <td className="px-4 py-2.5 font-medium">{a.name}{a.is_you && <Badge tone="ml-2 bg-sunken text-muted">You</Badge>}{a.domain && <div className="text-[12px] font-normal text-muted">{a.domain}</div>}</td>
                       <td className="px-4 py-2.5"><span className={cx(a.status === "active" ? "text-pine" : a.status === "pending" ? "text-amber" : "text-danger")}>{STATUS[a.status] || a.status}</span>{a.status_reason && <div className="text-[12px] text-muted">{a.status_reason}</div>}</td>
                       <td className="px-4 py-2.5">{a.is_you ? a.plan : <PlanPicker id={a.id} value={a.plan_id} plans={d.plans.map((p) => ({ id: p.id, name: p.name }))} />}</td>
+                      <td className="num px-4 py-2.5"><Health h={a.health} l={d.limits} /></td>
                       <td className="num px-4 py-2.5">{(a.usage.contacted_per_month ?? 0).toLocaleString()} of {lim(a.limits.contacted_per_month)}</td>
                       <td className="num px-4 py-2.5">{a.usage.campaigns ?? 0} of {lim(a.limits.campaigns)}</td>
                       <td className="num px-4 py-2.5">{a.leads.toLocaleString()}</td>

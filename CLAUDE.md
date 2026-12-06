@@ -152,6 +152,12 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   accounts.billing_* columns. Failed payment: GRACE_DAYS (7) then `plans.rules` -> expired (nothing new found or sent);
   cancel = end of paid period. Routes `/billing`, `/billing/checkout`, `/billing/cancel {confirm}`, admin
   `/admin/accounts/<id>/plan`. Page `/billing` (customers only). Tests: `tests/test_billing.py`.
+- Misuse controls (`abuse.py`, customers only, never account 1): cold emails matching `abuse.PROHIBITED` (gambling, get-rich,
+  adult, drugs, weapons, loan scams, phishing) are held (`messages.status='held'`, owner alerted) even after approval; spammy
+  drafts (`tools.spam_check` "bad") stay drafts. After each `work` run `abuse.check_account` pauses an account whose last 7
+  days (>= 30 cold emails) bounce > 8% or unsubscribe > 10% (signs everyone out, owner alerted). Admin shows "Sending health"
+  per account and a "Pause all customer accounts" switch (`POST /admin/customers-paused`, setting `platform_paused`;
+  `db.accounts_to_run` then returns only [1]). Tests: `tests/test_abuse.py`.
 - Known gap: "one company, one cold sequence at a time" (`sequencer.busy_elsewhere`) is per account, not across accounts.
 
 ## Commands

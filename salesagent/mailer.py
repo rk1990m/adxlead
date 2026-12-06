@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 
-from . import campaigns, db, mailboxes, master, net, optout
+from . import campaigns, db, mailboxes, master, net, notify, optout
 from .config import env
 from .schedule import in_window, iso, lead_tz, next_send_time, parse
 
@@ -114,6 +114,16 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
             conn.execute("UPDATE messages SET status='skipped', note='suppressed or no email' WHERE id=?", (m["id"],))
             conn.commit()
             continue
+        if db.is_tenant(conn):
+            from . import abuse
+            why = abuse.prohibited(m["subject"], m["body"])
+            if why:
+                conn.execute("UPDATE messages SET status='held', note=? WHERE id=?",
+                             (f"Held: not allowed by the acceptable use policy ({why}).", m["id"]))
+                conn.commit()
+                db.log_event(conn, m["lead_id"], "message_held", why)
+                notify.owner(f"Email held for account #{db.account_id_of(conn)}", f"Category: {why}. Message #{m['id']}: {m['subject'][:120]}")
+                continue
         lead_cfg = campaigns.for_lead(conn, cfg, lead)
         camp = camps.get(lead["campaign_id"] or campaigns.default_id(conn))
         cold = m["kind"] in WINDOWED

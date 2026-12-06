@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import accounts, auditor, billing, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools
+from .. import abuse, accounts, auditor, billing, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -2157,13 +2157,14 @@ def admin_overview():
         try:
             use = plans.usage(ac, a["id"]) if ac else {"campaigns": 0, "mailboxes": 0, "contacted_per_month": 0, "business_profiles": 0}
             leads = ac.execute("SELECT COUNT(*) FROM leads").fetchone()[0] if ac else 0
+            health = abuse.health(ac) if ac and a["id"] != 1 else None
             boxes = ac.execute("SELECT COUNT(*) FROM mailboxes").fetchone()[0] if ac else 0
         finally:
             if ac is not None and ac is not c:
                 ac.close()
         keys = a.keys()
         accounts.append({"id": a["id"], "name": a["name"], "plan": plan["name"], "plan_id": plan["id"], "created_at": a["created_at"],
-                         "usage": use, "limits": plan["limits"], "is_you": a["id"] == 1, "leads": leads, "mailboxes": boxes,
+                         "usage": use, "limits": plan["limits"], "is_you": a["id"] == 1, "leads": leads, "mailboxes": boxes, "health": health,
                          "status": a["status"] if "status" in keys else "active",
                          "status_reason": a["status_reason"] if "status_reason" in keys else None,
                          "domain": a["domain"] if "domain" in keys else None})
@@ -2174,7 +2175,20 @@ def admin_overview():
         ai={"order": order, "ready": bool(order), "writer": order[0] if order else None, "reviewer": llm.review_provider() if order else None},
         platform={"server_ips": server, "scraper_concurrency": ((conf.get("hunter") or {}).get("maps") or {}).get("scraper", {}).get("concurrency"),
                   "last_find": db.get_setting(c, "last_run:find"), "last_work": db.get_setting(c, "last_run:work"),
-                  "autopilot_paused": db.autopilot_paused(c), "public_address": env("PUBLIC_BASE_URL") or ""})
+                  "autopilot_paused": db.autopilot_paused(c), "public_address": env("PUBLIC_BASE_URL") or "",
+                  "customers_paused": abuse.platform_paused(c)},
+        limits={"bounce": abuse.MAX_BOUNCE_RATE, "unsubscribe": abuse.MAX_UNSUB_RATE, "min_sent": abuse.MIN_SENT, "days": abuse.HEALTH_DAYS})
+
+
+@bp.post("/admin/customers-paused")
+@admin_required
+def admin_customers_paused():
+    """Owner's switch: stop every customer account from finding and sending (the owner's own work goes on)."""
+    paused = bool(body().get("paused"))
+    pc = _app().platform_conn()
+    db.set_setting(pc, "platform_paused", "1" if paused else "0")
+    db.log_event(pc, None, "customers_paused" if paused else "customers_resumed", session.get("user"))
+    return jsonify(paused=paused)
 
 
 @bp.get("/settings/link-dns")
