@@ -89,7 +89,19 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar onMenu={() => setMobileOpen(true)} />
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6">{children}</main>
+        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6">
+          {me?.account_status === "pending" && (
+            <p role="status" className="mb-4 rounded-[var(--radius-control)] border border-amber/30 bg-amber-tint px-4 py-3 text-[13.5px] text-ink">
+              Your account is waiting for our check (invite-only beta, usually within one working day). You can set up your business, mailboxes and campaigns now; nothing is searched or sent until it&apos;s approved, and your trial starts then.
+            </p>
+          )}
+          {me?.account_status === "suspended" && (
+            <p role="alert" className="mb-4 rounded-[var(--radius-control)] border border-danger/30 bg-danger-tint px-4 py-3 text-[13.5px] text-ink">
+              This account is paused while we review it. Nothing is sent. Write to us if you have questions.
+            </p>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );

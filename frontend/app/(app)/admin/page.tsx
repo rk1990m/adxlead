@@ -1,22 +1,51 @@
 "use client";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import { ago } from "@/lib/format";
 import { useAuth } from "@/components/providers";
 import { Badge, EmptyState, ErrorState, PageHeader, Panel, SkeletonRows, cx } from "@/components/ui";
+import { useConfirm, useToast } from "@/components/ui/feedback";
 import { IntegrationGroup, type KeyField } from "@/components/integration-group";
 import { BusinessForm, type BizField } from "@/components/settings-form";
 
 type Limits = { business_profiles: number | null; campaigns: number | null; mailboxes: number | null; contacted_per_month: number | null };  // null = no limit
 type Overview = {
   accounts: { id: number; name: string; plan: string; plan_id: string; created_at: string; is_you: boolean; leads: number; mailboxes: number;
+    status: "pending" | "active" | "suspended" | "banned"; status_reason: string | null; domain: string | null;
     usage: Partial<Record<keyof Limits, number>>; limits: Limits }[];
   plans: { id: string; name: string; price_usd: number; for: string; limits: Limits; features?: string[] }[];
   ai: { order: string[]; ready: boolean; writer: string | null; reviewer: string | null };
   platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string };
 };
+
+const STATUS: Record<string, string> = { pending: "Waiting for approval", active: "Active", suspended: "Paused", banned: "Banned" };
+
+/** Approve a new sign-up, pause an account while you look into it, or ban it (no refund, domain can't sign up again). */
+function AccountActions({ id, name, status }: { id: number; name: string; status: string }) {
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const m = useMutation({
+    mutationFn: (v: { status: string; reason?: string }) => api.post(`/admin/accounts/${id}/status`, v),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["admin"] }); toast.success("Account updated"); },
+    onError: (e: Error) => toast.error(e),
+  });
+  const act = async (next: string, label: string, body: string) => {
+    if (next !== "active" && !(await confirm({ title: `${label} ${name}?`, body, confirm: label, danger: next === "banned" }))) return;
+    const reason = next === "active" ? "" : (window.prompt("Reason (shown to you in this list):") || "");
+    m.mutate({ status: next, reason });
+  };
+  const btn = "rounded-md px-2 py-1 text-[12.5px] font-medium hover:bg-sunken disabled:opacity-50";
+  return (
+    <div className="flex justify-end gap-1">
+      {status !== "active" && status !== "banned" && <button className={cx(btn, "text-pine")} disabled={m.isPending} onClick={() => act("active", "Approve", "")}>{status === "pending" ? "Approve" : "Resume"}</button>}
+      {status === "active" && <button className={cx(btn, "text-amber")} disabled={m.isPending} onClick={() => act("suspended", "Pause", "Sending stops and everyone in the account is signed out until you resume it.")}>Pause</button>}
+      {status !== "banned" && <button className={cx(btn, "text-danger")} disabled={m.isPending} onClick={() => act("banned", "Ban", "The account is closed for good, nothing is refunded, and its domain can't sign up again.")}>Ban</button>}
+    </div>
+  );
+}
 
 const AI_NAME: Record<string, string> = { claude: "Claude", openai: "OpenAI", gemini: "Gemini", openrouter: "OpenRouter" };
 const lim = (n: number | null | undefined) => (n == null ? "No limit" : n.toLocaleString());
@@ -71,23 +100,25 @@ export default function AdminPage() {
         <section aria-labelledby="ac-h" className="space-y-3">
           <div>
             <h2 id="ac-h" className="text-[15px] font-semibold">Accounts</h2>
-            <p className="text-[13px] text-muted">Everyone using the platform, their plan and this month&apos;s use. Sign-up for customers comes next; for now there is your account.</p>
+            <p className="text-[13px] text-muted">Everyone using the platform, their plan and this month&apos;s use. New sign-ups wait here until you approve them; nothing is searched or sent before that.</p>
           </div>
           <Panel pad={false}>
             <div className="overflow-x-auto">
               <table className="w-full text-[13px]">
                 <thead className="text-left text-muted"><tr className="border-b border-line">
-                  {["Account", "Plan", "Leads contacted this month", "Campaigns", "Leads", "Since"].map((h) => <th key={h} className="px-4 py-2.5 font-medium">{h}</th>)}
+                  {["Account", "Status", "Plan", "Leads contacted this month", "Campaigns", "Leads", "Since", ""].map((h) => <th key={h} className="px-4 py-2.5 font-medium">{h}</th>)}
                 </tr></thead>
                 <tbody className="divide-y divide-line">
                   {d.accounts.map((a) => (
                     <tr key={a.id}>
-                      <td className="px-4 py-2.5 font-medium">{a.name}{a.is_you && <Badge tone="ml-2 bg-sunken text-muted">You</Badge>}</td>
+                      <td className="px-4 py-2.5 font-medium">{a.name}{a.is_you && <Badge tone="ml-2 bg-sunken text-muted">You</Badge>}{a.domain && <div className="text-[12px] font-normal text-muted">{a.domain}</div>}</td>
+                      <td className="px-4 py-2.5"><span className={cx(a.status === "active" ? "text-pine" : a.status === "pending" ? "text-amber" : "text-danger")}>{STATUS[a.status] || a.status}</span>{a.status_reason && <div className="text-[12px] text-muted">{a.status_reason}</div>}</td>
                       <td className="px-4 py-2.5">{a.plan}</td>
                       <td className="num px-4 py-2.5">{(a.usage.contacted_per_month ?? 0).toLocaleString()} of {lim(a.limits.contacted_per_month)}</td>
                       <td className="num px-4 py-2.5">{a.usage.campaigns ?? 0} of {lim(a.limits.campaigns)}</td>
                       <td className="num px-4 py-2.5">{a.leads.toLocaleString()}</td>
                       <td className="px-4 py-2.5 text-muted">{a.created_at ? ago(a.created_at) : ""}</td>
+                      <td className="px-4 py-2.5 text-right">{!a.is_you && <AccountActions id={a.id} name={a.name} status={a.status} />}</td>
                     </tr>
                   ))}
                 </tbody>

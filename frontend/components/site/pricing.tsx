@@ -68,7 +68,7 @@ export function PricingTable({ compact = false }: { compact?: boolean }) {
                 </ul>
               )}
               <div className="mt-auto pt-7">
-                <Link href={`/contact?plan=${p.id}`} className={cx(p.featured ? btn : btnGhost, "w-full")}>Request {p.name}</Link>
+                <a href={`/signup?plan=${p.id}`} className={cx(p.featured ? btn : btnGhost, "w-full")}>Start with {p.name}</a>
               </div>
             </>}
           </div>

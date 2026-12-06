@@ -37,11 +37,18 @@ def world(client, monkeypatch):  # noqa: F811
 
 
 def sign_in_as(client, account_id):  # noqa: F811
-    """Until sign-up exists, a customer session looks like the owner's with another account id."""
-    me = client.get("/api/v1/auth/me").get_json()
-    with client.session_transaction() as s:
-        s["account_id"] = account_id
-    return {"X-CSRF-Token": me["csrf"]}
+    """Sign in as a real customer user of that account (created verified)."""
+    from werkzeug.security import generate_password_hash
+    pc = webapp.platform_conn()
+    email = f"user{account_id}@customer{account_id}.example"
+    if not pc.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
+        pc.execute("INSERT INTO users (account_id, email, name, password_hash, email_verified_at, created_at) VALUES (?,?,?,?,?,?)",
+                   (account_id, email, "Cust", generate_password_hash("a long customer password"), db.now(), db.now()))
+        pc.commit()
+    client.post("/api/v1/auth/logout")
+    r = client.post("/api/v1/auth/login", json={"user": email, "password": "a long customer password"})
+    assert r.status_code == 200, r.get_json()
+    return {"X-CSRF-Token": r.get_json()["csrf"]}
 
 
 def test_customer_database_is_separate_and_cannot_hold_platform_tables(world):

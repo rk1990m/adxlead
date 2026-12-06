@@ -5,7 +5,7 @@ export const dynamic = "force-static";
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: { userAgent: "*", allow: "/", disallow: ["/overview", "/today", "/campaigns", "/leads", "/mailboxes", "/emails", "/inbox", "/pipeline",
-      "/proposals", "/reports", "/integrations", "/settings", "/admin", "/hunter", "/auditor", "/login", "/audit/", "/proposal/", "/u/", "/pay/", "/api/", "/classic/"] },
+      "/proposals", "/reports", "/integrations", "/settings", "/admin", "/hunter", "/auditor", "/login", "/verify", "/reset", "/forgot", "/audit/", "/proposal/", "/u/", "/pay/", "/api/", "/classic/"] },
     sitemap: "https://adxlead.com/sitemap.xml",
   };
 }

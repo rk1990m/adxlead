@@ -79,7 +79,7 @@ export function SiteHeader() {
         </nav>
         <div className="ml-auto hidden items-center gap-2 sm:flex">
           <a href="/login" className="rounded-md px-3 py-2 text-[15px] hover:text-lav-ink">Log in</a>
-          <Link href="/contact" className="inline-flex h-10 items-center rounded-lg bg-post px-4 text-[15px] font-medium text-white transition-colors duration-150 hover:bg-post-deep">Request access</Link>
+          <a href="/signup" className="inline-flex h-10 items-center rounded-lg bg-post px-4 text-[15px] font-medium text-white transition-colors duration-150 hover:bg-post-deep">Start free trial</a>
         </div>
         <button type="button" className="ml-auto rounded-md p-2 lg:hidden sm:ml-0" aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           {open ? <X className="size-5" /> : <Menu className="size-5" />}
@@ -99,7 +99,7 @@ export function SiteHeader() {
           ) : <Link key={n.href} href={n.href} className="block border-t border-line py-3 text-[16px]">{n.label}</Link>)}
           <div className="mt-4 flex gap-2">
             <a href="/login" className={cx(btnGhost, "flex-1")}>Log in</a>
-            <Link href="/contact" className={cx(btn, "flex-1")}>Request access</Link>
+            <a href="/signup" className={cx(btn, "flex-1")}>Start free trial</a>
           </div>
         </nav>
       )}
@@ -167,7 +167,7 @@ export function CtaBand({ title = "See it work on your own buyers", text = "Tell
           <p className="mt-3 max-w-[55ch] text-[17px] text-muted">{text}</p>
         </div>
         <div className="flex flex-wrap gap-3">
-          <Link href="/contact" className={btn}>Request access</Link>
+          <a href="/signup" className={btn}>Start free trial</a>
           <Link href="/pricing" className={btnGhost}>See pricing</Link>
         </div>
       </div>

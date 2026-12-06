@@ -84,6 +84,7 @@ export type Me = {
   autopilot_paused: boolean | null;
   workspace: { name: string; kind: string } | null;
   is_admin?: boolean;
+  account_status?: "pending" | "active" | "suspended" | "banned" | null;
   plan?: { id: string; name: string; trial_days_left: number | null; expired: boolean } | null;
 };
 

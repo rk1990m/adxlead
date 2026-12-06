@@ -42,7 +42,7 @@ export default function Home() {
               AdxLead finds businesses that need what you sell, checks each one, and writes them a short, specific email from your own mailbox. It sorts the replies and sends your proposal with a payment link. You decide how much it does without asking.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link href="/contact" className={btn}>Request access</Link>
+              <a href="/signup" className={btn}>Start free trial</a>
               <Link href="/features" className={btnGhost}>How it works</Link>
             </div>
             <p className="mt-6 text-[14px] text-muted">For developer and IT services companies, web, marketing and AI automation agencies, and anyone selling to businesses by email.</p>

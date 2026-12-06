@@ -138,6 +138,14 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   for customers are `a<acct>-<lead>.<sig>` (`optout.parse`); webhooks for customers `/webhooks/<p>/<acct>/<campaign>`.
 - Cron `find`/`work` run every active account (`cli.run_accounts`); suspended/banned/pending accounts don't run.
   `master.erase` reaches every account database. Isolation tests: `tests/test_isolation.py` (add one for every new route).
+- Sign-up / sign-in (`accounts.py`, routes `/auth/signup|verify|resend-verify|forgot|reset`, pages `/signup /verify /forgot
+  /reset`): business email only (free + disposable domains refused, MX required), one account per domain, banned domains
+  can't return, 3 sign-ups/hour and 6/day per IP, honeypot `website_url` + 3-second minimum (bots get a fake "ok"), password
+  >= 10 chars, terms version + IP recorded. Invite-only beta: new accounts are `pending` until the owner approves them in
+  Admin (`POST /admin/accounts/<id>/status` active|suspended|banned; approving starts the trial; suspend/ban sign everyone
+  out via `users.token_version`). Owner still signs in with DASHBOARD_USER; customers with their email (`session.uid`).
+  Links in auth emails use APP_URL, never the Host header. Tokens: single use, expiring, only SHA-256 stored.
+  Tests: `tests/test_signup.py`.
 - Known gap: "one company, one cold sequence at a time" (`sequencer.busy_elsewhere`) is per account, not across accounts.
 
 ## Commands

@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import auditor, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools
+from .. import accounts, auditor, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -63,11 +63,34 @@ def cfg():
     return _app().cfg()
 
 
+def signed_in():
+    """Owner: user name + owner password version. Customer: user id + token version, account not banned."""
+    if not session.get("user"):
+        return False
+    if session.get("uid"):
+        return accounts.session_valid(_app().platform_conn(), session["uid"], session.get("account_id") or 0, session.get("tv"))
+    return int(session.get("account_id") or 1) == 1 and session.get("pv") == _app()._password_version()
+
+
+def _account_status():
+    if not session.get("uid"):
+        return "active"
+    row = _app().platform_conn().execute("SELECT status FROM accounts WHERE id=?", (int(session.get("account_id") or 0),)).fetchone()
+    return row["status"] if row else "banned"
+
+
+ALWAYS_OPEN = {"api.me", "api.api_logout", "api.settings_password", "api.settings_get"}
+
+
 def api_login_required(fn):
     @wraps(fn)
     def wrapper(*a, **kw):
-        if not session.get("user") or session.get("pv") != _app()._password_version():
+        if not signed_in():
+            session.clear()
             return jsonify(error="not_authenticated"), 401
+        if _account_status() == "suspended" and request.endpoint not in ALWAYS_OPEN:
+            return jsonify(error="account_suspended", message="This account is paused while we review it. "
+                           "Write to us if you have questions."), 403
         return fn(*a, **kw)
     return wrapper
 
@@ -82,14 +105,14 @@ def _plan_info():
 
 
 def is_admin():
-    """The platform owner (account 1). Until SaaS accounts exist the one dashboard login is the owner."""
-    return bool(session.get("user")) and int(session.get("account_id") or 1) == 1
+    """The platform owner: the owner login (account 1). Customer users are never admins."""
+    return bool(session.get("user")) and not session.get("uid") and int(session.get("account_id") or 1) == 1
 
 
 def admin_required(fn):
     @wraps(fn)
     def wrapper(*a, **kw):
-        if not session.get("user") or session.get("pv") != _app()._password_version():
+        if not signed_in():
             return jsonify(error="not_authenticated"), 401
         if not is_admin():
             return jsonify(error="forbidden", message="Only the platform owner can open the admin panel."), 403
@@ -170,12 +193,18 @@ def job_get(jid):
 def me():
     if "csrf" not in session:
         session["csrf"] = secrets.token_hex(16)
-    signed_in = bool(session.get("user")) and session.get("pv") == _app()._password_version()
-    return jsonify(authenticated=signed_in, user=session.get("user") if signed_in else None,
-                   csrf=session["csrf"], first_login=ss.FIRST_PASSWORD_FILE.exists(),
-                   autopilot_paused=db.autopilot_paused(conn()) if signed_in else None,
-                   workspace={"name": cfg()["offer"].get("company", "My workspace"), "kind": "owner"} if signed_in else None,
-                   is_admin=is_admin() if signed_in else False, plan=_plan_info() if signed_in else None)
+    ok = signed_in()
+    status = _account_status() if ok else None
+    name = None
+    if ok and session.get("uid"):
+        row = _app().platform_conn().execute("SELECT name FROM accounts WHERE id=?", (int(session["account_id"]),)).fetchone()
+        name = row["name"] if row else None
+    return jsonify(authenticated=ok, user=session.get("user") if ok else None,
+                   csrf=session["csrf"], first_login=ss.FIRST_PASSWORD_FILE.exists() and not session.get("uid"),
+                   autopilot_paused=db.autopilot_paused(conn()) if ok else None,
+                   workspace={"name": name or cfg()["offer"].get("company") or "My workspace",
+                              "kind": "customer" if session.get("uid") else "owner"} if ok else None,
+                   account_status=status, is_admin=is_admin() if ok else False, plan=_plan_info() if ok else None)
 
 
 @bp.post("/auth/login")
@@ -187,20 +216,133 @@ def api_login():
     if w._locked(*keys):
         return jsonify(error="locked", message="Too many failed attempts. Try again in 15 minutes."), 429
     import hmac
+    pc = _app().platform_conn()
+    if "@" in name:                                   # a customer signs in with their email
+        try:
+            user = accounts.authenticate(pc, name, data.get("password", ""))
+        except accounts.AuthFailed as exc:
+            if exc.reason == "invalid":
+                w._record_fail(*keys)
+            db.log_event(pc, None, "login_failed", f"{request.remote_addr} {name[:60]} {exc.reason}")
+            return jsonify(error=exc.reason, message=exc.message), 401 if exc.reason == "invalid" else 403
+        for k in keys:
+            w._fails.pop(k, None)
+        session.clear()
+        session.permanent = True
+        session.update(user=user["email"], uid=user["id"], account_id=user["account_id"], tv=user["token_version"],
+                       csrf=secrets.token_hex(16))
+        return jsonify(ok=True, csrf=session["csrf"], first_login=False)
     user_ok = hmac.compare_digest(name.encode(), env("DASHBOARD_USER", "admin").encode())
-    pw_ok = ss.check_password(conn(), str(data.get("password", "")))
+    pw_ok = ss.check_password(pc, str(data.get("password", "")))
     if not (user_ok and pw_ok):
         w._record_fail(*keys)
-        db.log_event(conn(), None, "login_failed", f"{request.remote_addr} {name}")
+        db.log_event(pc, None, "login_failed", f"{request.remote_addr} {name}")
         return jsonify(error="invalid", message="Wrong user name or password."), 401
     for k in keys:
         w._fails.pop(k, None)
     session.clear()
     session.permanent = True
     session["user"] = name
+    session["account_id"] = 1
     session["pv"] = w._password_version()
     session["csrf"] = secrets.token_hex(16)
     return jsonify(ok=True, csrf=session["csrf"], first_login=ss.FIRST_PASSWORD_FILE.exists())
+
+
+# ------------------------------------------------------------------ customer sign-up, verify, reset
+def _app_url(path):
+    """Links in sign-up emails always use our configured address, never the request's Host header."""
+    base = (env("APP_URL") or env("DASHBOARD_URL") or "https://adxlead.com").rstrip("/")
+    return f"{base}{path}"
+
+
+def _client_ip():
+    return request.remote_addr or "?"
+
+
+@bp.post("/auth/signup")
+def auth_signup():
+    if session.get("user"):
+        return jsonify(error="signed_in", message="You're already signed in."), 400
+    pc = _app().platform_conn()
+    try:
+        acct, uid, token = accounts.signup(pc, body(), _client_ip(), auditor.has_mx)
+    except accounts.SignupBlocked as exc:
+        if exc.reason in ("honeypot", "too_fast"):      # bots: look like it worked, create nothing
+            return jsonify(ok=True)
+        return jsonify(error=exc.reason, message=exc.message), 429 if exc.reason == "rate_limited" else 400
+    user = pc.execute("SELECT email, name FROM users WHERE id=?", (uid,)).fetchone()
+    try:
+        accounts.send_verify(user["email"], user["name"], _app_url(f"/verify?token={token}"))
+    except Exception as exc:
+        log.warning("verification email failed: %s", exc)
+    notify.owner("New sign-up waiting for approval", f"{user['name']} <{user['email']}>, account #{acct}. "
+                 f"Approve it in the admin panel.")
+    return jsonify(ok=True)
+
+
+@bp.post("/auth/verify")
+def auth_verify():
+    uid = accounts.verify_email(_app().platform_conn(), body().get("token"))
+    if not uid:
+        return jsonify(error="bad_token", message="This link has expired or was already used. Log in to get a new one."), 400
+    return jsonify(ok=True)
+
+
+@bp.post("/auth/resend-verify")
+def auth_resend_verify():
+    """Same answer whether or not the email exists (no account discovery)."""
+    pc = _app().platform_conn()
+    email = str(body().get("email") or "").strip().lower()[:254]
+    found = accounts.request_reset(pc, email, _client_ip())          # shares the reset rate limit
+    if found:
+        uid, _reset = found
+        user = pc.execute("SELECT email, name, email_verified_at FROM users WHERE id=?", (uid,)).fetchone()
+        if user and not user["email_verified_at"]:
+            try:
+                accounts.send_verify(user["email"], user["name"],
+                                     _app_url(f"/verify?token={accounts.make_token(pc, uid, 'verify', accounts.VERIFY_HOURS)}"))
+            except Exception as exc:
+                log.warning("verification email failed: %s", exc)
+    return jsonify(ok=True)
+
+
+@bp.post("/auth/forgot")
+def auth_forgot():
+    """Same answer whether or not the email exists (no account discovery)."""
+    pc = _app().platform_conn()
+    found = accounts.request_reset(pc, body().get("email"), _client_ip())
+    if found:
+        uid, token = found
+        email = pc.execute("SELECT email FROM users WHERE id=?", (uid,)).fetchone()["email"]
+        try:
+            accounts.send_reset(email, _app_url(f"/reset?token={token}"))
+        except Exception as exc:
+            log.warning("reset email failed: %s", exc)
+    return jsonify(ok=True)
+
+
+@bp.post("/auth/reset")
+def auth_reset():
+    data = body()
+    try:
+        accounts.reset_password(_app().platform_conn(), data.get("token"), str(data.get("password") or ""))
+    except accounts.AuthFailed as exc:
+        return jsonify(error=exc.reason, message=exc.message), 400
+    session.clear()
+    return jsonify(ok=True)
+
+
+@bp.post("/admin/accounts/<int:account_id>/status")
+@admin_required
+def admin_account_status(account_id):
+    data = body()
+    try:
+        status = accounts.set_status(_app().platform_conn(), account_id, str(data.get("status") or ""), str(data.get("reason") or ""))
+    except ValueError as exc:
+        return jsonify(error="bad_request", message=str(exc)), 400
+    db.log_event(_app().platform_conn(), None, f"account_{status}", f"#{account_id} {str(data.get('reason') or '')[:200]}")
+    return jsonify(ok=True, status=status)
 
 
 @bp.post("/auth/logout")
@@ -2078,10 +2220,16 @@ def settings_business():
 @api_login_required
 def settings_password():
     data = body()
-    if not ss.check_password(conn(), str(data.get("current", ""))):
+    if session.get("uid"):
+        try:
+            session["tv"] = accounts.change_password(_app().platform_conn(), session["uid"], data.get("current", ""), str(data.get("new", "")))
+        except accounts.AuthFailed as exc:
+            return jsonify(error=exc.reason, message=exc.message), 400
+        return jsonify(ok=True)
+    if not ss.check_password(_app().platform_conn(), str(data.get("current", ""))):
         return jsonify(error="wrong_password", message="Current password is wrong."), 400
     try:
-        ss.change_password(conn(), str(data.get("new", "")))
+        ss.change_password(_app().platform_conn(), str(data.get("new", "")))
     except ValueError as exc:
         return jsonify(error="weak_password", message=str(exc)), 400
     session["pv"] = _app()._password_version()

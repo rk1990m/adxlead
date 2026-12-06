@@ -1,0 +1,177 @@
+"""Customer sign-up, verification, sign-in, password reset and the owner's approve / suspend / ban."""
+import time
+
+import pytest
+
+from salesagent import accounts, auditor, db
+from salesagent.web import app as webapp
+from test_api import Api, client  # noqa: F401  (fixture)
+
+GOOD = {"name": "Priya Shah", "company": "Rank Studio", "email": "priya@rankstudio.example", "password": "blue river morning walk",
+        "accept_terms": True}
+
+
+@pytest.fixture
+def mail(monkeypatch):
+    sent = []
+    monkeypatch.setattr(accounts, "send_verify", lambda email, name, link, sender=None: sent.append(("verify", email, link)))
+    monkeypatch.setattr(accounts, "send_reset", lambda email, link, sender=None: sent.append(("reset", email, link)))
+    return sent
+
+
+def signup(client, **kw):  # noqa: F811
+    data = {**GOOD, "started_at": (time.time() - 30) * 1000, **kw}
+    csrf = client.get("/api/v1/auth/me").get_json()["csrf"]
+    return client.post("/api/v1/auth/signup", json=data, headers={"X-CSRF-Token": csrf})
+
+
+def post(c, url, data, **headers):
+    """POST with the session's CSRF token, like the app does."""
+    csrf = c.get("/api/v1/auth/me").get_json()["csrf"]
+    return c.post(url, json=data, headers={"X-CSRF-Token": csrf, **headers})
+
+
+def token_from(link):
+    return link.split("token=", 1)[1]
+
+
+@pytest.mark.parametrize("change,reason", [
+    ({"email": "priya@gmail.com"}, "free_email"),
+    ({"email": "x@mailinator.com"}, "disposable"),
+    ({"email": "not-an-email"}, "bad_email"),
+    ({"password": "short"}, "weak_password"),
+    ({"password": "password123"}, "weak_password"),
+    ({"accept_terms": False}, "terms"),
+    ({"company": ""}, "missing"),
+])
+def test_signup_refuses_bad_input(client, mail, change, reason):  # noqa: F811
+    r = signup(client, **change)
+    assert r.status_code == 400 and r.get_json()["error"] == reason
+    assert webapp.platform_conn().execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+
+
+def test_signup_needs_a_domain_that_receives_email(client, mail, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(auditor, "has_mx", lambda d: False)
+    assert signup(client).get_json()["error"] == "no_mx"
+
+
+def test_bots_are_silently_ignored(client, mail):  # noqa: F811
+    assert signup(client, website_url="http://spam.example").get_json() == {"ok": True}       # honeypot
+    assert signup(client, started_at=time.time() * 1000).get_json() == {"ok": True}           # filled in under 3 s
+    assert webapp.platform_conn().execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0 and mail == []
+
+
+def test_signups_are_rate_limited_per_network(client, mail):  # noqa: F811
+    for i in range(3):
+        assert signup(client, email=f"p{i}@studio{i}.example").status_code == 200
+    r = signup(client, email="p9@studio9.example")
+    assert r.status_code == 429 and r.get_json()["error"] == "rate_limited"
+
+
+def test_full_flow_pending_until_approved_then_trial_starts(client, mail):  # noqa: F811
+    assert signup(client).get_json() == {"ok": True}
+    pc = webapp.platform_conn()
+    acct = pc.execute("SELECT * FROM accounts WHERE domain='rankstudio.example'").fetchone()
+    user = pc.execute("SELECT * FROM users WHERE email=?", (GOOD["email"],)).fetchone()
+    assert acct["status"] == "pending" and acct["plan"] == "trial" and user["terms_version"]
+    assert user["password_hash"] != GOOD["password"]
+    # one account per business domain
+    assert signup(client, email="other@rankstudio.example").get_json()["error"] == "domain_taken"
+    # can't sign in before confirming the email
+    r = post(client, "/api/v1/auth/login", {"user": GOOD["email"], "password": GOOD["password"]})
+    assert r.status_code == 403 and r.get_json()["error"] == "unverified"
+    kind, to, link = mail[0]
+    assert kind == "verify" and to == GOOD["email"] and link.startswith("https://adxlead.com/verify?token=")
+    assert post(client, "/api/v1/auth/verify", {"token": token_from(link)}).get_json() == {"ok": True}
+    assert post(client, "/api/v1/auth/verify", {"token": token_from(link)}).status_code == 400   # single use
+    r = post(client, "/api/v1/auth/login", {"user": GOOD["email"], "password": GOOD["password"]})
+    assert r.status_code == 200
+    me = client.get("/api/v1/auth/me").get_json()
+    assert me["authenticated"] and me["account_status"] == "pending" and me["workspace"]["kind"] == "customer"
+    assert me["is_admin"] is False and client.get("/api/v1/admin/overview").status_code == 403
+    assert db.accounts_to_run(pc) == [1]                     # pending: nothing runs or sends
+    # the owner approves: the trial starts and the account runs
+    owner = Api(webapp.app.test_client())
+    assert owner.post(f"/admin/accounts/{acct['id']}/status", {"status": "active"}).get_json()["status"] == "active"
+    row = pc.execute("SELECT * FROM accounts WHERE id=?", (acct["id"],)).fetchone()
+    assert row["trial_ends_at"] and acct["id"] in db.accounts_to_run(pc)
+
+
+def _active_customer(client, mail):  # noqa: F811
+    signup(client)
+    pc = webapp.platform_conn()
+    post(client, "/api/v1/auth/verify", {"token": token_from(mail[0][2])})
+    acct = pc.execute("SELECT id FROM accounts WHERE domain='rankstudio.example'").fetchone()["id"]
+    accounts.set_status(pc, acct, "active")
+    post(client, "/api/v1/auth/login", {"user": GOOD["email"], "password": GOOD["password"]})
+    return acct
+
+
+def test_suspend_blocks_the_app_and_ban_ends_everything(client, mail):  # noqa: F811
+    acct = _active_customer(client, mail)
+    pc = webapp.platform_conn()
+    assert client.get("/api/v1/leads").status_code == 200
+    accounts.set_status(pc, acct, "suspended", "high bounces")
+    # suspension signs everyone out; after signing in again the app says why
+    assert client.get("/api/v1/leads").status_code == 401
+    post(client, "/api/v1/auth/login", {"user": GOOD["email"], "password": GOOD["password"]})
+    r = client.get("/api/v1/leads")
+    assert r.status_code == 403 and r.get_json()["error"] == "account_suspended"
+    assert acct not in db.accounts_to_run(pc)
+    accounts.set_status(pc, acct, "banned", "spam")
+    assert client.get("/api/v1/auth/me").get_json()["authenticated"] is False
+    r = post(client, "/api/v1/auth/login", {"user": GOOD["email"], "password": GOOD["password"]})
+    assert r.status_code == 403 and r.get_json()["error"] == "banned"
+    # the banned business can't come back with another address
+    assert signup(webapp.app.test_client(), email="new@rankstudio.example").get_json()["error"] == "banned_domain"
+
+
+def test_owner_account_cannot_be_changed(client):  # noqa: F811
+    with pytest.raises(ValueError):
+        accounts.set_status(webapp.platform_conn(), 1, "banned")
+
+
+def test_password_reset_is_private_single_use_and_signs_out_other_sessions(client, mail, monkeypatch):  # noqa: F811
+    _active_customer(client, mail)
+    monkeypatch.setenv("APP_URL", "https://app.adxlead.example")
+    other = webapp.app.test_client()
+    post(other, "/api/v1/auth/login", {"user": GOOD["email"], "password": GOOD["password"]})
+    assert other.get("/api/v1/leads").status_code == 200
+    anon = webapp.app.test_client()
+    csrf = anon.get("/api/v1/auth/me").get_json()["csrf"]
+    assert post(anon, "/api/v1/auth/forgot", {"email": "nobody@nowhere.example"}).get_json() == {"ok": True}
+    assert post(anon, "/api/v1/auth/forgot", {"email": GOOD["email"]}).get_json() == {"ok": True}
+    kind, _to, link = mail[-1]
+    assert kind == "reset" and link.startswith("https://app.adxlead.example/reset?token=")   # configured, never the Host header
+    tok = token_from(link)
+    assert post(anon, "/api/v1/auth/reset", {"token": tok, "password": "short"}).status_code == 400
+    assert post(anon, "/api/v1/auth/reset", {"token": tok, "password": "green hills after rain"}).get_json() == {"ok": True}
+    assert post(anon, "/api/v1/auth/reset", {"token": tok, "password": "another long password"}).status_code == 400
+    assert other.get("/api/v1/leads").status_code == 401                                 # old sessions end
+    assert post(client, "/api/v1/auth/login", {"user": GOOD["email"], "password": "green hills after rain"}).status_code == 200
+
+
+def test_reset_requests_are_rate_limited(client, mail):  # noqa: F811
+    _active_customer(client, mail)
+    before = len(mail)
+    anon = webapp.app.test_client()
+    csrf = anon.get("/api/v1/auth/me").get_json()["csrf"]
+    for _ in range(6):
+        post(anon, "/api/v1/auth/forgot", {"email": GOOD["email"]}, headers={"X-CSRF-Token": csrf})
+    assert len(mail) - before == 3
+
+
+def test_customer_password_change_bumps_sessions(client, mail):  # noqa: F811
+    _active_customer(client, mail)
+    csrf = client.get("/api/v1/auth/me").get_json()["csrf"]
+    other = webapp.app.test_client()
+    post(other, "/api/v1/auth/login", {"user": GOOD["email"], "password": GOOD["password"]})
+    r = post(client, "/api/v1/settings/password", {"current": GOOD["password"], "new": "a brand new long phrase"})
+    assert r.get_json() == {"ok": True}
+    assert client.get("/api/v1/leads").status_code == 200 and other.get("/api/v1/leads").status_code == 401
+
+
+def test_customer_cannot_open_the_classic_dashboard(client, mail):  # noqa: F811
+    _active_customer(client, mail)
+    r = client.get("/classic/")
+    assert r.status_code in (302, 303) and "/classic" not in (r.headers.get("Location") or "")

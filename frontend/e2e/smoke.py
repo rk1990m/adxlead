@@ -24,8 +24,12 @@ PAGES = [("/overview", "Overview"), ("/today", "Today"), ("/hunter", "Lead Hunte
 problems = []
 
 
+EXPECTED_400 = ("/api/v1/auth/signup",)      # the smoke test checks that a Gmail sign-up is refused
+
+
 def watch(page, tag):
-    page.on("console", lambda m: m.type == "error" and problems.append(f"{tag} console: {m.text[:200]}"))
+    page.on("console", lambda m: m.type == "error" and not ("400" in m.text and any(x in (m.location or {}).get("url", "") for x in EXPECTED_400))
+            and problems.append(f"{tag} console: {m.text[:200]}"))
     page.on("pageerror", lambda e: problems.append(f"{tag} pageerror: {e}"))
     page.on("response", lambda r: "/api/" in r.url and r.status >= 500 and problems.append(f"{tag} {r.status} {r.url}"))
 
@@ -60,11 +64,17 @@ with sync_playwright() as p:
                 problems.append(f"site {vp} {path}: overflows by {ov}px")
         if vp == "desktop":
             page.goto(BASE + "/pricing")
-            page.get_by_role("link", name="Request Growth").click()
-            expect(page.get_by_label("Plan")).to_have_value("growth")
-            page.get_by_label("Work email").fill("nope")
-            page.get_by_role("button", name="Request access").click()
-            expect(page.get_by_text("Enter an email like")).to_be_visible()
+            page.get_by_role("link", name="Start with Growth").click()
+            page.wait_for_url(lambda u: "/signup" in u)
+            page.wait_for_timeout(3200)                      # the form refuses sign-ups filled in under 3 seconds
+            page.get_by_label("Your name").fill("E2E Tester")
+            page.get_by_label("Company").fill("E2E Agency")
+            page.get_by_label("Work email").fill("e2e@gmail.com")
+            page.get_by_role("textbox", name="Password").fill("a long e2e password phrase")
+            page.get_by_role("checkbox").check()
+            page.get_by_role("button", name="Create account").click()
+            expect(page.get_by_text("free mailboxes like Gmail")).to_be_visible()
+            page.goto(BASE + "/contact")
             page.get_by_label("Work email").fill(f"e2e{int(time.time())}@agency.example")
             page.get_by_role("button", name="Request access").click()
             expect(page.get_by_text("Thanks, we have your request")).to_be_visible()
@@ -79,7 +89,7 @@ with sync_playwright() as p:
         page = ctx.new_page()
         watch(page, vp)
         page.goto(BASE + "/login")
-        page.get_by_label("User").fill("admin")
+        page.get_by_label("Email").fill("admin")
         page.get_by_role("textbox", name="Password").fill("e2e-test-password")
         page.get_by_role("button", name="Log in").click()
         page.wait_for_url(lambda u: "/login" not in u)
@@ -104,7 +114,7 @@ with sync_playwright() as p:
     page = ctx.new_page()
     watch(page, "flow")
     page.goto(BASE + "/login")
-    page.get_by_label("User").fill("admin")
+    page.get_by_label("Email").fill("admin")
     page.get_by_role("textbox", name="Password").fill("e2e-test-password")
     page.get_by_role("button", name="Log in").click()
     page.wait_for_url(lambda u: "/login" not in u)
