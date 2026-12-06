@@ -10,6 +10,7 @@ import { TwoStepPanel } from "@/components/two-step";
 import { DataTab, TeamTab } from "@/components/team-tab";
 import { useAuth } from "@/components/providers";
 import { IntegrationGroup, type KeyField } from "@/components/integration-group";
+import { TelegramCard } from "@/components/booking-ui";
 import Link from "next/link";
 import { BulkEmailTab } from "@/components/bulk-email";
 import { BusinessForm, type BizField } from "@/components/settings-form";
@@ -27,7 +28,7 @@ const TABS = [
 const BIZ_TAB: Record<string, string[]> = {
   general: ["offer.sender_name", "offer.sender_title", "offer.postal_address", "offer.booking_link", "offer.call_to_action", "offer.banned_phrases", "deals.max_extra_discount"],
 };
-const PLATFORM_GROUPS = ["AI", "Optional", "SaaS billing", "AdxLead email", "Offsite backup"];   // set by the platform owner in Admin, never by SaaS users
+const PLATFORM_GROUPS = ["AI", "Optional", "SaaS billing", "AdxLead email", "Offsite backup", "Telegram bot"];   // set by the platform owner in Admin, never by SaaS users
 function SecurityTab({ first }: { first: boolean }) {
   const toast = useToast();
   const router = useRouter();
@@ -105,6 +106,7 @@ function SettingsInner() {
             <div className="space-y-4">
               <p className="flex items-center gap-2 text-[13px] text-muted"><PlugZap className="size-4" /> {setupCount} of {shown.length} groups set up. Secrets are encrypted and never shown again after saving.</p>
               {shown.map(([g, f]) => <IntegrationGroup key={g} group={g} fields={f} />)}
+              <TelegramCard />
               <p className="text-[13px] text-muted">Email accounts are set up in <Link href="/mailboxes" className="font-medium text-pine underline underline-offset-2">Mailboxes</Link>.
                 {me?.is_admin && <> AI keys and data keys are in <Link href="/admin" className="font-medium text-pine underline underline-offset-2">Admin</Link>.</>}</p>
             </div>

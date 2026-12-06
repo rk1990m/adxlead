@@ -161,6 +161,8 @@ def merged(base, camp):
         checks = [c for g in _pb.preset(pb["type"])["checks"] for c in CHECKS.get(g, [])]
     if checks:
         out.setdefault("auditor", {})["checks"] = list(checks)
+    if s.get("interest"):
+        out["interest"] = s["interest"]      # how interested people are answered (booking.py)
     mode = camp["mode"] if "mode" in camp.keys() else "settings"
     if mode in ("auto", "manual"):
         out["autopilot"] = mode == "auto"

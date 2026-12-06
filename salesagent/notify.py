@@ -7,14 +7,15 @@ from .config import env
 log = logging.getLogger(__name__)
 
 
-def owner(subject, body, cfg=None, mail_sender=None):
+def owner(subject, body, cfg=None, mail_sender=None, attachments=None):
     """Best-effort: never raises."""
     sent = False
     to = env("OWNER_EMAIL")
     if to:
         try:
             from . import mailer
-            (mail_sender or mailer.send)(to, f"[Sales Agent] {subject}", body)
+            extra = {"attachments": attachments} if attachments else {}
+            (mail_sender or mailer.send)(to, f"[Sales Agent] {subject}", body, **extra)
             sent = True
         except Exception as exc:
             log.warning("owner email failed: %s", exc)

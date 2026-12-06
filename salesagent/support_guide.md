@@ -110,6 +110,16 @@ AdxLead does not send bulk newsletters and does not sell email lists.
 - Mailchimp or Brevo: Settings, Bulk email. AdxLead only adds people who replied or paid to the customer's list;
   it never sends newsletters itself. Guide: https://adxlead.com/help/mailchimp-brevo
 - First campaign walkthrough: https://adxlead.com/help/first-campaign
+- When someone is interested (campaign, Sending step, "When someone is interested"): AdxLead booking page (paid plans
+  only, not the trial), the customer's own booking link (Calendly, Cal.com...), ask for a time by email, or email only
+  with no call. A box there takes the customer's own instructions for answering interested people.
+- Booking page: the customer sets days, hours, time zone, call length, gap between calls, most calls a day, earliest
+  booking and how many days ahead, plus their Zoom/Meet/Teams link. The lead gets their own link on the customer's link
+  domain, picks a time in their own time zone, and gets a confirmation with a calendar invite; they can move or cancel it
+  from the same link. The lead is reminded 24 hours before; the customer 1 hour before. Upcoming calls show on Today,
+  where the customer can cancel one (the lead gets an email).
+- Telegram: Settings, Integrations, "Telegram notifications", Connect Telegram, then press Start in the bot and Check.
+  It sends only that account's booking news (new call, 1-hour reminder, changes). Disconnect there or block the bot.
 
 ## 10. Team
 

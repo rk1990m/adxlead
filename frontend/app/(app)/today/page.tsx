@@ -9,6 +9,7 @@ import { useJob } from "@/lib/hooks";
 import { money } from "@/lib/format";
 import { Button, EmptyState, ErrorState, PageHeader, Panel, SkeletonRows } from "@/components/ui";
 import { EmailCard, JobBar } from "@/components/shared";
+import { UpcomingCalls } from "@/components/booking-ui";
 import { useToast } from "@/components/ui/feedback";
 
 type Today = { approvals: Message[]; proposal_drafts: DealRow[]; scheduled: Message[]; metrics: Record<string, number> };
@@ -51,6 +52,8 @@ export default function TodayPage() {
                 : <p className="text-[13px] text-muted">No replies waiting.</p>}
             </section>
           </div>
+          <div className="space-y-6 self-start">
+          <UpcomingCalls />
           <Panel title={`Going out today (${data.scheduled.length})`} pad={false} className="self-start">
             {data.scheduled.length ? <ul className="max-h-[560px] divide-y divide-line overflow-y-auto">{data.scheduled.map((m) => (
               <li key={m.id} className="px-4 py-2.5">
@@ -59,6 +62,7 @@ export default function TodayPage() {
               </li>))}</ul>
               : <EmptyState title="Nothing scheduled for today" />}
           </Panel>
+          </div>
         </div>
       )}
     </>

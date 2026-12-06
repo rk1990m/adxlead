@@ -72,6 +72,7 @@ ENV_FIELDS = [
     ("BACKUP_S3_ENDPOINT", "Endpoint (not needed for Amazon S3)", "R2: https://<account id>.r2.cloudflarestorage.com  B2: https://s3.us-west-004.backblazeb2.com", False, "Offsite backup"),
     ("BACKUP_S3_ACCESS_KEY", "Access key ID", "A key that can only write to this bucket", False, "Offsite backup"),
     ("BACKUP_S3_SECRET_KEY", "Secret access key", "", True, "Offsite backup"),
+    ("TELEGRAM_BOT_TOKEN", "Bot token", "From @BotFather in Telegram: /newbot, then copy the token. Users connect their own Telegram in Settings, Integrations and get only their booking notifications.", True, "Telegram bot"),
     ("GOOGLE_PLACES_API_KEY", "Google Places API key (optional)", "Only used if the free Google Maps scraper is unavailable", True, "Optional"),
     ("PAGESPEED_API_KEY", "PageSpeed API key (optional)", "Adds Google speed scores to audits", True, "Optional"),
 ]

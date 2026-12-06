@@ -19,6 +19,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from .. import campaigns, net, cli, db, deals, mailboxes, optout, webhooks, payments, pricing, twofa
 from .. import settings_store as ss
 from ..config import env, load_config, reset_account_env, set_account_env
+from ..schedule import iso, parse as schedule_parse
 
 app = Flask(__name__)
 log = logging.getLogger(__name__)
@@ -34,7 +35,8 @@ USER_MAX_FAILS = 50          # many IPs guessing one user name: slow them down w
 MAX_TRACKED = 10000
 _fails = defaultdict(deque)
 
-PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static", "unsubscribe_page", "payment_webhook", "saas_webhook"}
+PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static", "unsubscribe_page", "payment_webhook", "saas_webhook",
+                    "booking_page"}
 BOARD = ["in_sequence", "replied", "interested", "meeting_booked", "proposal_sent", "won", "nurture"]
 
 _conn = None
@@ -615,7 +617,8 @@ def _count_view(table, col_id, token_col, token):
 def _token_account(token, kind):
     """Which account a public link belongs to: the owner's database first, then the platform index."""
     pc = platform_conn()
-    owner_sql = {"audit": "SELECT 1 FROM leads WHERE audit_token=?", "proposal": "SELECT 1 FROM deals WHERE token=?"}[kind]
+    owner_sql = {"audit": "SELECT 1 FROM leads WHERE audit_token=?", "proposal": "SELECT 1 FROM deals WHERE token=?",
+                 "booking": "SELECT 1 FROM bookings WHERE token=?"}[kind]
     if pc.execute(owner_sql, (token,)).fetchone():
         return 1
     row = pc.execute("SELECT account_id FROM public_tokens WHERE token=? AND kind=?", (token, kind)).fetchone()
@@ -730,6 +733,39 @@ def proposal_page(token):
                            money=lambda a: deals._money_c(a, d["quote"].get("currency", "USD")),
                            pay_instructions=pay.get("instructions", ""), auto=d.get("payment_provider") in ("stripe", "razorpay"),
                            just_paid=request.args.get("paid") == "1", pay_error=request.args.get("pay_error") == "1")
+
+
+@app.route("/book/<token>", methods=["GET", "POST"])
+@as_link_account("booking")
+def booking_page(token):
+    """The lead's own booking page (link from a reply). No sign-in: the unguessable token is the key."""
+    from .. import booking
+    from zoneinfo import ZoneInfo
+    c = conn()
+    row = booking.by_token(c, token) or abort(404)
+    lead = db.get_lead(c, row["lead_id"]) or abort(404)
+    lcfg = campaigns.for_lead(c, cfg(), lead)
+    s = booking.settings_for(lcfg)
+    error = None
+    if request.method == "POST":
+        action = request.form.get("action", "book")
+        try:
+            if action == "cancel":
+                booking.cancel(c, row, "lead", lcfg)
+                return redirect(url_for("booking_page", token=token, done="cancelled"), code=303)
+            booking.book(c, token, request.form.get("start", ""), request.form.get("tz", ""), request.form.get("note", ""), lcfg)
+            return redirect(url_for("booking_page", token=token, done="booked"), code=303)
+        except booking.BookingError as exc:
+            error = str(exc)
+        row = booking.by_token(c, token)
+    owner_tz = ZoneInfo(s["booking"]["tz"]) if s["booking"].get("tz") else ZoneInfo("UTC")
+    free = booking.slots(c, lcfg, ignore_id=row["id"]) if s["mode"] == "booking" else []
+    current = schedule_parse(row["start_at"]) if row["status"] == "booked" else None
+    return render_template("book.html", token=token, offer=lcfg["offer"], s=s, row=row, error=error,
+                           slots=[(iso(t), booking.when(t, owner_tz)) for t in free],
+                           current=(iso(current), booking.when(current, ZoneInfo(row["lead_tz"] or s["booking"]["tz"]))) if current else None,
+                           done=request.args.get("done"), owner_tz=s["booking"].get("tz") or "UTC",
+                           can_change=row["changes"] < booking.MAX_CHANGES), 200 if not error else 409
 
 
 @app.get("/pay/<token>")

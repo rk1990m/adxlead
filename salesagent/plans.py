@@ -40,7 +40,7 @@ PLANS = [
 TRIAL = {"id": "trial", "name": "Trial", "price_usd": 0, "price_inr": 0, "public": False, "seats": 1, "for": "14 days to try AdxLead, free",
          "limits": {"business_profiles": 1, "campaigns": 1, "mailboxes": 1, "contacted_per_month": 100},
          "rules": {"days": 14, "leads": 100, "ai_emails": 30, "auto_send": 30, "ai_drafts": 1, "proposals": 2,
-                   "search": False, "ai_qualify": False, "ai_replies": False, "bulk": False, "keep_days": 30},
+                   "search": False, "ai_qualify": False, "ai_replies": False, "bulk": False, "booking": False, "keep_days": 30},
          "features": ["14 days, free", "Up to 100 leads from AdxLead's database", "First 30 emails written by AI and sent automatically",
                       "After that, you approve every email", "1 campaign, 1 sending mailbox", "You answer replies yourself",
                       "Up to 2 proposals"]}

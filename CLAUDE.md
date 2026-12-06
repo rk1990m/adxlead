@@ -94,6 +94,18 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   no open tracking) in an HTML part beside the unchanged plain text (`mailer.html_body`, text escaped). `show_in`:
   replies (default: replies, proposals, payment emails) | all (cold too, the app warns about spam filters) | off.
   Routes `GET|POST|DELETE /campaigns/<id>/logo`, `GET /campaigns/<id>/logo.png`, `POST /campaigns/<id>/logo/show-in`.
+- Interested leads + booking (`booking.py`, campaign settings `interest`, `components/interest-panel.tsx`): mode booking (AdxLead
+  page `/book/<token>`, Flask `book.html`, public POST in PUBLIC_ENDPOINTS, token in `platform.public_tokens` kind booking) | link
+  (own booking link) | ask_time | email_only, plus the user's own `instructions` for the reply AI (`booking.prompt_lines`).
+  Default = link if a real booking link is set, else ask_time; the trial has no booking page (`plans.TRIAL.rules.booking`).
+  Slots: weekly hours in the user's tz minus booked calls of the whole account (+gap), notice, days ahead, daily max; booked
+  inside BEGIN IMMEDIATE; max 10 changes per link. Lead gets confirmation + .ics (PUBLISH/CANCEL) from its reply mailbox;
+  reminders in `work`: lead 24h before (email), user 1h before (Telegram, else email). Routes `/bookings`, `/bookings/<id>/cancel
+  {confirm}`, `/interest/options`. Link domains allow `/book/` (Caddy + nginx-links). Tests: `tests/test_booking.py`.
+- Telegram (`telegram.py`, platform tables `telegram_links`/`telegram_chats`, Admin group "Telegram bot" TELEGRAM_BOT_TOKEN): one
+  platform bot; Settings > Integrations "Connect Telegram" makes a one-time t.me/<bot>?start=<code> (SHA-256 only, 30 min), the
+  owner's `work` run and the Check button read getUpdates and link the chat to that account. Sends only that account's booking
+  news; blocked chats are disconnected; the token never appears in errors. Only api.telegram.org.
 - Campaign results: `GET /campaigns/<id>/results` (sent, replied, following up, no reply, unsubscribed, bounced,
   recovered, waiting) and the page `/campaigns/results?id=`.
 - Link domain: `PUBLIC_BASE_URL` is the user's own link domain (e.g. link.trycloudeskwork.com, A record to the

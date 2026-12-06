@@ -51,6 +51,11 @@ def work(conn, cfg, send=True):
     except Exception as exc:
         log.warning("Mailbox checks failed: %s", exc)
     out["paid"], out["proposal_followups"] = deals.tick(conn, cfg)
+    try:   # call reminders: the lead 24 hours before, the user 1 hour before (booking.py)
+        from . import booking
+        out["call_reminders"] = booking.tick(conn, cfg)
+    except Exception as exc:
+        log.warning("Booking reminders failed: %s", exc)
     try:   # new clients to the user's Mailchimp / Brevo list, when turned on
         from . import bulk
         out["bulk_added"] = bulk.sync_clients(conn)
@@ -72,6 +77,12 @@ def run_accounts(platform_conn, owner_cfg, fn, load_config=load_config):
             if acct == 1:
                 results["owner"] = fn(platform_conn, owner_cfg)
                 if fn is work:                      # AdxLead's own support inbox (support@), platform only
+                    try:                            # Telegram: connect users who pressed Start in the bot
+                        from . import telegram
+                        if telegram.configured():
+                            results["telegram_linked"] = len(telegram.poll(platform_conn))
+                    except Exception as exc:
+                        log.warning("Telegram check failed: %s", exc)
                     try:
                         from . import support
                         results["support"] = support.run(platform_conn)

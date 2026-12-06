@@ -183,6 +183,7 @@ export default function AdminPage() {
                   : <p className="flex items-start gap-2 text-[13px] text-danger"><TriangleAlert className="mt-0.5 size-4 shrink-0" />{d.platform.offsite.ok ? `Last copy ${ago(d.platform.offsite.last_at)}: the nightly job hasn't run since.` : `Last try ${ago(d.platform.offsite.last_at)} failed: ${d.platform.offsite.result}`}</p>}
           </Panel>
           {keys("Offsite backup").length > 0 && <IntegrationGroup group="Offsite backup" fields={keys("Offsite backup")} />}
+          {keys("Telegram bot").length > 0 && <IntegrationGroup group="Telegram bot" fields={keys("Telegram bot")} />}
         </section>
 
         <section aria-labelledby="pl-h" className="space-y-3">

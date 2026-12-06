@@ -50,7 +50,7 @@ export const CATEGORY_LABEL: Record<string, string> = {
 
 export const KIND_LABEL: Record<string, string> = {
   first: "Email 1", followup: "Follow-up", nurture: "Check-in", reply: "Reply", proposal: "Proposal",
-  welcome: "Welcome", renewal: "Payment reminder", inbound: "Their reply",
+  welcome: "Welcome", renewal: "Payment reminder", inbound: "Their reply", booking: "Call booking",
 };
 
 export function messageLabel(m: { kind: string; step: number }) {
@@ -63,6 +63,7 @@ const EVENT_LABEL: Record<string, string> = {
   proposal_created: "Proposal drafted", login_failed: "Failed login", job_failed: "Background job failed",
   autopilot_paused: "Autopilot paused", autopilot_resumed: "Autopilot resumed", message_approve: "Email approved",
   message_skip: "Email skipped", message_save: "Email edited", message_written: "Reply written",
+  call_booked: "Booked a call", call_moved: "Moved the call", call_cancelled: "Call cancelled",
 };
 
 export function eventLabel(type: string) {

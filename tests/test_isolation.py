@@ -191,3 +191,27 @@ def test_campaign_logos_belong_to_one_account(client, world):  # noqa: F811
     assert client.get(f"/api/v1/campaigns/{tcid}/logo").get_json()["has_logo"] is False
     r = client.get(f"/api/v1/campaigns/{oid}/logo.png")
     assert r.status_code == 404 or b"owner logo" not in r.get_data()
+
+
+def test_booking_links_and_calls_stay_in_their_account(world, client, monkeypatch):  # noqa: F811
+    from salesagent import booking, mailer, notify
+    monkeypatch.setattr(mailer, "send", lambda *a, **k: "<m@x>")
+    monkeypatch.setattr(notify, "owner", lambda *a, **k: True)
+    tc = world["tc"]
+    lead = db.get_lead(tc, world["tenant_lead"])
+    tcfg = {**campaigns.for_lead(tc, tenant_config(), lead),
+            "interest": {"mode": "booking", "booking": {**booking.DEFAULT_BOOKING, "weekdays": list(range(7)), "start": "00:00",
+                                                         "end": "23:30", "notice_hours": 0}}}
+    row = booking.invite(tc, lead, tcfg)
+    pc = webapp.platform_conn()
+    assert pc.execute("SELECT account_id FROM public_tokens WHERE token=? AND kind='booking'", (row["token"],)).fetchone()[0] == 2
+    assert not pc.execute("SELECT 1 FROM bookings WHERE token=?", (row["token"],)).fetchone()   # not in the owner's database
+    t = booking.slots(tc, tcfg)[0]
+    tc.execute("UPDATE bookings SET status='booked', start_at=?, end_at=? WHERE id=?",
+               (booking.iso(t), booking.iso(t + __import__("datetime").timedelta(minutes=30)), row["id"]))
+    tc.commit()
+    assert client.get(f"/book/{row['token']}").status_code == 200                  # served from account 2's database
+    assert world["owner_api"].get("/bookings").get_json()["items"] == []            # the owner never sees it
+    h = sign_in_as(client, 2)
+    assert [i["company"] for i in client.get("/api/v1/bookings").get_json()["items"]] == ["Customer Lead Co"]
+    assert client.post(f"/api/v1/bookings/{row['id'] + 100}/cancel", json={"confirm": True}, headers=h).status_code == 404

@@ -7,10 +7,11 @@ import { ArrowLeft, Check, ChevronDown, Circle, Globe, Plus, Sparkles, Trash2, U
 import { api } from "@/lib/api";
 import { fileProblem } from "@/lib/format";
 import { CampaignLogo } from "@/components/campaign-logo";
-import type { BusinessProfile, Campaign, Mailbox, CampaignsResponse, PlaybookDraft, PriceItem, ProfileResponse } from "@/lib/campaigns";
+import type { BusinessProfile, Campaign, Mailbox, CampaignsResponse, Interest, PlaybookDraft, PriceItem, ProfileResponse } from "@/lib/campaigns";
 import { Badge, Button, Checkbox, Field, Input, Panel, PasswordInput, Select, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { HealthTag } from "@/components/mailbox-health";
+import { InterestPanel, emptyInterest } from "@/components/interest-panel";
 
 const lines = (v?: string[]) => (v || []).join("\n");
 const split = (v: string) => v.split(/\n|,/).map((x) => x.trim()).filter(Boolean);
@@ -27,6 +28,7 @@ type Form = {
   ideal_customer: string; min_score: string; d1: string; d2: string; d3: string;
   mailbox_ids: number[]; from_name: string; checks: string[]; reply_mailbox_ids: number[];
   pb_type: string; contact_roles: string; angle: string; report: boolean; answers: BusinessProfile;
+  interest: Interest;
 };
 const ANSWER_KEYS = ["customers", "deal_size", "regions", "buyers", "not_fit", "when_needed"] as const;
 
@@ -50,6 +52,7 @@ function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
     reply_mailbox_ids: s.sending?.reply_mailbox_ids?.length ? s.sending.reply_mailbox_ids : s.sending?.reply_mailbox_id ? [s.sending.reply_mailbox_id] : [],
     pb_type: c?.playbook?.type || "", contact_roles: lines(c?.playbook?.contact_roles), angle: c?.playbook?.angle || "",
     report: c?.playbook ? !!c.playbook.report : false, answers: { ...(c?.profile || {}) },
+    interest: emptyInterest(s.interest),
   };
 }
 
@@ -70,6 +73,7 @@ function toPayload(f: Form) {
       sequence: { followup_days: f.d1 && f.d2 && f.d3 ? [f.d1, f.d2, f.d3] : [] },
       sending: { from_name: f.from_name, reply_mailbox_ids: f.reply_mailbox_ids },
       auditor: { checks: f.checks },
+      interest: f.interest,
     },
     ...(f.pb_type ? { playbook: { type: f.pb_type, contact_roles: byLine(f.contact_roles), angle: f.angle, report: f.report, buyer: f.ideal_customer } } : {}),
     profile: { what_you_sell: f.one_liner, website: f.website, ...Object.fromEntries(ANSWER_KEYS.map((k) => [k, f.answers[k] || ""])) },
@@ -248,6 +252,10 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
     if (n === 1 && f.provider === "link" && !f.link_url.startsWith("https://")) return "The payment link must start with https://";
     if (n === 1 && f.provider === "manual" && !f.instructions.trim()) return "Write how the client should pay.";
     if (n === 1 && f.provider === "stripe" && !f.stripe_secret && !campaign?.payment.stripe_secret_set) return "Add the Stripe secret key.";
+    if (n === 2 && f.interest.mode === "booking" && !f.interest.booking.weekdays.length) return "Pick at least one day when people can book a call.";
+    if (n === 2 && f.interest.mode === "booking" && f.interest.booking.end <= f.interest.booking.start) return "Booking hours: the end time must be after the start time.";
+    if (n === 2 && f.interest.mode === "booking" && f.interest.booking.meeting_link && !f.interest.booking.meeting_link.startsWith("https://")) return "The call link must start with https://";
+    if (n === 2 && f.interest.mode === "link" && !f.booking_link.startsWith("https://")) return "Add your booking link (https://...).";
     if (n === 1 && f.provider === "razorpay" && !isDefault && (!f.razorpay_key_id || (!f.razorpay_key_secret && !campaign?.payment.razorpay_secret_set))) return "Add the Razorpay Key ID and Key Secret.";
     return null;
   };
@@ -272,6 +280,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
     { label: "Payment", value: f.pricing === "none" ? "Not needed" : ({ razorpay: "Razorpay", stripe: "Stripe", link: "Payment link", manual: "Bank transfer", none: "No payment step", "": isDefault ? "As in Settings" : "Not chosen" } as Record<string, string>)[f.provider], done: f.pricing === "none" || !!f.provider || isDefault, step: 1 },
     { label: "Who buys", value: f.pb_type && prof.data?.types[f.pb_type] ? prof.data.types[f.pb_type].label.split(" (")[0] + (noTargets ? ", no sources yet" : "") : noTargets ? "Nothing yet" : [plural(split(f.niches).length, "business type", "business types"), plural(byLine(f.cities).length, "city", "cities"), plural(split(f.search_terms).length, "job title", "job titles")].filter(Boolean).join(", ") || "Set up", done: !noTargets, step: 1 },
     { label: "Mailboxes", value: chosenBoxes.map((b) => b.label).join(", ") || "None", done: chosenBoxes.length > 0, step: 2 },
+    { label: "Interested leads", value: ({ booking: "Booking page", link: "Own booking link", ask_time: "Ask for a time", email_only: "Email only" } as Record<string, string>)[f.interest.mode || campaign?.interest_effective || (f.booking_link.startsWith("https://") ? "link" : "ask_time")], done: true, step: 2 },
     { label: "Mode", value: f.mode === "auto" ? "Autopilot" : f.mode === "manual" ? "Manual approval" : "As in Settings", done: true, step: 2 },
   ];
   const summaryList = (
@@ -341,7 +350,6 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
             </Row>
             <Row label="Text on the audit report" htmlFor="c-pitch" hint="Shown under the findings on the public audit page. Empty: the offer line."><Textarea id="c-pitch" value={f.pitch} onChange={set("pitch")} className="min-h-16" /></Row>
             <Row label="Call to action" htmlFor="c-cta"><Input id="c-cta" value={f.call_to_action} onChange={set("call_to_action")} placeholder={ph("call_to_action", "Open to a quick call this week?")} /></Row>
-            <Row label="Booking link" htmlFor="c-book"><Input id="c-book" inputMode="url" value={f.booking_link} onChange={set("booking_link")} placeholder={ph("booking_link", "https://calendly.com/you/15min")} /></Row>
             <Row label="Your name and title" htmlFor="c-sender">
               <div className="grid gap-2 sm:grid-cols-2">
                 <Input id="c-sender" aria-label="Your name" value={f.sender_name} onChange={set("sender_name")} placeholder={main.sender_name ? `From Settings: ${main.sender_name}` : "Your name"} />
@@ -515,6 +523,9 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
         {show(2) && (campaign
           ? <CampaignLogo campaignId={campaign.id} company={f.company || ""} />
           : <Panel title="Logo in emails"><p className="text-[13px] text-muted">You can add your logo after the campaign is created.</p></Panel>)}
+
+        {show(2) && <InterestPanel value={f.interest} onChange={(interest) => setF((x) => ({ ...x, interest }))} effective={campaign?.interest_effective}
+          bookingLink={f.booking_link} onBookingLink={(booking_link) => setF((x) => ({ ...x, booking_link }))} />}
 
         {show(2) && <Panel title="Autopilot or manual">
           <div className="grid gap-2 sm:grid-cols-3">

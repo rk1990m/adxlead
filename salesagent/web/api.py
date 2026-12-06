@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import abuse, account_data, accounts, platform_mail, support, team, twofa, auditor, billing, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
+from .. import abuse, account_data, accounts, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -1493,7 +1493,8 @@ def _clean_settings(data):
             "sequence": {"followup_days": days if len(days) == 3 else []},
             "sending": {"daily_limit": _num(snd.get("daily_limit"), 1, 500), "from_name": str(snd.get("from_name") or "").strip()[:100],
                         "reply_mailbox_ids": _reply_boxes(snd.get("reply_mailbox_ids"), snd.get("reply_mailbox_id"))},
-            "auditor": {"checks": [x for x in ((data.get("auditor") or {}).get("checks") or []) if x in auditor.ALL_CHECKS]}}
+            "auditor": {"checks": [x for x in ((data.get("auditor") or {}).get("checks") or []) if x in auditor.ALL_CHECKS]},
+            "interest": booking.clean(data.get("interest"))}
 
 
 def _clean_payment(data, old):
@@ -1552,6 +1553,7 @@ def _campaign_out(camp, with_stats=False):
                        "webhook_urls": {p_: f"{env('PUBLIC_BASE_URL').rstrip('/')}/webhooks/{p_}/"
                                         f"{'' if not db.is_tenant(conn()) else str(db.account_id_of(conn())) + '/'}{camp['id']}" for p_ in ("stripe", "razorpay")},
                        "effective": payments.settings_for(cfg(), camp)["provider"]}}
+    out["interest_effective"] = booking.settings_for(campaigns.with_plan(c, campaigns.merged(cfg(), camp), camp))["mode"]
     if with_stats:
         one = lambda sql: c.execute(sql, (camp["id"],)).fetchone()[0]
         lq = "SELECT id FROM leads WHERE campaign_id=?"
@@ -2766,3 +2768,93 @@ def not_found(_e):
 @bp.errorhandler(400)
 def bad_request(_e):
     return jsonify(error="bad_request"), 400
+
+
+# ------------------------------------------------------------------ calls booked on the booking page (booking.py)
+@bp.get("/bookings")
+@api_login_required
+def bookings_list():
+    return jsonify(items=booking.upcoming(conn(), days=60))
+
+
+@bp.post("/bookings/<int:bid>/cancel")
+@api_login_required
+def booking_cancel(bid):
+    data = body()
+    if data.get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm to cancel the call. The lead gets an email."), 400
+    c = conn()
+    row = c.execute("SELECT * FROM bookings WHERE id=?", (bid,)).fetchone() or abort(404)
+    lead = db.get_lead(c, row["lead_id"]) or abort(404)
+    try:
+        booking.cancel(c, row, "owner", campaigns.for_lead(c, cfg(), lead), reason=str(data.get("reason") or ""))
+    except booking.BookingError as exc:
+        return jsonify(error="bad_request", message=str(exc)), 400
+    return jsonify(ok=True)
+
+
+@bp.get("/interest/options")
+@api_login_required
+def interest_options():
+    """Ways a campaign can answer interested people, and whether this plan has the booking page."""
+    c = conn()
+    allowed = plans.rules(c, db.account_id_of(c)).get("booking") is not False
+    return jsonify(modes=[{"id": m, "label": booking.MODE_LABELS[m], "allowed": m != "booking" or allowed} for m in booking.MODES],
+                   defaults=booking.DEFAULT_BOOKING, durations=list(booking.DURATIONS), booking_allowed=allowed,
+                   link_domain=env("PUBLIC_BASE_URL"))
+
+
+# ------------------------------------------------------------------ Telegram: booking notifications (telegram.py)
+def _telegram_state():
+    pc = _app().platform_conn()
+    acct = db.account_id_of(conn())
+    chat = telegram.chat_of(pc, acct)
+    return {"available": telegram.configured(), "connected": bool(chat),
+            "name": (chat or {}).get("name") or "", "since": (chat or {}).get("linked_at")}
+
+
+@bp.get("/telegram")
+@api_login_required
+def telegram_get():
+    return jsonify(_telegram_state())
+
+
+@bp.post("/telegram/link")
+@api_login_required
+def telegram_link():
+    if not telegram.configured():
+        return jsonify(error="not_available", message="Telegram notifications aren't available yet."), 400
+    try:
+        url = telegram.start_link(_app().platform_conn(), db.account_id_of(conn()))
+    except RuntimeError as exc:
+        return jsonify(error="telegram", message=str(exc)), 502
+    return jsonify(url=url)
+
+
+@bp.post("/telegram/check")
+@api_login_required
+def telegram_check():
+    if not telegram.configured():
+        return jsonify(_telegram_state())
+    try:
+        telegram.poll(_app().platform_conn())
+    except RuntimeError as exc:
+        return jsonify(error="telegram", message=str(exc)), 502
+    return jsonify(_telegram_state())
+
+
+@bp.delete("/telegram")
+@api_login_required
+def telegram_disconnect():
+    telegram.disconnect(_app().platform_conn(), db.account_id_of(conn()))
+    return jsonify(_telegram_state())
+
+
+@bp.post("/admin/telegram/test")
+@admin_required
+def telegram_test():
+    """Admin: check the bot token works (getMe)."""
+    try:
+        return jsonify(ok=True, bot=telegram.bot_username(_app().platform_conn()))
+    except RuntimeError as exc:
+        return jsonify(error="telegram", message=str(exc)), 400

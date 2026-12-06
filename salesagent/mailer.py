@@ -53,7 +53,7 @@ def html_body(text, logo, cid):
             f'{body}<div style="margin-top:16px">{img}</div></div></body></html>')
 
 
-def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None, logo=None, reply_to=None):
+def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None, logo=None, reply_to=None, attachments=None):
     msg = EmailMessage()
     host, port, user, password = _smtp(mailbox)
     mb = mailbox or {}
@@ -80,6 +80,8 @@ def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None
         cid = make_msgid(domain=from_addr.split("@")[-1] or "localhost")[1:-1]
         msg.add_alternative(html_body(body, logo, cid), subtype="html")
         msg.get_payload()[1].add_related(logo["png"], "image", "png", cid=f"<{cid}>", filename="logo.png")
+    for data, maintype, subtype, filename in (attachments or []):     # e.g. a calendar invite (.ics) we made
+        msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
     if int(port) == 465:          # SSL from the start (Hostinger, Zoho and others recommend 465)
         with smtplib.SMTP_SSL(host, port, timeout=30) as s:
             s.login(user, password)

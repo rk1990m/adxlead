@@ -305,6 +305,34 @@ CREATE TABLE IF NOT EXISTS support_messages ( -- AdxLead's own support inbox (su
     attachments TEXT,                          -- JSON list from mailsafety.attachments (never the files)
     created_at TEXT NOT NULL, sent_at TEXT
 );
+CREATE TABLE IF NOT EXISTS bookings (         -- calls booked on AdxLead's own booking page (booking.py)
+    id INTEGER PRIMARY KEY,
+    lead_id INTEGER NOT NULL REFERENCES leads(id),
+    campaign_id INTEGER,
+    token TEXT NOT NULL UNIQUE,                -- the lead's own /book/<token> link (one per lead and campaign)
+    status TEXT NOT NULL,                      -- invited | booked | cancelled
+    start_at TEXT, end_at TEXT,                -- UTC, while booked
+    lead_tz TEXT,                              -- the time zone the lead picked the slot in
+    note TEXT,                                 -- what the lead wrote when booking (plain text)
+    changes INTEGER NOT NULL DEFAULT 0,        -- books + reschedules + cancels (capped against abuse)
+    sequence INTEGER NOT NULL DEFAULT 0,       -- calendar invite revision (.ics SEQUENCE)
+    reminded_lead_at TEXT, reminded_owner_at TEXT,
+    cancelled_by TEXT,                         -- lead | owner
+    created_at TEXT NOT NULL, updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS bookings_start ON bookings(status, start_at);
+CREATE TABLE IF NOT EXISTS telegram_links (    -- one-time codes that connect an account to the Telegram bot (telegram.py)
+    code_hash TEXT PRIMARY KEY,                -- only a SHA-256 of the code in the t.me/<bot>?start=<code> link
+    account_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS telegram_chats (    -- where an account's booking notifications go on Telegram
+    account_id INTEGER PRIMARY KEY,
+    chat_id TEXT NOT NULL,
+    name TEXT,
+    linked_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS invites (          -- a customer account's owner invites a team member (team.py)
     id INTEGER PRIMARY KEY,
     account_id INTEGER NOT NULL,
@@ -326,7 +354,7 @@ CREATE TABLE IF NOT EXISTS auth_tokens (      -- email verification and password
 );
 CREATE TABLE IF NOT EXISTS public_tokens (    -- which account a public link token belongs to (tenant databases)
     token TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,                        -- audit | proposal
+    kind TEXT NOT NULL,                        -- audit | proposal | booking
     account_id INTEGER NOT NULL,
     created_at TEXT NOT NULL
 );
@@ -382,7 +410,7 @@ def connect(path=None):
 # unqualified names like master_companies resolve there while leads, messages, settings... stay the account's own.
 PLATFORM_TABLES = {"master_companies", "master_keywords", "master_sources", "master_emails", "master_audits",
                    "master_searches", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log",
-                   "saas_events", "invites", "support_messages"}
+                   "saas_events", "invites", "support_messages", "telegram_links", "telegram_chats"}
 
 
 def tenant_schema():

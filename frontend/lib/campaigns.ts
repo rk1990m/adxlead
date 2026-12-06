@@ -14,7 +14,17 @@ export type CampaignSettings = {
   sequence?: { followup_days?: number[] };
   sending?: { daily_limit?: number | null; from_name?: string; reply_mailbox_id?: number | null; reply_mailbox_ids?: number[] };
   auditor?: { checks?: string[] };
+  interest?: Interest;
 };
+
+export type InterestMode = "booking" | "link" | "ask_time" | "email_only";
+export type BookingHours = { duration: number; weekdays: number[]; start: string; end: string; tz: string; buffer: number;
+  notice_hours: number; ahead_days: number; daily_max: number; meeting_link: string };
+export type Interest = { mode: InterestMode | ""; instructions: string; booking: BookingHours };
+export type InterestOptions = { modes: { id: InterestMode; label: string; allowed: boolean }[]; defaults: BookingHours;
+  durations: number[]; booking_allowed: boolean; link_domain: string };
+export type Booking = { id: number; lead_id: number; start_at: string; end_at: string; lead_tz: string | null; note: string | null;
+  company: string; contact_name: string | null; email: string | null; campaign: string | null };
 
 export type PriceItem = { id?: string; name: string; price: number | string; billing: string; description: string };
 
@@ -45,6 +55,7 @@ export type MailboxHealth = {
 
 export type Campaign = CampaignInfo & {
   settings: CampaignSettings;
+  interest_effective?: InterestMode;
   created_at: string;
   mailbox_ids: number[];
   price_list: PriceItem[];
