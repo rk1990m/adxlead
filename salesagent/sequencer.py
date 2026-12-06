@@ -109,9 +109,10 @@ def held_for_everyone(conn, cfg, lead):
     return bool(why)
 
 
-def tick(conn, cfg, now=None):
-    """Queue every email that is due. Returns number queued."""
-    if db.autopilot_paused(conn):
+def tick(conn, cfg, now=None, write_when_paused=False):
+    """Queue every email that is due. Returns number queued. The global pause stops this too, except for the
+    Start sending button (write_when_paused): writing emails is harmless, the sender still waits for the switch."""
+    if db.autopilot_paused(conn) and not write_when_paused:
         log.info("Sequencer: autopilot paused")
         return 0
     now = now or datetime.now(timezone.utc)

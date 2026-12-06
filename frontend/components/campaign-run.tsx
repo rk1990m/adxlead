@@ -8,7 +8,7 @@ import { Button, Dialog, Field, Input } from "@/components/ui";
 import { JobBar } from "@/components/shared";
 import { useToast } from "@/components/ui/feedback";
 
-type SendingState = { status: string; ready_leads: number; waiting_approval: number; queued: number; sent_today: number;
+type SendingState = { status: string; autopilot_paused: boolean; ready_leads: number; waiting_approval: number; queued: number; sent_today: number;
   per_day: number; mailboxes: number; gap_minutes: number; window: "morning" | "workday" };
 
 const REFRESH = [["campaigns"], ["leads"], ["overview"], ["today"], ["meta"]];
@@ -108,6 +108,7 @@ function SendDialog({ campaignId, name, onClose }: { campaignId: number; name: s
             <li>{s.waiting_approval.toLocaleString()} emails waiting for your approval</li>
             <li>{s.queued.toLocaleString()} already approved and waiting to go</li>
           </ul>
+          {s.autopilot_paused && <p className="rounded-[var(--radius-control)] bg-amber-tint px-3 py-2 text-amber">Sending is paused for the whole account. The emails are written and approved now, and go out once you turn on the Autopilot switch at the top.</p>}
           {!total && <p className="text-muted">Nothing to send yet. Starting the campaign lets it look for leads every day and email the ones that fit, at the pace below. Or press Find leads first.</p>}
           {!s.mailboxes ? <p role="alert" className="rounded-[var(--radius-control)] bg-amber-tint px-3 py-2 text-amber">This campaign has no active mailbox. Add one on the Mailboxes page first.</p> : <>
             <p>{total ? "Every waiting email is approved. Then one" : "One"} email goes from each mailbox every {s.gap_minutes} minute{s.gap_minutes === 1 ? "" : "s"}, {s.window === "workday" ? "during the lead's working day (9:00 to 17:30)" : "in the lead's morning (9:00 to 11:30)"} on weekdays, up to {s.per_day.toLocaleString()} a day{s.mailboxes > 1 ? ` across ${s.mailboxes} mailboxes` : ""}.</p>
@@ -118,6 +119,7 @@ function SendDialog({ campaignId, name, onClose }: { campaignId: number; name: s
       ) : (
         <div className="space-y-3 text-[13.5px]">
           <JobBar job={job} />
+          {done && job?.status === "done" && s.autopilot_paused && <p role="alert" className="rounded-[var(--radius-control)] bg-amber-tint px-3 py-2 text-amber">Sending is paused for the whole account (the Autopilot switch at the top). Read the emails on the Emails page, then turn the switch on to send.</p>}
           {done && job?.status === "done" && <p>{(res.approved ?? 0).toLocaleString()} emails approved. {(res.queued ?? 0).toLocaleString()} are lined up and go out one every {s.gap_minutes} minutes from each mailbox.</p>}
         </div>
       )}

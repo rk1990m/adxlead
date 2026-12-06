@@ -1821,7 +1821,7 @@ def _sending_state(c, camp):
     marks = ",".join("?" * len(COLD))
     one = lambda sql, *a: c.execute(sql, a).fetchone()[0]
     in_camp = "lead_id IN (SELECT id FROM leads WHERE campaign_id=?)"
-    return {"status": camp["status"],
+    return {"status": camp["status"], "autopilot_paused": bool(db.autopilot_paused(c)),
             "ready_leads": one("SELECT COUNT(*) FROM leads WHERE campaign_id=? AND status='ready'", camp["id"]),
             "waiting_approval": one(f"SELECT COUNT(*) FROM messages WHERE status IN ('draft','escalated') AND kind IN ({marks}) AND {in_camp}", *COLD, camp["id"]),
             "queued": one(f"SELECT COUNT(*) FROM messages WHERE status='approved' AND kind IN ({marks}) AND {in_camp}", *COLD, camp["id"]),
@@ -1857,13 +1857,13 @@ def campaign_start_sending(cid):
         from .. import sequencer
         cc = conn()
         progress("Writing the first emails...")
-        sequencer.tick(cc, cfg())
+        sequencer.tick(cc, cfg(), write_when_paused=True)
         marks = ",".join("?" * len(COLD))
         n = cc.execute(f"UPDATE messages SET status='approved', note=NULL WHERE status IN ('draft','escalated') AND kind IN ({marks}) "
                        "AND lead_id IN (SELECT id FROM leads WHERE campaign_id=?)", (*COLD, cid)).rowcount
         cc.commit()
         db.log_event(cc, None, "sending_started", f"campaign {cid}: {n} emails approved")
-        return {"approved": n, **_sending_state(cc, campaigns.get(cc, cid))}
+        return {"approved": n, "autopilot_paused": db.autopilot_paused(cc), **_sending_state(cc, campaigns.get(cc, cid))}
 
     job = start_job("send", "Start sending", work)
     if not job:

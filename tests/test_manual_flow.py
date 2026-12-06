@@ -125,3 +125,13 @@ def test_routes(client, monkeypatch):  # noqa: F811
         time.sleep(0.05)
     assert c.execute("SELECT status FROM messages WHERE lead_id=?", (lid,)).fetchone()[0] == "approved"
     assert campaigns.get(c, cid)["status"] == "active"
+
+
+def test_start_sending_writes_emails_while_paused(conn, cfg):
+    from salesagent import sequencer
+    campaigns.ensure_default(conn, cfg)
+    db.set_setting(conn, "autopilot_paused", "1")
+    make_lead(conn, status="ready", company="Paused Co", domain="paused.example", email="a@paused.example")
+    assert sequencer.tick(conn, cfg, TUE_9AM_CHICAGO) == 0                                   # the global pause holds
+    assert sequencer.tick(conn, cfg, TUE_9AM_CHICAGO, write_when_paused=True) == 1           # Start sending writes them
+    assert mailer.send_due(conn, cfg, TUE_9AM_CHICAGO, sender=lambda *a, **k: "<id>", sleep=lambda *_: None) == 0   # but nothing goes
