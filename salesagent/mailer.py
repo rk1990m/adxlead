@@ -1,15 +1,17 @@
 """Sends due emails (SMTP, with warm-up limits and send windows) and reads the inbox (IMAP)."""
 import email
+import html
 import imaplib
 import logging
 import random
+import re
 import smtplib
 import time
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 
-from . import campaigns, db, mailboxes, master, net, notify, optout
+from . import brand, campaigns, db, mailboxes, master, net, notify, optout
 from .config import env
 from .schedule import in_window, iso, lead_tz, next_send_time, parse
 
@@ -29,7 +31,29 @@ def _smtp(mailbox):
     return env("SMTP_HOST"), int(env("SMTP_PORT", "587")), env("SMTP_USER"), env("SMTP_PASSWORD")
 
 
-def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None):
+_URL = re.compile(r"https?://[^\s<>\"')]+")
+
+
+def html_body(text, logo, cid):
+    """The same words as the plain text, as simple HTML with the logo under them. Text is escaped; only links
+    already in the text become clickable."""
+    out, last = [], 0
+    for m in _URL.finditer(text):
+        out.append(html.escape(text[last:m.start()]))
+        url = m.group(0).rstrip(".,;:")
+        out.append(f'<a href="{html.escape(url, quote=True)}">{html.escape(url)}</a>{html.escape(m.group(0)[len(url):])}')
+        last = m.end()
+    out.append(html.escape(text[last:]))
+    body = "".join(out).replace("\r\n", "\n").replace("\n", "<br>\n")
+    w, h = max(1, (logo.get("width") or 200) // 2), max(1, (logo.get("height") or 60) // 2)
+    img = (f'<img src="cid:{cid}" alt="{html.escape(logo.get("alt") or "Logo", quote=True)}" width="{w}" height="{h}" '
+           f'style="display:block;border:0;max-width:{w}px;height:auto">')
+    return ('<!doctype html><html><body style="margin:0;padding:0">'
+            '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">'
+            f'{body}<div style="margin-top:16px">{img}</div></div></body></html>')
+
+
+def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None, logo=None):
     msg = EmailMessage()
     host, port, user, password = _smtp(mailbox)
     mb = mailbox or {}
@@ -50,6 +74,10 @@ def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None
     else:
         msg["List-Unsubscribe"] = f"<mailto:{from_addr}?subject=unsubscribe>"
     msg.set_content(body)
+    if logo and logo.get("png"):      # the logo travels inside the email (cid:), never as a link to a server
+        cid = make_msgid(domain=from_addr.split("@")[-1] or "localhost")[1:-1]
+        msg.add_alternative(html_body(body, logo, cid), subtype="html")
+        msg.get_payload()[1].add_related(logo["png"], "image", "png", cid=f"<{cid}>", filename="logo.png")
     if int(port) == 465:          # SSL from the start (Hostinger, Zoho and others recommend 465)
         with smtplib.SMTP_SSL(host, port, timeout=30) as s:
             s.login(user, password)
@@ -97,6 +125,7 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
     use_boxes = bool(mailboxes.all_mailboxes(conn))
     rooms = {}
     legacy = {"room": None, "used": 0}
+    logos = {}
 
     def room(mb):
         if mb["id"] not in rooms:
@@ -166,6 +195,13 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
         extra = {}
         if details:
             extra["mailbox"] = details
+        if camp is not None:
+            if camp["id"] not in logos:
+                logos[camp["id"]] = brand.get(conn, camp["id"])
+            row = logos[camp["id"]]
+            if row and row["show_in"] != "off" and (not cold or row["show_in"] == "all"):
+                extra["logo"] = {"png": row["png"], "width": row["width"], "height": row["height"],
+                                 "alt": (lead_cfg.get("offer") or {}).get("company") or "Logo"}
         unsub = optout.url(lead) if cold else None
         if unsub:
             extra["unsubscribe_url"] = unsub

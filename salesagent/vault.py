@@ -32,7 +32,12 @@ log = logging.getLogger(__name__)
 PURPOSES = {
     "leads_csv": {"types": {".csv"}, "max_bytes": 5 * 1024 * 1024, "label": "a CSV file (.csv)"},
     "price_list": {"types": {".csv", ".xlsx"}, "max_bytes": 2 * 1024 * 1024, "label": "an Excel (.xlsx) or CSV file"},
+    "logo": {"types": {".png", ".jpg", ".jpeg", ".webp"}, "max_bytes": 1024 * 1024, "label": "a PNG, JPG or WebP image"},
 }
+# no SVG (it can carry scripts) and no GIF; images are decoded and drawn again, so nothing hidden in the file survives
+IMAGE_MAGIC = {".png": (b"\x89PNG\r\n\x1a\n",), ".jpg": (b"\xff\xd8\xff",), ".jpeg": (b"\xff\xd8\xff",), ".webp": (b"RIFF",)}
+IMAGE_MAX_PIXELS = 25_000_000                 # 5000 x 5000: anything bigger is a decompression bomb, not a logo
+LOGO_BOX = (400, 120)                         # stored size at most; emails show it at half (200 x 60)
 
 EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 
@@ -130,6 +135,33 @@ def check_xlsx(data):
                     raise Rejected("This file contains a virus signature.", malware=True)
 
 
+def clean_image(data, ext):
+    """Check an image by its content and draw it again as a small PNG without any metadata. Returns
+    (png bytes, width, height). The original bytes are never kept, so anything hidden in them is gone."""
+    from PIL import Image, ImageOps
+    if not data.startswith(IMAGE_MAGIC[ext]) or (ext == ".webp" and data[8:12] != b"WEBP"):
+        raise Rejected("This isn't a real PNG, JPG or WebP image. Export your logo as PNG and try again.")
+    try:
+        with Image.open(io.BytesIO(data)) as probe:
+            w, h = probe.size
+            if w * h > IMAGE_MAX_PIXELS or w > 6000 or h > 6000:
+                raise Rejected("This image is far too large to be a logo.", malware=w * h > 4 * IMAGE_MAX_PIXELS)
+            if (probe.format or "").lower() not in ("png", "jpeg", "webp"):
+                raise Rejected("Upload a PNG, JPG or WebP image.")
+            probe.verify()
+        with Image.open(io.BytesIO(data)) as im:
+            im = ImageOps.exif_transpose(im)
+            im = im.convert("RGBA")
+            im.thumbnail(LOGO_BOX, Image.LANCZOS)
+            out = io.BytesIO()
+            im.save(out, "PNG", optimize=True)
+            return out.getvalue(), im.width, im.height
+    except Rejected:
+        raise
+    except Exception:
+        raise Rejected("This image can't be read. Export your logo again as PNG and try again.")
+
+
 def clamav_command():
     """The ClamAV scanner on this server, if installed: the daemon client first (fast), else the one-shot scanner."""
     if os.environ.get("VAULT_CLAMAV") == "off":
@@ -167,7 +199,8 @@ def _record(conn, purpose, name, size, digest, status, reason, scanner, user):
 
 
 def receive(conn, upload, purpose, user=None, alert=None):
-    """Take a Werkzeug FileStorage through the vault. Returns (clean bytes, cleaned file name); raises Rejected."""
+    """Take a Werkzeug FileStorage through the vault. Returns (clean bytes, cleaned file name); raises Rejected.
+    For images the first value is (png bytes, width, height) of the redrawn image."""
     rule = PURPOSES[purpose]
     name = clean_name(getattr(upload, "filename", ""))
     ext = extension(name)
@@ -189,17 +222,20 @@ def receive(conn, upload, purpose, user=None, alert=None):
             raise Rejected("This file was refused before and can't be uploaded.")
         if EICAR in data:
             raise Rejected("This file contains a virus signature.", malware=True)
+        image = None
         if ext == ".csv":
             check_csv(data)
-        else:
+        elif ext == ".xlsx":
             check_xlsx(data)
+        else:
+            image = clean_image(data, ext)
         verdict = clamav_scan(spot)
         if verdict:
             scanner = "built-in+clamav"
             if verdict.startswith("infected"):
                 raise Rejected("The virus scanner found something harmful in this file.", malware=verdict)
         _record(conn, purpose, name, len(data), digest, "clean", None, scanner, user)
-        return data, name
+        return (image if image else data), name
     except Rejected as exc:
         _record(conn, purpose, name, len(data), digest, "rejected", exc.message, scanner, user)
         if exc.malware:

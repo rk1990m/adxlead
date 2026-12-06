@@ -179,3 +179,15 @@ def test_customer_erase_stays_inside_its_own_account(client, world):  # noqa: F8
     pc = webapp.platform_conn()
     assert pc.execute("SELECT COUNT(*) FROM leads WHERE email='buyer@custlead.example'").fetchone()[0] == 1
     assert not master.is_erased(pc, "buyer@custlead.example")
+
+
+def test_campaign_logos_belong_to_one_account(client, world):  # noqa: F811
+    from salesagent import brand
+    owner = webapp.conn()
+    oid = campaigns.default_id(owner)
+    brand.save(owner, oid, b"\x89PNG owner logo", 10, 10)
+    sign_in_as(client, 2)
+    tcid = campaigns.default_id(world["tc"])
+    assert client.get(f"/api/v1/campaigns/{tcid}/logo").get_json()["has_logo"] is False
+    r = client.get(f"/api/v1/campaigns/{oid}/logo.png")
+    assert r.status_code == 404 or b"owner logo" not in r.get_data()

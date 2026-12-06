@@ -89,6 +89,11 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   webhook secret (encrypted), each event once (`webhook_events`), only that campaign's deals. Sets
   `payment_meta.billing_state` (active / renewed / payment_failed / cancelling / cancelled) shown on proposals and
   pipeline cards; failures and cancellations email the owner. `deals.tick` polling stays as a fallback.
+- Logo in emails (`brand.py`, table `brand_logos`, campaign form step "Sending", `components/campaign-logo.tsx`): one
+  logo per campaign, uploaded through the vault, sent INSIDE the email (multipart/related `cid:`, never a remote URL, so
+  no open tracking) in an HTML part beside the unchanged plain text (`mailer.html_body`, text escaped). `show_in`:
+  replies (default: replies, proposals, payment emails) | all (cold too, the app warns about spam filters) | off.
+  Routes `GET|POST|DELETE /campaigns/<id>/logo`, `GET /campaigns/<id>/logo.png`, `POST /campaigns/<id>/logo/show-in`.
 - Campaign results: `GET /campaigns/<id>/results` (sent, replied, following up, no reply, unsubscribed, bounced,
   recovered, waiting) and the page `/campaigns/results?id=`.
 - Link domain: `PUBLIC_BASE_URL` is the user's own link domain (e.g. link.trycloudeskwork.com, A record to the
@@ -201,7 +206,8 @@ Slash commands in `.claude/commands/` wrap these. Subagents are in `.claude/agen
 - Public address / links in a user's emails: always the user's own website, email or link domain - never suggest
   or show the app's own domain (adxlead.com) as their address, in help text, examples or advice.
 - Every uploaded file goes through the vault (`vault.receive(conn, file, purpose, user, notify.owner)`) before it is
-  read: allow-list per purpose (`vault.PURPOSES`: leads_csv = .csv 5 MB, price_list = .csv/.xlsx 2 MB), real content
+  read: allow-list per purpose (`vault.PURPOSES`: leads_csv = .csv 5 MB, price_list = .csv/.xlsx 2 MB, logo = .png/.jpg/.webp
+  1 MB, no SVG/GIF; images are decoded and redrawn as a PNG <= 400x120 without metadata, `vault.clean_image`), real content
   checked (magic bytes; CSV plain text; XLSX without macros/embeds/ActiveX/external links/encryption/zip bombs), EICAR,
   ClamAV when installed (`deploy/install-clamav.sh`), quarantine in data/vault/quarantine (random name, 0600, deleted
   after), log in `vault_files`, refused hashes stay refused, malware alerts the owner. Never save or serve an upload

@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import abuse, accounts, auditor, billing, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
+from .. import abuse, accounts, auditor, billing, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -1817,6 +1817,60 @@ def campaign_suggest_targets():
                                                    str(d.get("markets") or "")[:300], cfg()))
     except site_import.ImportError_ as exc:
         return jsonify(error="suggest_failed", message=str(exc)), 400
+
+
+@bp.get("/campaigns/<int:cid>/logo")
+@api_login_required
+def campaign_logo_info(cid):
+    campaigns.get(conn(), cid) or abort(404)
+    return jsonify(brand.info(conn(), cid))
+
+
+@bp.get("/campaigns/<int:cid>/logo.png")
+@api_login_required
+def campaign_logo_image(cid):
+    row = brand.get(conn(), cid) or abort(404)
+    resp = Response(row["png"], mimetype="image/png")
+    resp.headers["Cache-Control"] = "private, max-age=300"
+    resp.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return resp
+
+
+@bp.post("/campaigns/<int:cid>/logo")
+@api_login_required
+def campaign_logo_upload(cid):
+    """A logo for this campaign's emails. It goes through the upload vault and is redrawn as a small PNG."""
+    campaigns.get(conn(), cid) or abort(404)
+    f = request.files.get("file")
+    if not f:
+        return jsonify(error="no_file", message="Choose an image."), 400
+    try:
+        (png, w, h), _name = vault.receive(conn(), f, "logo", session.get("user"), notify.owner)
+    except vault.Rejected as exc:
+        return jsonify(error="file_refused", message=exc.message), 400
+    brand.save(conn(), cid, png, w, h)
+    return jsonify(brand.info(conn(), cid))
+
+
+@bp.post("/campaigns/<int:cid>/logo/show-in")
+@api_login_required
+def campaign_logo_show_in(cid):
+    campaigns.get(conn(), cid) or abort(404)
+    show = str(body().get("show_in") or "")
+    if show not in brand.SHOW_IN:
+        return jsonify(error="bad_value", message="Choose where the logo shows."), 400
+    if not brand.get(conn(), cid):
+        return jsonify(error="no_logo", message="Upload a logo first."), 400
+    brand.set_show_in(conn(), cid, show)
+    return jsonify(brand.info(conn(), cid))
+
+
+@bp.delete("/campaigns/<int:cid>/logo")
+@api_login_required
+def campaign_logo_delete(cid):
+    campaigns.get(conn(), cid) or abort(404)
+    brand.delete(conn(), cid)
+    return jsonify(brand.info(conn(), cid))
 
 
 @bp.post("/campaigns/parse-price-list")

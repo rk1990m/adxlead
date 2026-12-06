@@ -131,6 +131,14 @@ CREATE TABLE IF NOT EXISTS campaigns (   -- one per website/offer the owner sell
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS brand_logos (     -- a campaign's logo for its emails (brand.py); cleaned PNG from the vault
+    campaign_id INTEGER PRIMARY KEY,
+    png BLOB NOT NULL,
+    width INTEGER, height INTEGER,           -- stored size (shown at half size, sharp on retina screens)
+    sha256 TEXT,
+    show_in TEXT NOT NULL DEFAULT 'replies', -- replies (replies, proposals, payment emails) | all (cold emails too) | off
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS vault_files (     -- every uploaded file, checked in the quarantine vault (vault.py)
     id INTEGER PRIMARY KEY,
     purpose TEXT NOT NULL,                   -- leads_csv | price_list

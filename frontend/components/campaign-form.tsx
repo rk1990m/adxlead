@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, ChevronDown, Circle, Globe, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { fileProblem } from "@/lib/format";
+import { CampaignLogo } from "@/components/campaign-logo";
 import type { BusinessProfile, Campaign, Mailbox, CampaignsResponse, PlaybookDraft, PriceItem, ProfileResponse } from "@/lib/campaigns";
 import { Badge, Button, Checkbox, Field, Input, Panel, PasswordInput, Select, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
@@ -84,7 +85,7 @@ function Row({ label, hint, children, htmlFor }: { label: string; hint?: string;
   );
 }
 
-function Choice({ on, onClick, title, body }: { on: boolean; onClick: () => void; title: string; body: string }) {
+export function Choice({ on, onClick, title, body }: { on: boolean; onClick: () => void; title: string; body: string }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={on}
       className={cx("rounded-[var(--radius-control)] border p-3 text-left transition-colors", on ? "border-pine bg-pine-tint/50" : "border-line hover:border-line-strong")}>
@@ -510,6 +511,10 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
             </Row>
           </More>
         </Panel>}
+
+        {show(2) && (campaign
+          ? <CampaignLogo campaignId={campaign.id} company={f.company || ""} />
+          : <Panel title="Logo in emails"><p className="text-[13px] text-muted">You can add your logo after the campaign is created.</p></Panel>)}
 
         {show(2) && <Panel title="Autopilot or manual">
           <div className="grid gap-2 sm:grid-cols-3">
