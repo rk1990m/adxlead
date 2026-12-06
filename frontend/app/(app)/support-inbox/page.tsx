@@ -49,11 +49,13 @@ function OwnReply({ item, onDone }: { item: Item; onDone: () => void }) {
   const [text, setText] = useState("");
   const send = useMutation({ mutationFn: () => api.post(`/admin/support/${item.id}/reply`, { body: text }), onSuccess: () => { toast.success("Answer sent"); onDone(); }, onError: (e: Error) => toast.error(e) });
   const close = useMutation({ mutationFn: () => api.post(`/admin/support/${item.id}/close`), onSuccess: () => { toast.success("Closed"); onDone(); }, onError: (e: Error) => toast.error(e) });
+  const redraft = useMutation({ mutationFn: () => api.post(`/admin/support/${item.id}/redraft`), onSuccess: () => { toast.success("Draft ready"); onDone(); }, onError: (e: Error) => toast.error(e) });
   return (
     <div className="space-y-2">
       <Textarea aria-label="Your answer" placeholder="Write your answer…" value={text} onChange={(e) => setText(e.target.value)} className="min-h-32 font-[family-name:var(--font-letter)] text-[14px]" />
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" size="sm" loading={send.isPending} disabled={!text.trim()} onClick={() => send.mutate()}>Send answer</Button>
+        {item.category !== "sensitive" && <Button size="sm" loading={redraft.isPending} onClick={() => redraft.mutate()}>Write AI draft</Button>}
         <Button size="sm" variant="ghost" disabled={close.isPending} onClick={() => close.mutate()}>Close without answering</Button>
       </div>
     </div>

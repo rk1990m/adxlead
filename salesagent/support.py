@@ -38,6 +38,11 @@ SENSITIVE = re.compile(r"\b(refund\w*|money back|chargeback\w*|charge ?back|disp
                        r"cancel\w* (my )?(plan|subscription|account)|complain\w*|"
                        r"payment (failed|declined|issue|problem)|charged twice|double charg\w*|invoice\w*)\b", re.I)
 AUTO_HEADERS = ("auto-submitted", "x-autoreply", "x-autorespond", "list-id", "list-unsubscribe")
+# sending services add these to the emails they deliver for companies (sign-up confirmations, receipts, alerts):
+# a customer writing from their own mailbox never carries them
+SERVICE_HEADERS = ("x-ses-outgoing", "x-entity-ref-id", "x-mailgun-sid", "x-sg-eid", "x-mc-user", "x-pm-message-id",
+                   "x-mailer-sid", "x-campaign", "x-sib-id", "x-mandrill-user", "feedback-id")
+SERVICE_DOMAIN = re.compile(r"@(notifications?|notify|alerts?|updates|bounces?|mailer|news|marketing|info)\.", re.I)
 NO_REPLY = re.compile(r"^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce|notifications?)@", re.I)
 MAX_ANSWERS_PER_DAY = 3
 
@@ -84,9 +89,10 @@ def parse(raw):
                                  (f"spf=pass" in auth and domain in auth)) and "dmarc=fail" not in auth
     automatic = any(msg.get(h) for h in AUTO_HEADERS if h != "auto-submitted") or \
         (msg.get("Auto-Submitted", "no").lower() != "no") or (msg.get("Precedence", "").lower() in ("bulk", "list", "junk"))
+    service = any(msg.get(h) for h in SERVICE_HEADERS) or bool(SERVICE_DOMAIN.search(sender))
     return {"from": sender, "subject": str(msg.get("Subject", ""))[:300], "message_id": msg.get("Message-ID", "").strip(),
             "in_reply_to": msg.get("In-Reply-To", "").strip(), "references": msg.get("References", ""),
-            "body": strip_quoted(_text(msg))[:6000], "verified": verified, "automatic": automatic}
+            "body": strip_quoted(_text(msg))[:6000], "verified": verified, "automatic": automatic, "service": service}
 
 
 def fetch(days=7):
@@ -192,6 +198,8 @@ def process(pc, raw, ask=None, alert=None):
         status, note = "ignored", "sent from one of AdxLead's own addresses"
     elif m["automatic"] or NO_REPLY.match(m["from"]) or not m["from"]:
         status, note = "ignored", "automatic email (auto-reply, bounce or newsletter)"
+    elif m["service"]:
+        status, note = "ignored", "sent by a company's mailing service (sign-up, receipt or alert), not a customer"
     else:
         day = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
         recent = pc.execute("SELECT COUNT(*) FROM support_messages WHERE direction='out' AND to_email=? AND created_at>=?",
@@ -210,7 +218,7 @@ def process(pc, raw, ask=None, alert=None):
     except Exception as exc:
         log.warning("support draft failed: %s", exc)
         cat, answer = "other", None
-        note = "AI couldn't write a draft"
+        note = f"AI couldn't write a draft: {str(exc)[:160]}"
     if not answer:
         reason = note or ("sensitive topic (refund, legal, data, account or payment): a person answers" if cat == "sensitive"
                           else "no draft")
@@ -229,6 +237,25 @@ def process(pc, raw, ask=None, alert=None):
     pc.execute("UPDATE support_messages SET category=? WHERE id=?", (cat, rid))
     pc.commit()
     return rid
+
+
+def redraft(pc, qid, ask=None):
+    """Ask AI again for an email that has no draft (e.g. the AI was down). Sensitive emails still get none."""
+    q = pc.execute("SELECT * FROM support_messages WHERE id=? AND direction='in'", (qid,)).fetchone()
+    if not q or q["status"] not in ("new", "escalated"):
+        raise ValueError("This email is already handled.")
+    ctx = account_context(pc, q["from_email"], bool(q["verified"]))[2]
+    cat, answer = classify_and_draft(q["subject"] or "", q["body"] or "", ctx, ask=ask)
+    if not answer:
+        raise ValueError("This is a sensitive topic (refund, legal, data, account or payment): please answer it yourself.")
+    issues = draft_problems(answer, knowledge((q["subject"] or "") + " " + (q["body"] or "")), q["body"] or "")
+    subject = q["subject"] if (q["subject"] or "").lower().startswith("re:") else f"Re: {q['subject'] or 'your email'}"
+    pc.execute("INSERT INTO support_messages (direction, thread, in_reply_to, to_email, account_id, user_id, subject, body, "
+               "category, status, note, created_at) VALUES ('out',?,?,?,?,?,?,?,?, 'draft', ?, ?)",
+               (q["thread"], q["id"], q["from_email"], q["account_id"], q["user_id"], subject[:300], answer, cat,
+                "; ".join(issues) or None, _now()))
+    pc.execute("UPDATE support_messages SET status='new', category=?, note=NULL WHERE id=?", (cat, q["id"]))
+    pc.commit()
 
 
 # ---------------------------------------------------------------- sending

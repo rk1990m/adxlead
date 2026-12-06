@@ -2538,6 +2538,16 @@ def admin_support_reply(qid):
     return jsonify(ok=True, sent=support.send_approved(pc))
 
 
+@bp.post("/admin/support/<int:qid>/redraft")
+@admin_required
+def admin_support_redraft(qid):
+    try:
+        support.redraft(_app().platform_conn(), qid)
+    except Exception as exc:
+        return jsonify(error="no_draft", message=str(exc)[:240]), 400
+    return jsonify(ok=True)
+
+
 @bp.post("/admin/support/<int:qid>/close")
 @admin_required
 def admin_support_close(qid):

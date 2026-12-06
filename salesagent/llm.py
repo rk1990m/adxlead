@@ -129,7 +129,8 @@ def ask_json(prompt, **kw):
     m = re.search(r"\{.*\}", text, re.S)
     if not m:
         raise LLMError(f"No JSON in reply: {text[:200]}")
-    return json.loads(m.group(0))
+    # strict=False: models often put real line breaks inside JSON strings (multi-line email text)
+    return json.loads(m.group(0), strict=False)
 
 
 def contains_banned(text, banned):

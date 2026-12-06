@@ -131,3 +131,26 @@ def test_admin_routes(client, monkeypatch):  # noqa: F811
     cust = webapp.app.test_client()
     cust.post("/api/v1/auth/login", json={"user": "c@c5.example", "password": "a long customer password"})
     assert cust.get("/api/v1/admin/support").status_code == 403
+
+
+def test_multiline_json_answer_and_service_emails(pc, monkeypatch):
+    from salesagent import llm
+    monkeypatch.setattr(llm, "ask", lambda *a, **k: '{"category": "how_to", "answer": "Hi,\nOpen Settings, then Team.\n\nAdxLead support"}')
+    support.process(pc, raw("priya@rankstudio.example", "how to signup", "tell me the features", "<ml@x>"))
+    a = pc.execute("SELECT body FROM support_messages WHERE direction='out'").fetchone()
+    assert a and "Open Settings" in a["body"]
+    support.process(pc, raw("team@notifications.resend.example", "Confirm your account", "click", "<svc@x>"), ask=fake_ai([]))
+    support.process(pc, raw("billing@vendor.example", "Receipt", "thanks", "<ses@x>", X_SES_Outgoing="2026.12.06"), ask=fake_ai([]))
+    rows = pc.execute("SELECT status FROM support_messages WHERE message_id IN ('<svc@x>','<ses@x>')").fetchall()
+    assert [r[0] for r in rows] == ["ignored", "ignored"]
+
+
+def test_redraft_after_ai_failure(pc):
+    def broken(*a, **k):
+        raise RuntimeError("provider down")
+    alerts = []
+    qid = support.process(pc, raw("priya@rankstudio.example", "Features?", "what can it do", "<rd@x>"), ask=broken, alert=lambda *a: alerts.append(a))
+    q = pc.execute("SELECT status, note FROM support_messages WHERE id=?", (qid,)).fetchone()
+    assert q["status"] == "escalated" and "provider down" in q["note"]
+    support.redraft(pc, qid, ask=fake_ai([]))
+    assert pc.execute("SELECT status FROM support_messages WHERE direction='out' AND in_reply_to=?", (qid,)).fetchone()[0] == "draft"
