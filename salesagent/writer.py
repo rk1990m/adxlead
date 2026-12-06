@@ -8,7 +8,7 @@ Step 5: nurture check-in after ~90 days
 """
 import logging
 
-from . import campaigns, db, guard, llm, pricing, quality
+from . import campaigns, db, formats, guard, llm, pricing, quality
 from .config import env
 
 log = logging.getLogger(__name__)
@@ -124,7 +124,7 @@ Rules:
 Return JSON: {{"subject": "...", "body": "..."}}"""
 
 
-def generic_template(lead, audit, step, offer):
+def generic_template(lead, audit, step, offer, pb=None):
     """Fallback without Claude for campaigns other than Cloudesk Work: only the campaign's own words."""
     issues = (audit or {}).get("issues", [])
     company, link = lead["company"], audit_url(lead)
@@ -153,7 +153,7 @@ def generic_template(lead, audit, step, offer):
 
 def template(lead, audit, step, offer, cloudesk=True, pb=None):
     if not cloudesk:
-        return generic_template(lead, audit, step, offer)
+        return generic_template(lead, audit, step, offer, pb)
     issues = (audit or {}).get("issues", [])
     company, link = lead["company"], audit_url(lead)
     link_line = f"\n\nI put the full findings in a free audit here: {link}" if link else ""
@@ -213,6 +213,15 @@ def write_reviewed(conn, lead, step, cfg, previous=""):
     about = f"{lead['company']} ({lead['niche'] or lead['source']}, {lead['city'] or ''}); contact {lead['contact_name'] or 'unknown'}"
     kind = "first" if step == 1 else "followup"
     subject = body = review = None
+    pb = cfg.get("playbook") or {}
+    roles = (((audit or {}).get("facts") or {}).get("hiring") or {}).get("roles") or []
+    done = formats.render(conn, lead, cfg, step, audit_url(lead) if pb.get("report", True) else None, roles[0] if roles else None)
+    if done:          # the campaign's approved format: the user's own words, no AI per email
+        fid, subject, body = done
+        review = {"ok": True, "score": None, "notes": [f"approved format {fid}"], "format": fid}
+        if step in (1, 5) and not subject:
+            subject = template(lead, audit, step, offer, cloudesk, cfg.get("playbook"))[0]
+        return subject, body + signature(offer, lead), review
     if llm.available() and not cfg.get("_no_ai"):     # _no_ai: the plan's AI emails are used up (trial)
         prompt = build_prompt(lead, audit, step, offer, cfg.get("sequence", {}).get("max_words", 120), previous, cloudesk,
                               cfg.get("playbook"))

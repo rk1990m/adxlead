@@ -1,5 +1,6 @@
 """Agent 2 - Auditor: checks each lead's website, finds a contact email and scores the lead."""
 import logging
+import json
 import re
 import secrets
 import time
@@ -192,6 +193,37 @@ def contact_links(soup, base_url):
     return links[:3]
 
 
+SOCIAL_HOSTS = {"linkedin.com": "linkedin", "facebook.com": "facebook", "instagram.com": "instagram", "x.com": "x",
+                "twitter.com": "x", "youtube.com": "youtube", "tiktok.com": "tiktok"}
+SHARE_PATH = re.compile(r"/(sharer|share|intent|shareArticle|dialog|plugins|tr|hashtag|search|watch|embed|p/|reel/|status/)", re.I)
+
+
+def social_links(soup):
+    """The business's own social media pages linked from its site (one per network, no share buttons or posts)."""
+    out = {}
+    for a in soup.find_all("a", href=True)[:800]:
+        href = a["href"].strip()
+        m = re.match(r"https?://(?:[a-z]+\.)?([a-z]+\.com)(/[^\s\"'<>#?]*)", href, re.I)
+        if not m:
+            continue
+        net_name = SOCIAL_HOSTS.get(m.group(1).lower())
+        path = m.group(2)
+        if not net_name or net_name in out or len(path.strip("/")) < 2 or SHARE_PATH.search(path):
+            continue
+        out[net_name] = f"https://{'www.' if net_name in ('linkedin', 'facebook', 'instagram', 'youtube') else ''}{m.group(1).lower()}{path.rstrip('/')}"[:200]
+    return out
+
+
+def phone_numbers(soup):
+    """Phone numbers the site links with tel: (as published, digits and + only)."""
+    out = []
+    for a in soup.select("a[href^='tel:']")[:20]:
+        num = re.sub(r"[^\d+]", "", a["href"][4:])
+        if 7 <= len(num.lstrip("+")) <= 15 and num not in out:
+            out.append(num)
+    return out[:3]
+
+
 def analyse_html(html_text, final_url, elapsed, slow_after):
     """Pure function: returns (issues, facts) for a fetched homepage."""
     soup = BeautifulSoup(html_text, "html.parser")
@@ -259,7 +291,9 @@ def analyse_html(html_text, final_url, elapsed, slow_after):
     facts["has_analytics"] = bool(ANALYTICS_RE.search(html_text))
     if not facts["has_analytics"]:
         add("no_analytics", "We found no visitor tracking (like Google Analytics), so the site's traffic isn't measured.")
-    facts["has_social"] = bool(SOCIAL_RE.search(html_text))
+    facts["socials"] = social_links(soup)
+    facts["phones"] = phone_numbers(soup)
+    facts["has_social"] = bool(facts["socials"]) or bool(SOCIAL_RE.search(html_text))
     if not facts["has_social"]:
         add("no_social_links", "The homepage doesn't link to any social media pages.")
     facts["checks_run"] = ALL_CHECKS
@@ -395,6 +429,13 @@ def audit_lead(conn, lead, cfg):
         score = score_need(lead, facts, emails)      # offers like developers: signal strength, not website flaws
     db.save_audit(conn, lead["id"], score, issues, facts)
     update = {"status": "audited", "score": score, "email": emails[0] if emails else None}
+    socials = facts.get("socials") or {}
+    if socials:
+        update["socials"] = json.dumps(socials)
+    if not lead["phone"] and facts.get("phones"):
+        update["phone"] = facts["phones"][0]
+    if lead["company_id"] and (socials or facts.get("phones")):
+        master.save_contacts(conn, lead["company_id"], socials, (facts.get("phones") or [None])[0])
     if not lead["audit_token"]:
         update["audit_token"] = secrets.token_urlsafe(16)
         db.register_token(conn, update["audit_token"], "audit")

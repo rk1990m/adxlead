@@ -72,7 +72,9 @@ function LeadView() {
           <p className="mt-1 text-[13px] text-muted">
             {lead.website ? <a href={safeHref(lead.website)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-pine">{lead.domain}<ExternalLink className="size-3" /></a> : "No website"}
             {" · "}{SOURCE_LABEL[lead.source] || lead.source}{lead.city ? ` · ${lead.city}` : ""}
+            {lead.phone ? <> · <a href={`tel:${lead.phone.replace(/[^\d+]/g, "")}`} className="hover:text-pine">{lead.phone}</a></> : null}
           </p>
+          <Socials json={lead.socials} />
         </div>
         <div className="flex flex-wrap gap-2">
           {lead.website && <Button icon={<RefreshCcw className="size-4" />} loading={audit.isPending} onClick={() => audit.mutate()}>{data.audit ? "Re-run audit" : "Run audit"}</Button>}
@@ -316,4 +318,19 @@ function EditLead({ lead, open, onClose, onSaved }: { lead: Lead; open: boolean;
 
 export default function LeadPage() {
   return <Suspense fallback={<SkeletonRows rows={10} />}><LeadView /></Suspense>;
+}
+
+
+const NETWORKS: Record<string, string> = { linkedin: "LinkedIn", facebook: "Facebook", instagram: "Instagram", x: "X", youtube: "YouTube", tiktok: "TikTok" };
+
+/** The business's own social media pages, found on its website. */
+function Socials({ json }: { json?: string | null }) {
+  let list: [string, string][] = [];
+  try { list = Object.entries(json ? (JSON.parse(json) as Record<string, string>) : {}); } catch { list = []; }
+  if (!list.length) return null;
+  return (
+    <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[13px]">
+      {list.map(([k, url]) => <a key={k} href={safeHref(url)} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 text-pine hover:underline">{NETWORKS[k] || k}<ExternalLink className="size-3" /></a>)}
+    </p>
+  );
 }

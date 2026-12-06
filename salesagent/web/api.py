@@ -17,7 +17,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import abuse, account_data, accounts, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
+from .. import abuse, account_data, accounts, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from ..config import env
 from ..schedule import iso
@@ -1494,7 +1494,8 @@ def _clean_settings(data):
             "sending": {"daily_limit": _num(snd.get("daily_limit"), 1, 500), "from_name": str(snd.get("from_name") or "").strip()[:100],
                         "reply_mailbox_ids": _reply_boxes(snd.get("reply_mailbox_ids"), snd.get("reply_mailbox_id"))},
             "auditor": {"checks": [x for x in ((data.get("auditor") or {}).get("checks") or []) if x in auditor.ALL_CHECKS]},
-            "interest": booking.clean(data.get("interest"))}
+            "interest": booking.clean(data.get("interest")),
+            "formats": formats.clean(data.get("formats"))}
 
 
 def _clean_payment(data, old):
@@ -1553,6 +1554,8 @@ def _campaign_out(camp, with_stats=False):
                        "webhook_urls": {p_: f"{env('PUBLIC_BASE_URL').rstrip('/')}/webhooks/{p_}/"
                                         f"{'' if not db.is_tenant(conn()) else str(db.account_id_of(conn())) + '/'}{camp['id']}" for p_ in ("stripe", "razorpay")},
                        "effective": payments.settings_for(cfg(), camp)["provider"]}}
+    out["format_stats"] = formats.stats(c, camp["id"])
+    out["formats_approved"] = bool(formats.approved(campaigns.merged(cfg(), camp)))
     out["interest_effective"] = booking.settings_for(campaigns.with_plan(c, campaigns.merged(cfg(), camp), camp))["mode"]
     if with_stats:
         one = lambda sql: c.execute(sql, (camp["id"],)).fetchone()[0]
@@ -1748,6 +1751,23 @@ def campaign_results_get(cid):
     return jsonify(campaign={"id": camp["id"], "name": camp["name"], "status": camp["status"]},
                    counts={k: len(v) for k, v in res.items()}, labels=RESULT_BUCKETS,
                    lists={k: v[:300] for k, v in res.items()})
+
+
+@bp.get("/campaigns/<int:cid>/demand")
+@api_login_required
+def campaign_demand(cid):
+    """Which business types answered this kind of offer, combined across all users (never one user's results)."""
+    camp = campaigns.get(conn(), cid) or abort(404)
+    cat = master.offer_category(campaigns.merged({}, camp))
+    return jsonify(offer=cat, groups=master.demand(conn(), cat, limit=8),
+                   min_reached=master.DEMAND_MIN_REACHED, min_accounts=master.DEMAND_MIN_ACCOUNTS)
+
+
+@bp.get("/admin/demand")
+@admin_required
+def admin_demand():
+    return jsonify(groups=master.demand(conn()), days=master.DEMAND_DAYS,
+                   min_reached=master.DEMAND_MIN_REACHED, min_accounts=master.DEMAND_MIN_ACCOUNTS)
 
 
 @bp.post("/campaigns/<int:cid>/status")
@@ -2858,3 +2878,38 @@ def telegram_test():
         return jsonify(ok=True, bot=telegram.bot_username(_app().platform_conn()))
     except RuntimeError as exc:
         return jsonify(error="telegram", message=str(exc)), 400
+
+
+# ------------------------------------------------------------------ campaign email formats (formats.py)
+@bp.post("/campaigns/formats/draft")
+@api_login_required
+def campaign_formats_draft():
+    """AI drafts 2-5 email formats from the campaign as it is in the form (nothing is saved)."""
+    data = body()
+    c = conn()
+    camp = campaigns.get(c, int(data["campaign_id"])) if str(data.get("campaign_id") or "").isdigit() else None
+    lcfg = campaigns.with_plan(c, campaigns.merged(cfg(), camp), camp) if camp else campaigns.merged(cfg(), None)
+    s = data.get("settings") or {}
+    for k, v in ((s.get("offer") or {})).items():
+        if k in campaigns.OFFER_KEYS and v not in (None, "", []):
+            lcfg.setdefault("offer", {})[k] = v
+    if (s.get("qualifier") or {}).get("ideal_customer"):
+        lcfg.setdefault("qualifier", {})["ideal_customer"] = s["qualifier"]["ideal_customer"]
+    for src in ("maps", "job_boards", "hiring"):
+        if (s.get("hunter") or {}).get(src):
+            lcfg.setdefault("hunter", {}).setdefault(src, {}).update(s["hunter"][src])
+    if data.get("playbook"):
+        lcfg["playbook"] = playbook.clean(data["playbook"])
+    if data.get("starter"):
+        return jsonify(items=formats.starter(lcfg), placeholders=list(formats.PLACEHOLDERS), steps=formats.STEP_NAMES)
+    if plans.rules(c, _account(), cfg()).get("ai_drafts") is not None:
+        return jsonify(error="not_in_plan", message="On the trial, start from the basic formats and edit them yourself."), 402
+    facts = pricing.price_summary_text() if campaigns.uses_cloudesk_pricing(lcfg) else ""
+    try:
+        items = formats.draft(lcfg, int(data.get("count") or 4), facts)
+    except formats.FormatError as exc:
+        return jsonify(error="draft_failed", message=str(exc)), 400
+    except Exception as exc:
+        log.warning("format draft failed: %s", exc)
+        return jsonify(error="draft_failed", message="The AI couldn't write formats right now. Try again in a minute."), 502
+    return jsonify(items=items, placeholders=list(formats.PLACEHOLDERS), steps=formats.STEP_NAMES)

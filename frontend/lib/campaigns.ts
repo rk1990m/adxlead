@@ -15,7 +15,12 @@ export type CampaignSettings = {
   sending?: { daily_limit?: number | null; from_name?: string; reply_mailbox_id?: number | null; reply_mailbox_ids?: number[] };
   auditor?: { checks?: string[] };
   interest?: Interest;
+  formats?: Formats;
 };
+
+export type FormatStep = { subject: string; body: string };
+export type EmailFormat = { id: string; name: string; steps: Record<"1" | "2" | "3" | "4" | "5", FormatStep> };
+export type Formats = { items: EmailFormat[]; personal_line: boolean; approved: boolean; approved_hash?: string };
 
 export type InterestMode = "booking" | "link" | "ask_time" | "email_only";
 export type BookingHours = { duration: number; weekdays: number[]; start: string; end: string; tz: string; buffer: number;
@@ -56,6 +61,8 @@ export type MailboxHealth = {
 export type Campaign = CampaignInfo & {
   settings: CampaignSettings;
   interest_effective?: InterestMode;
+  formats_approved?: boolean;
+  format_stats?: Record<string, { sent: number; replied: number; interested: number }>;
   created_at: string;
   mailbox_ids: number[];
   price_list: PriceItem[];

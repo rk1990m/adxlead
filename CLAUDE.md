@@ -14,7 +14,7 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 |---|---|---|
 | Hunter | `salesagent/hunter.py`, `sources/*` | Google Maps (gosom scraper / Places / OSM), LinkedIn+Indeed+Glassdoor+ZipRecruiter (JobSpy), HN/Remotive/RemoteOK, funding RSS, Clutch/G2 CSV |
 | Auditor | `auditor.py` | Website checks, email discovery (incl. Cloudflare-protected), MX check, score, audit report token |
-| Qualifier | `qualifier.py` | Rules + Claude: fit yes/no, decision-maker name/role |
+| Qualifier | `qualifier.py` | Rules + Claude: fit yes/no, decision-maker name/role, competitor -> disqualified ("competitor: ...") |
 | Writer | `writer.py` | Writes each sequence step (1 first w/ audit link, 2-3 follow-ups, 4 breakup, 5 nurture) |
 | Sequencer | `sequencer.py` | Decides when each step is due; nurture after step 4 |
 | Sender | `mailer.py` | Sends in the prospect's 9:00-11:30 local window, weekdays, warm-up caps |
@@ -71,9 +71,17 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   bounce (never used again; the lead moves to the company's next email). Website audits reused 30 days; a maps
   keyword + city scraped in the last 30 days is answered from the master (`hunter._from_master`). One company gets
   one cold sequence at a time (`sequencer.busy_elsewhere`). `master_signals` (`master.signal`) records what recipients told any
-  user - unsubscribed | spam | declined, with the offer category (campaign playbook type) and date, never the text; erase deletes
-  them. Not yet used to block other accounts (next step); terms s.9, privacy s.2-3 and the DPA already allow that use and
-  promise a user's emails, replies, leads, keywords and results are never shown to another user (only combined statistics).
+  user - unsubscribed | spam | declined | pitched (first cold email, `mailer`) | engaged / closed (`db.set_status` -> `master.lead_signal`),
+  with the offer category (campaign playbook type), account and date, never the text; erase deletes them. `master.blocked`
+  (checked by `sequencer.held_for_everyone` before a first email and before nurture, event `held_shared` once a day): spam
+  report 365 days for every offer; unsubscribed/declined the same offer category 90 days; another account's open conversation
+  60 days (until it closes); another account's first email about the same category 30 days. An account never blocks itself
+  with its own pitch. Spam complaints in replies (`closer.SPAM_COMPLAINT`) record spam + unsubscribe.
+  Demand insights (`master.demand`): reply / said-no rate per offer category x business type (map category), last 180
+  days, only groups with >= 20 businesses emailed by >= 3 accounts, rates rounded to 5%, emailed rounded down to tens; never a
+  company, address, account or text. Admin "What businesses answer" (`GET /admin/demand`); campaign Who buys step shows
+  one-click business types (`GET /campaigns/<id>/demand`, `components/demand.tsx`). Terms s.9, privacy s.2-3 and the DPA
+  allow this and promise a user's emails, replies, leads, keywords and results are never shown to another user.
 - Unsubscribe (`optout.py`): per account (`campaigns.account_id`, 1 = owner until SaaS accounts). Link `/u/<token>`
   (HMAC token, GET = confirm page, POST = unsubscribe, also RFC 8058 one-click from Gmail/Yahoo), reply
   "unsubscribe", or owner marking it - all stop every campaign of that account for that address. A shared inbox
@@ -132,6 +140,14 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   Which model writes what (`llm.task`, Admin > AI): `AI_COLD_EMAIL_MODEL` (default haiku; or gemini/sonnet/openai) writes
   cold emails, `AI_REPLY_MODEL` (default sonnet) writes replies, proposals and support answers. The chosen provider goes
   first, the rest are fallbacks; the quality check uses a different provider than the one that wrote (`llm.review_provider`).
+- Email formats (`formats.py`, campaign Sending step "Email formats", `components/formats-panel.tsx`): up to 5 formats per step
+  (1-5) with placeholders {first_name} {company} {city} {business_type} {role} {audit_link} {my_name} {my_company}; the
+  customer approves them (`approved_hash`, any edit needs approval again). Approved formats are used instead of AI writing:
+  a lead keeps its first format, new leads get the least-used one, an optional guarded AI personal line; `messages.format_id`,
+  stats in `_campaign_out.format_stats`. Approved formats skip `approve_first` and the quality hold. `POST
+  /campaigns/formats/draft` (AI, not on trial; `starter` = 2 templates without AI). Signature + unsubscribe always added.
+- Contacts (`auditor.social_links/phone_numbers`): social profile links (LinkedIn, Facebook, Instagram, X, YouTube, TikTok;
+  never share links) and phone numbers from the website, saved to `leads.socials` / `leads.phone` and `master.save_contacts`.
 - Quality (`quality.py`): rules on every email + a second AI (`llm.review_provider`, a different provider when
   possible) score 0-100, saved in `messages.quality`. Weak cold drafts are rewritten once then templated, weak
   replies wait for the owner, and the first `quality.approve_first` cold emails of each campaign wait for approval.
@@ -217,7 +233,7 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   days (>= 30 cold emails) bounce > 8% or unsubscribe > 10% (signs everyone out, owner alerted). Admin shows "Sending health"
   per account and a "Pause all customer accounts" switch (`POST /admin/customers-paused`, setting `platform_paused`;
   `db.accounts_to_run` then returns only [1]). Tests: `tests/test_abuse.py`.
-- Known gap: "one company, one cold sequence at a time" (`sequencer.busy_elsewhere`) is per account, not across accounts.
+- Across accounts a company is protected by `master.blocked` (open conversation 60 days, recent pitch 30 days), not by `sequencer.busy_elsewhere` (per account).
 
 ## Commands
 ```bash

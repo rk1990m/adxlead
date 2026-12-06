@@ -35,6 +35,7 @@ RULES = [
     ("question", r"\?"),
 ]
 
+SPAM_COMPLAINT = re.compile(r"\b(this is spam|stop spamming|spammer|spamming me|report(ed|ing)? (you|this|it)? ?(as|for) spam|marked (this|it|you) as spam)\b", re.I)
 BOUNCE_FROM = ("mailer-daemon", "postmaster", "mail delivery")
 BOUNCE_SUBJECT = re.compile(r"(undeliver|delivery status notification|returned mail|delivery failure|"
                             r"failure notice|could not be delivered|address not found)", re.I)
@@ -200,9 +201,11 @@ def handle_reply(conn, lead, msg, cfg, now):
         db.log_event(conn, lead["id"], "opt_in_by_reply", f"{sender} wrote back after the company unsubscribed")
         lead = db.get_lead(conn, lead["id"])
 
-    if cat == "unsubscribe":
+    if cat == "unsubscribe" or SPAM_COMPLAINT.search(msg["body"] or ""):
+        if SPAM_COMPLAINT.search(msg["body"] or ""):
+            master.signal(conn, sender, "spam", master.offer_category(cfg), lead["company_id"])
         optout.unsubscribe(conn, lead, "reply")
-        return cat
+        return "unsubscribe"
     if cat == "not_interested":
         db.set_status(conn, lead["id"], "lost", "not interested")
         master.signal(conn, sender, "declined", master.offer_category(cfg), lead["company_id"])

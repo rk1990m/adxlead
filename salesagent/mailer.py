@@ -220,6 +220,8 @@ def send_due(conn, cfg, now=None, sender=send, sleep=time.sleep):
             conn.execute("UPDATE leads SET mailbox_id=? WHERE id=?", (box["id"], lead["id"]))
         conn.commit()
         master.email_event(conn, m["to_email"], "delivered")
+        if m["kind"] == "first":
+            master.signal(conn, m["to_email"], "pitched", master.offer_category(lead_cfg), lead["company_id"])
         db.log_event(conn, m["lead_id"], f"sent:{m['kind']}", m["subject"])
         n += 1
         if cold:

@@ -99,6 +99,7 @@ export type Lead = {
   contact_name: string | null;
   contact_role: string | null;
   phone: string | null;
+  socials?: string | null;
   city: string | null;
   country: string | null;
   niche: string | null;

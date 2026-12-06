@@ -99,6 +99,16 @@ AdxLead does not send bulk newsletters and does not sell email lists.
 
 ## 9. Campaign extras
 
+- Email formats (campaign, Sending step, "Email formats"): the customer writes or gets AI drafts of up to 5 formats
+  for each email (first, follow-ups, last, nurture) with fill-ins like {first_name} and {company}, and approves them once.
+  After that the formats are sent as they are (one is picked per lead and kept for that lead). Any edit needs approval
+  again. The address and unsubscribe line are always added. AI drafts are not part of the trial.
+- Who gets contacted: AdxLead skips businesses that look like competitors of the customer, and leaves a business alone for
+  a while when anyone's email to it got a spam report (a year), an unsubscribe or a no for that kind of offer (3 months),
+  another AdxLead user is already talking to it (until that ends, at most 2 months) or was pitched the same kind of offer
+  in the last 30 days. The customer never learns who the other user is, and other users never see the customer's data.
+- "Replied most" business types on the campaign's Who buys step and in reports are combined numbers from many users
+  (shown only with enough data); they never show a company or another user.
 - Prices: a campaign can use its own price list (upload Excel .xlsx or CSV up to 2 MB, or fill it from the website)
   or no price list. Proposals are built from it and only go out after the customer clicks Send.
 - Payments in proposals: Razorpay, Stripe, the customer's own payment link, bank transfer, or none. Set in the

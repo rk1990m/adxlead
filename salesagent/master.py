@@ -183,7 +183,11 @@ def email_event(conn, email, event):
     conn.commit()
 
 
-SIGNALS = ("unsubscribed", "spam", "declined")
+SIGNALS = ("unsubscribed", "spam", "declined", "pitched", "engaged", "closed")
+COOLDOWN_DAYS = 90          # a business that unsubscribed or declined a kind of offer: no one pitches it that kind again
+CONVERSATION_DAYS = 60      # another user's open conversation (interested, call, proposal) keeps the business theirs
+PITCH_DAYS = 30             # another user's recent first email about the same kind of offer
+SPAM_DAYS = 365             # reported as spam: no one emails the address
 
 
 def offer_category(cfg):
@@ -191,15 +195,61 @@ def offer_category(cfg):
     return str(((cfg or {}).get("playbook") or {}).get("type") or "other")[:40]
 
 
-def signal(conn, email, kind, category="", company_id=None):
-    """Remember what a recipient told a user (unsubscribed, reported spam, declined a kind of offer), for every
-    account: only the kind, the offer category and the date, never the text. Erased addresses are never kept."""
+def signal(conn, email, kind, category="", company_id=None, account_id=None):
+    """Remember what happened with a recipient for every account: unsubscribed, reported spam, declined a kind of
+    offer, was pitched it, started or ended a conversation. Only the kind, the offer category and the date, never
+    any text. Erased addresses are never kept."""
+    from . import db
     email = (email or "").strip().lower()
     if kind not in SIGNALS or "@" not in email or is_erased(conn, email):
         return
-    conn.execute("INSERT INTO master_signals (email, company_id, kind, category, at) VALUES (?,?,?,?,?)",
-                 (email, company_id, kind, str(category or "")[:40], _now()))
+    conn.execute("INSERT INTO master_signals (email, company_id, kind, category, at, account_id) VALUES (?,?,?,?,?,?)",
+                 (email, company_id, kind, str(category or "")[:40], _now(),
+                  account_id if account_id is not None else db.account_id_of(conn)))
     conn.commit()
+
+
+def lead_category(conn, lead):
+    from . import campaigns
+    camp = campaigns.get(conn, lead["campaign_id"] or campaigns.default_id(conn))
+    return offer_category(campaigns.merged({}, camp) if camp else {})
+
+
+def lead_signal(conn, lead_id, status):
+    """A lead's conversation started (interested, call booked, proposal sent) or ended (won, lost, later)."""
+    from . import db
+    lead = db.get_lead(conn, lead_id)
+    if lead is None or not lead["email"]:
+        return
+    kind = "engaged" if status in ("interested", "meeting_booked", "proposal_sent") else "closed"
+    signal(conn, lead["email"], kind, lead_category(conn, lead), lead["company_id"])
+
+
+def blocked(conn, email, company_id, category, account_id, now=None):
+    """Why no one (this account included) should send this business a new cold email about this kind of offer now,
+    or None. Uses what any account learned: spam reports, opt-outs and declines (cooldown), another account's open
+    conversation, and another account's recent first email about the same kind of offer."""
+    now = now or datetime.now(timezone.utc)
+    email = (email or "").strip().lower()
+    days = lambda n: (now - timedelta(days=n)).isoformat(timespec="seconds")
+    who, args = ("(email=? OR company_id=?)", [email, company_id]) if company_id else ("email=?", [email])
+    q = lambda extra, a: conn.execute(f"SELECT kind, category, at, account_id FROM master_signals WHERE {who} AND {extra} "
+                                      "ORDER BY at DESC LIMIT 1", [*args, *a]).fetchone()
+    if email and conn.execute("SELECT 1 FROM master_signals WHERE email=? AND kind='spam' AND at>=?",
+                              (email, days(SPAM_DAYS))).fetchone():
+        return "reported an email as spam"
+    if q("kind IN ('unsubscribed','declined') AND category=? AND at>=?", [category, days(COOLDOWN_DAYS)]):
+        return f"said no to this kind of offer in the last {COOLDOWN_DAYS} days"
+    open_ = q("kind='engaged' AND category=? AND at>=? AND COALESCE(account_id,1)!=?", [category, days(CONVERSATION_DAYS), account_id])
+    if open_:
+        ended = conn.execute(f"SELECT 1 FROM master_signals WHERE {who} AND kind IN ('closed','declined','unsubscribed') "
+                             "AND category=? AND COALESCE(account_id,1)=COALESCE(?,1) AND at>=?",
+                             [*args, category, open_["account_id"], open_["at"]]).fetchone()
+        if not ended:
+            return "is in a conversation with another user about this kind of offer"
+    if q("kind='pitched' AND category=? AND at>=? AND COALESCE(account_id,1)!=?", [category, days(PITCH_DAYS), account_id]):
+        return f"got a similar offer in the last {PITCH_DAYS} days"
+    return None
 
 
 def signals_for(conn, email=None, company_id=None, since=None):
@@ -222,6 +272,17 @@ def best_email(conn, company_id, exclude=()):
     rows = conn.execute("SELECT email, status FROM master_emails WHERE company_id=? AND status!='invalid' "
                         "ORDER BY status='valid' DESC, replied DESC, delivered DESC, id", (company_id,)).fetchall()
     return next((r["email"] for r in rows if r["email"] not in exclude), None)
+
+
+def save_contacts(conn, company_id, socials=None, phone=None):
+    """The business's public social pages and phone, published on its own website."""
+    row = conn.execute("SELECT socials, phone FROM master_companies WHERE id=?", (company_id,)).fetchone()
+    if not row:
+        return
+    merged = {**json.loads(row["socials"] or "{}"), **(socials or {})}
+    conn.execute("UPDATE master_companies SET socials=?, phone=COALESCE(phone, ?) WHERE id=?",
+                 (json.dumps(merged) if merged else row["socials"], phone, company_id))
+    conn.commit()
 
 
 def cached_audit(conn, company_id):
@@ -295,3 +356,44 @@ def backfill(conn):
         conn.execute("UPDATE leads SET company_id=? WHERE id=?", (cid, d["id"]))
     conn.commit()
     return len(rows)
+
+
+DEMAND_MIN_REACHED = 20     # a group shows only when at least this many businesses were emailed
+DEMAND_MIN_ACCOUNTS = 3     # ... by at least this many different users, so no single user's results can be read back
+DEMAND_DAYS = 180
+
+
+def _bucket(n, total):
+    """A rate rounded to the nearest 5%, so small groups can't be reverse-engineered from exact figures."""
+    return int(round(100.0 * n / total / 5.0)) * 5 if total else 0
+
+
+def demand(conn, category=None, now=None, days=DEMAND_DAYS, min_reached=DEMAND_MIN_REACHED,
+           min_accounts=DEMAND_MIN_ACCOUNTS, limit=50):
+    """Which kinds of business answer which kind of offer, combined across every user. Only counts by offer category
+    and business type (the map category); never a company, an address, an account or any text. Groups below the
+    minimum size or with too few users are left out."""
+    now = now or datetime.now(timezone.utc)
+    since = (now - timedelta(days=days)).isoformat(timespec="seconds")
+    where, args = "", [since]
+    if category:
+        where, args = " AND s.category=?", [since, str(category)[:40]]
+    rows = conn.execute(f"""
+        SELECT s.category AS offer, LOWER(TRIM(COALESCE(c.category,''))) AS business,
+               COUNT(DISTINCT CASE WHEN s.kind='pitched' THEN s.company_id END) AS reached,
+               COUNT(DISTINCT CASE WHEN s.kind='engaged' THEN s.company_id END) AS replied,
+               COUNT(DISTINCT CASE WHEN s.kind IN ('declined','unsubscribed','spam') THEN s.company_id END) AS said_no,
+               COUNT(DISTINCT CASE WHEN s.kind='pitched' THEN s.account_id END) AS accounts
+          FROM master_signals s JOIN master_companies c ON c.id = s.company_id
+         WHERE s.at >= ?{where} AND s.company_id IS NOT NULL
+         GROUP BY offer, business""", args).fetchall()
+    out = []
+    for r in rows:
+        if not r["business"] or r["reached"] < min_reached or r["accounts"] < min_accounts:
+            continue
+        out.append({"offer": r["offer"] or "other", "business_type": r["business"],
+                    "reached": int(r["reached"] // 10 * 10),            # rounded down to tens
+                    "reply_rate": _bucket(min(r["replied"], r["reached"]), r["reached"]),
+                    "no_rate": _bucket(min(r["said_no"], r["reached"]), r["reached"])})
+    out.sort(key=lambda d: (-d["reply_rate"], d["no_rate"], -d["reached"]))
+    return out[:limit]

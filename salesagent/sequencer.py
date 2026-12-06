@@ -54,13 +54,16 @@ def queue_step(conn, lead, step, cfg, now):
     status = "approved" if cfg.get("autopilot", True) else "draft"
     note = quality.note(review) if review else None
     qs = quality.settings(cfg)
-    if status == "approved" and step == 1 and lead["campaign_id"] and qs["approve_first"] > 0:
+    fid = (review or {}).get("format")
+    if fid:
+        note = f"Approved format {fid}."     # the user approved these words already: no first-emails check
+    if status == "approved" and step == 1 and lead["campaign_id"] and qs["approve_first"] > 0 and not fid:
         done = conn.execute("SELECT COUNT(*) FROM messages m JOIN leads l ON l.id=m.lead_id WHERE l.campaign_id=? "
                             "AND m.kind='first' AND m.status IN ('approved','sent')", (lead["campaign_id"],)).fetchone()[0]
         if done < qs["approve_first"]:
             status = "draft"         # the first emails of a new campaign wait for you to read them
             note = f"First emails of this campaign ({done + 1} of {qs['approve_first']}): please check. " + (note or "")
-    if status == "approved" and review and not review["ok"]:
+    if status == "approved" and review and not review["ok"] and not fid:
         status = "draft"
         note = "Low quality score, please check. " + (note or "")
     if db.is_tenant(conn):
@@ -77,7 +80,7 @@ def queue_step(conn, lead, step, cfg, now):
     when = next_send_time(cfg, lead_tz(cfg, lead), now)
     db.add_message(conn, lead["id"], kind, subject, body, status=status, step=step,
                    in_reply_to=in_reply_to, scheduled_at=iso(when), note=note,
-                   quality=review["score"] if review else None)
+                   quality=review["score"] if review else None, format_id=fid)
     db.update_lead(conn, lead["id"], seq_step=step, status="in_sequence", next_action_at=None)
     db.log_event(conn, lead["id"], f"email_queued:{step}", f"{subject} (send {iso(when)})")
 
@@ -92,6 +95,18 @@ def busy_elsewhere(conn, lead):
         return False
     return bool(conn.execute(f"SELECT 1 FROM leads WHERE company_id=? AND id!=? AND status IN ({','.join('?' * len(ACTIVE))})",
                              (lead["company_id"], lead["id"], *ACTIVE)).fetchone())
+
+
+def held_for_everyone(conn, cfg, lead):
+    """True when the shared signals say this business shouldn't get this campaign's cold email now. Logged once a day."""
+    from . import master
+    lcfg = campaigns.for_lead(conn, cfg, lead)
+    why = master.blocked(conn, lead["email"], lead["company_id"], master.offer_category(lcfg), db.account_of(conn, lead))
+    if why:
+        today = datetime.now(timezone.utc).date().isoformat()
+        if not conn.execute("SELECT 1 FROM events WHERE lead_id=? AND type='held_shared' AND created_at>=?", (lead["id"], today)).fetchone():
+            db.log_event(conn, lead["id"], "held_shared", f"Waiting: this business {why}.")
+    return bool(why)
 
 
 def tick(conn, cfg, now=None):
@@ -116,6 +131,8 @@ def tick(conn, cfg, now=None):
             continue
         if busy_elsewhere(conn, lead):
             continue   # another campaign is talking to this company right now; start when it's done
+        if held_for_everyone(conn, cfg, lead):
+            continue   # what any user learned says not now (spam, a recent "no", another user's conversation)
         if queue_step(conn, lead, 1, cfg, now) is False:
             continue          # plan limit for this month reached
         queued += 1
@@ -142,7 +159,8 @@ def tick(conn, cfg, now=None):
     for lead in conn.execute("SELECT * FROM leads WHERE status='nurture' AND next_action_at IS NOT NULL").fetchall():
         if lead["campaign_id"] in paused:
             continue
-        if now >= parse(lead["next_action_at"]) and not db.is_suppressed(conn, lead["email"], db.account_of(conn, lead)):
+        if now >= parse(lead["next_action_at"]) and not db.is_suppressed(conn, lead["email"], db.account_of(conn, lead)) \
+                and not held_for_everyone(conn, cfg, lead):
             queue_step(conn, lead, 5, cfg, now)
             queued += 1
 

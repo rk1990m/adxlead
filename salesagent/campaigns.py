@@ -163,6 +163,8 @@ def merged(base, camp):
         out.setdefault("auditor", {})["checks"] = list(checks)
     if s.get("interest"):
         out["interest"] = s["interest"]      # how interested people are answered (booking.py)
+    if s.get("formats"):
+        out["formats"] = s["formats"]        # approved email formats (formats.py)
     mode = camp["mode"] if "mode" in camp.keys() else "settings"
     if mode in ("auto", "manual"):
         out["autopilot"] = mode == "auto"

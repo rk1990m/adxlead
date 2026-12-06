@@ -66,7 +66,8 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at TEXT NOT NULL,
     sent_at TEXT,
     quality INTEGER,
-    attachments TEXT                 -- inbound: JSON list from mailsafety.attachments (never the files)
+    attachments TEXT,                -- inbound: JSON list from mailsafety.attachments (never the files)
+    format_id TEXT                   -- cold emails: the approved campaign format used (formats.py)
 );
 CREATE TABLE IF NOT EXISTS deals (
     id INTEGER PRIMARY KEY,
@@ -241,9 +242,10 @@ CREATE TABLE IF NOT EXISTS master_signals (    -- what recipients told any user:
     id INTEGER PRIMARY KEY,
     email TEXT NOT NULL,                       -- lower-case
     company_id INTEGER REFERENCES master_companies(id),
-    kind TEXT NOT NULL,                        -- unsubscribed | spam | declined
+    kind TEXT NOT NULL,                        -- unsubscribed | spam | declined | pitched | engaged | closed
     category TEXT NOT NULL DEFAULT '',         -- kind of offer (campaign playbook type), never the reply text
-    at TEXT NOT NULL
+    at TEXT NOT NULL,
+    account_id INTEGER                         -- whose campaign it came from (never shown to anyone)
 );
 CREATE INDEX IF NOT EXISTS master_signals_email ON master_signals(email, kind, at);
 CREATE INDEX IF NOT EXISTS master_signals_company ON master_signals(company_id, kind, at);
@@ -620,6 +622,10 @@ def _migrate(conn):
     _add_column(conn, "suppression", "allowed", "INTEGER NOT NULL DEFAULT 0")
     _add_column(conn, "messages", "quality", "INTEGER")          # 0-100 from quality.review
     _add_column(conn, "messages", "attachments", "TEXT")         # JSON list from mailsafety.attachments (inbound)
+    _add_column(conn, "messages", "format_id", "TEXT")           # the approved email format used (formats.py)
+    _add_column(conn, "master_signals", "account_id", "INTEGER")
+    _add_column(conn, "leads", "socials", "TEXT")                # JSON {network: url} from the business's own site
+    _add_column(conn, "master_companies", "socials", "TEXT")
     _add_column(conn, "support_messages", "attachments", "TEXT")
     _add_column(conn, "campaigns", "profile_id", "INTEGER")      # business profile the campaign sells for
     _add_column(conn, "campaigns", "playbook", "TEXT")           # JSON playbook (playbook.py)
@@ -733,6 +739,13 @@ def update_lead(conn, lead_id, **fields):
 def set_status(conn, lead_id, status, detail=None):
     update_lead(conn, lead_id, status=status)
     log_event(conn, lead_id, f"status:{status}", detail)
+    if status in ("interested", "meeting_booked", "proposal_sent", "won", "lost", "nurture"):
+        try:          # conversation started / ended: remembered for every account (master.lead_signal)
+            from . import master
+            master.lead_signal(conn, lead_id, status)
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("conversation signal not recorded: %s", exc)
 
 
 def log_event(conn, lead_id, type_, detail=None):
