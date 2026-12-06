@@ -164,3 +164,18 @@ def test_erase_reaches_every_account(world):
     tc = db.connect_tenant(2, world["path"])
     assert tc.execute("SELECT COUNT(*) FROM leads WHERE email='buyer@custlead.example'").fetchone()[0] == 0
     assert master.is_erased(platform, "buyer@custlead.example")
+
+
+def test_customer_erase_stays_inside_its_own_account(client, world):  # noqa: F811
+    """A customer can't wipe a person from other accounts or block the address for everyone."""
+    owner = webapp.conn()
+    seed(owner, company="Shared Person Co", domain="sharedp.example", email="buyer@custlead.example")
+    h = sign_in_as(client, 2)
+    r = client.post(f"/api/v1/leads/{world['tenant_lead']}/erase", json={"confirm": True}, headers=h)
+    assert r.status_code == 200 and r.get_json()["scope"] == "account"
+    tc = db.connect_tenant(2, world["path"])
+    assert tc.execute("SELECT COUNT(*) FROM leads WHERE email='buyer@custlead.example'").fetchone()[0] == 0
+    assert db.is_suppressed(tc, "buyer@custlead.example", 2)
+    pc = webapp.platform_conn()
+    assert pc.execute("SELECT COUNT(*) FROM leads WHERE email='buyer@custlead.example'").fetchone()[0] == 1
+    assert not master.is_erased(pc, "buyer@custlead.example")

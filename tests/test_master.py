@@ -310,6 +310,15 @@ def test_backup_copies_without_migrating(tmp_path, monkeypatch):
     for _ in range(3):
         db.backup(str(path), keep=2, tag="t")
     assert len(list((tmp_path / "backups").glob("sales-t-*.db"))) <= 2
+    (tmp_path / "accounts").mkdir()
+    cust = sqlite3.connect(tmp_path / "accounts" / "7.db")
+    cust.execute("CREATE TABLE leads (id INTEGER PRIMARY KEY)")
+    cust.execute("INSERT INTO leads VALUES (42)")
+    cust.commit()
+    cust.close()
+    db.backup(str(path), keep=2, tag="t")                 # customer account databases are backed up too
+    copies = list((tmp_path / "backups" / "accounts" / "7").glob("t-*.db"))
+    assert len(copies) == 1 and sqlite3.connect(copies[0]).execute("SELECT id FROM leads").fetchone()[0] == 42
 
 
 def test_erase_removes_person_everywhere_and_blocks_re_adding(conn, cfg):

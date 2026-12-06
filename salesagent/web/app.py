@@ -34,7 +34,7 @@ USER_MAX_FAILS = 50          # many IPs guessing one user name: slow them down w
 MAX_TRACKED = 10000
 _fails = defaultdict(deque)
 
-PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static", "unsubscribe_page", "payment_webhook"}
+PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static", "unsubscribe_page", "payment_webhook", "saas_webhook"}
 BOARD = ["in_sequence", "replied", "interested", "meeting_booked", "proposal_sent", "won", "nurture"]
 
 _conn = None
@@ -59,7 +59,9 @@ def conn():
                 campaigns.ensure_default(c, ss.apply_config(c, load_config()))
                 mailboxes.ensure_main(c)
                 app.secret_key = ss.flask_secret(c, env("FLASK_SECRET"))
-                app.config["SESSION_COOKIE_SECURE"] = env("PUBLIC_BASE_URL").startswith("https") and not app.testing
+                # the sign-in cookie only travels over HTTPS once the app's own address is HTTPS
+                app.config["SESSION_COOKIE_SECURE"] = not app.testing and any(
+                    (env(n) or "").startswith("https") for n in ("APP_URL", "DASHBOARD_URL", "PUBLIC_BASE_URL"))
                 _local.__dict__.clear()
                 _local.c, _local.owner = c, c
                 _conn = c
@@ -146,8 +148,11 @@ def _record_fail(*keys):
     if len(_fails) > MAX_TRACKED:          # random user names must not fill the memory
         for k in [k for k, q in _fails.items() if not q or now - q[-1] > WINDOW]:
             _fails.pop(k, None)
-        if len(_fails) > MAX_TRACKED:
-            _fails.clear()
+        if len(_fails) > MAX_TRACKED:      # drop the entries with the fewest failures first, never wipe them all:
+            # junk names that failed once must not push out a name or IP that is being guessed right now
+            rank = lambda k: (len(_fails[k]), _fails[k][-1] if _fails[k] else 0)
+            for k in sorted(_fails, key=rank)[:len(_fails) - MAX_TRACKED // 2]:
+                _fails.pop(k, None)
     for k in keys:
         _fails[k].append(now)
 

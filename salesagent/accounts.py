@@ -112,6 +112,10 @@ def _log(conn, ip, email, outcome):
     conn.commit()
 
 
+_LINK = re.compile(r"(https?:|www\.|://|@)", re.I)
+_LINKISH = re.compile(r"(https?:|www\.|://|@|\.(com|net|org|io|ru|xyz|top|info|biz|link|click)\b)", re.I)
+
+
 def check_signup(conn, data, ip, has_mx):
     """Raise SignupBlocked if this sign-up must not go ahead. Returns the cleaned fields."""
     email = str(data.get("email") or "").strip().lower()[:254]
@@ -153,6 +157,8 @@ def check_signup(conn, data, ip, has_mx):
     company = re.sub(r"\s+", " ", str(data.get("company") or "")).strip()[:120]
     if not name or not company:
         raise SignupBlocked("missing", "Enter your name and your company's name.")
+    if _LINKISH.search(name) or _LINK.search(company):    # our emails must never carry someone else's link
+        raise SignupBlocked("bad_name", "Enter your name and company name without links or email addresses.")
     return {"email": email, "domain": dom, "password": password, "name": name, "company": company,
             "website": str(data.get("website") or "").strip()[:200]}
 
@@ -204,11 +210,16 @@ def verify_email(conn, raw):
     return uid
 
 
+_DUMMY_HASH = generate_password_hash("not a real password, only used for equal timing")
+
+
 def authenticate(conn, email, password):
     """The user row if the email and password match and the account may sign in; raises AuthFailed."""
     email = str(email or "").strip().lower()
     user = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-    if not user or not check_password_hash(user["password_hash"], str(password or "")):
+    # an unknown email still checks a password hash, so the answer takes as long and doesn't tell who has an account
+    ok = check_password_hash(user["password_hash"] if user else _DUMMY_HASH, str(password or ""))
+    if not user or not ok:
         raise AuthFailed("invalid", "Wrong email or password.")
     acct = conn.execute("SELECT * FROM accounts WHERE id=?", (user["account_id"],)).fetchone()
     if not acct or acct["status"] == "banned":

@@ -80,8 +80,9 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   addresses found on the company's site / Maps / job boards, own domain or a free mailbox (`auditor.clean_emails`). `db.is_suppressed(conn, email, account_id)` also blocks master-invalid addresses.
   If someone at that company writes back themselves (e.g. CEO after info@ opted out), only that address is
   allowed again (`db.allow`) and the reply always waits for the owner; the rest of the company stays blocked.
-- Data requests: `master.erase(email)` (API `POST /leads/<id>/erase {confirm:true}`, CLI `forget`) deletes the
-  person everywhere; only a sha256 stays in `erased` so nothing re-adds it. Public `/privacy` page.
+- Data requests: `master.erase(email)` (owner: API `POST /leads/<id>/erase {confirm:true}`, CLI `forget`) deletes the
+  person everywhere; only a sha256 stays in `erased` so nothing re-adds it. A customer account's erase only reaches its
+  own data and suppresses the address there (`master.erase_in_account`) - one account never wipes another's. Public `/privacy` page.
 - Audit checks per campaign (`settings.auditor.checks`, catalog `auditor.CHECKS`: website / automation /
   marketing). The base audit is shared through the master; each campaign keeps only its checks in its report.
 - Payment webhooks (`webhooks.py`): `/webhooks/stripe|razorpay/<campaign_id>`, HMAC-verified with the campaign's
@@ -101,7 +102,7 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   {confirm:true}`). Only leads who replied (inbound message) or paid (`bulk.replied`) - never leads we only found;
   unsubscribed, bounced and erased addresses are never added; unsubscribing here
   unsubscribes there, erase deletes there. Table `bulk_contacts`.
-- Backups: `python -m salesagent backup` (no migrations), nightly in cron, and `deploy/update.sh` copies the DB
+- Backups: `python -m salesagent backup` (no migrations; also copies every `data/accounts/<id>.db`), nightly in cron, and `deploy/update.sh` copies the DB
   before new code is installed.
 - AI providers (`llm.py`): Claude, OpenAI, Gemini, OpenRouter. Order from Settings `AI_PROVIDERS`; a provider
   without a key is skipped, a failing one falls through to the next. Models per provider in Settings.
@@ -169,7 +170,8 @@ python -m salesagent propose 42 --role full-stack-developer:2 --package growth -
 python -m salesagent stats | report | pause | resume | export leads.csv | backup | forget a@b.com
 python -m pytest -q                  # tests (all network calls are mocked)
 ```
-SaaS plan: `docs/SAAS_ARCHITECTURE.md`, `docs/SAAS_ROADMAP.md` (M0 security done).
+SaaS plan: `docs/SAAS_ARCHITECTURE.md`, `docs/SAAS_ROADMAP.md` (M0 security done). Security audit: `docs/SECURITY_AUDIT.md`.
+Every new public POST route (webhooks, links) must be in `web/app.py::PUBLIC_ENDPOINTS` and get a test through the route.
 
 Slash commands in `.claude/commands/` wrap these. Subagents are in `.claude/agents/`.
 

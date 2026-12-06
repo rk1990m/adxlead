@@ -438,6 +438,18 @@ def backup(path=None, keep=14, tag="daily"):
     dest.chmod(0o600)
     for old in sorted(folder.glob(f"sales-{tag}-*.db"))[:-keep]:
         old.unlink()
+    accounts = src.parent / "accounts"           # every customer account's own database, same schedule
+    if accounts.is_dir():
+        stamp = dest.stem.split(f"sales-{tag}-", 1)[1]
+        for acct_db in sorted(accounts.glob("*.db")):
+            sub = folder / "accounts" / acct_db.stem
+            sub.mkdir(parents=True, exist_ok=True)
+            copy = sub / f"{tag}-{stamp}.db"
+            with sqlite3.connect(str(acct_db)) as a, sqlite3.connect(str(copy)) as b:
+                a.backup(b)
+            copy.chmod(0o600)
+            for old in sorted(sub.glob(f"{tag}-*.db"))[:-keep]:
+                old.unlink()
     return dest
 
 

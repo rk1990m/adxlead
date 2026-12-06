@@ -111,6 +111,19 @@ def _erase_in(conn, email):
     return n
 
 
+def erase_in_account(conn, email):
+    """A customer deletes a person from their OWN account only, and that account never mails them again.
+    Other accounts and the master are untouched: only the platform owner can erase someone everywhere
+    (`erase`), so one account can't wipe data that belongs to other accounts."""
+    from . import db
+    email = (email or "").strip().lower()
+    if "@" not in email:
+        return 0
+    n = _erase_in(conn, email)
+    db.suppress(conn, email, "erased on request")
+    return n
+
+
 def erase(conn, email):
     """Right to erasure: delete everything about this person, in the master and in EVERY account's database.
     Only a hash stays, so no search or import can add the address again. A lead with a paid deal keeps the

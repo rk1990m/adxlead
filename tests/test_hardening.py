@@ -29,6 +29,18 @@ def test_lockout_memory_is_bounded(monkeypatch):
     webapp._fails.clear()
 
 
+def test_flooding_random_names_does_not_unlock_a_guessed_account(monkeypatch):
+    webapp._fails.clear()
+    monkeypatch.setattr(webapp, "MAX_TRACKED", 100)
+    for _ in range(6):
+        webapp._record_fail(*webapp.login_keys("6.6.6.6", "victim@corp.example"))
+    for i in range(400):                                  # botnet fills the table with junk names
+        webapp._record_fail(*webapp.login_keys(f"7.7.{i % 250}.{i // 250}", f"junk{i}"))
+        webapp._record_fail(*webapp.login_keys("6.6.6.6", "victim@corp.example")) if i % 50 == 0 else None
+    assert webapp._locked(*webapp.login_keys("6.6.6.6", "victim@corp.example"))
+    webapp._fails.clear()
+
+
 def test_unsafe_links_never_stored_or_rendered(conn, cfg):
     lid = db.add_lead(conn, source="import", company="Evil", website="javascript:alert(1)", signal_url="data:text/html,x")
     lead = db.get_lead(conn, lid)

@@ -150,3 +150,20 @@ def test_billing_routes_for_customer_and_owner(client, monkeypatch):  # noqa: F8
     monkeypatch.delenv("SAAS_STRIPE_SECRET_KEY", raising=False)
     r = cust.post("/api/v1/billing/checkout", json={"plan": "growth", "currency": "USD"}, headers={"X-CSRF-Token": csrf})
     assert r.status_code == 400 and "aren't set up" in r.get_json()["message"]
+
+
+def test_saas_webhook_route_is_reachable_without_a_form_token(client, monkeypatch):  # noqa: F811
+    """Stripe and Razorpay post from their servers: no session, no CSRF token; the signature is the check."""
+    monkeypatch.setenv("SAAS_STRIPE_WEBHOOK_SECRET", "whsec_test")
+    Api(client)
+    pc = webapp.platform_conn()
+    pc.execute("INSERT INTO accounts (id, name, plan, created_at, status) VALUES (2, 'Studio', 'trial', ?, 'active')", (db.now(),))
+    pc.commit()
+    good = stripe_event("evt_route", "checkout.session.completed", {"metadata": {"account_id": "2", "plan": "growth"},
+                        "amount_total": 14900, "currency": "usd", "subscription": "sub_r", "customer": "cus_r"})
+    anon = webapp.app.test_client()
+    bad = anon.post("/webhooks/saas/stripe", data=good, headers={**stripe_headers(good, "wrong"), "Content-Type": "application/json"})
+    assert bad.status_code == 400 and bad.is_json
+    ok = anon.post("/webhooks/saas/stripe", data=good, headers={**stripe_headers(good), "Content-Type": "application/json"})
+    assert ok.status_code == 200, ok.get_data(as_text=True)[:200]
+    assert pc.execute("SELECT plan FROM accounts WHERE id=2").fetchone()[0] == "growth"

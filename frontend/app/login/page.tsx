@@ -55,11 +55,6 @@ function LoginForm() {
         <a href="/forgot" className="text-muted hover:text-ink">Forgot password?</a>
         <a href="/signup" className="font-medium text-pine hover:underline">Create an account</a>
       </div>
-      {me?.first_login && (
-        <p className="text-[12.5px] leading-relaxed text-muted">
-          First time here? Your first password is on the server in <code className="rounded bg-sunken px-1">/opt/cloudesk-sales-agent/data/FIRST_LOGIN_PASSWORD.txt</code>. The update script prints it.
-        </p>
-      )}
     </form>
   );
 }

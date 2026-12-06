@@ -43,6 +43,8 @@ def token_from(link):
     ({"password": "password123"}, "weak_password"),
     ({"accept_terms": False}, "terms"),
     ({"company": ""}, "missing"),
+    ({"name": "Win cash at bit.ly/x spam.com"}, "bad_name"),
+    ({"company": "Visit https://spam.example now"}, "bad_name"),
 ])
 def test_signup_refuses_bad_input(client, mail, change, reason):  # noqa: F811
     r = signup(client, **change)

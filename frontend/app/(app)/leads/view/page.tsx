@@ -12,6 +12,7 @@ import { Badge, Button, Dialog, EmptyState, ErrorState, Field, Input, Panel, Sco
 import { EmailCard } from "@/components/shared";
 import { HealthRing, IssueBreakdown, ReportActions, health } from "@/components/audit";
 import { useConfirm, useToast } from "@/components/ui/feedback";
+import { useAuth } from "@/components/providers";
 
 type Detail = { lead: Lead; report_url: string | null; audit: Audit | null; messages: Message[]; events: EventRow[]; deals: DealRow[];
   notes: { id: number; body: string; created_at: string }[] };
@@ -24,6 +25,7 @@ function LeadView() {
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
+  const { me } = useAuth();
   const [tab, setTab] = useState("overview");
   const [editing, setEditing] = useState(false);
   const key = ["lead", String(id)];
@@ -43,7 +45,7 @@ function LeadView() {
   const bulkQ = useQuery({ queryKey: ["bulk"], queryFn: () => api.get<{ ready: boolean; provider: string }>("/bulk") });
   const toBulk = useMutation({ mutationFn: () => api.post<{ message: string }>(`/leads/${id}/bulk`, { confirm: true }),
     onSuccess: (r) => { toast.success(r.message); qc.invalidateQueries({ queryKey: ["bulk"] }); refetch(); }, onError: toast.error });
-  const erase = useMutation({ mutationFn: () => api.post(`/leads/${id}/erase`, { confirm: true }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["leads"] }); toast.success("This person's data was deleted everywhere."); router.push("/leads"); }, onError: toast.error });
+  const erase = useMutation({ mutationFn: () => api.post<{ scope?: string }>(`/leads/${id}/erase`, { confirm: true }), onSuccess: (r: { scope?: string }) => { qc.invalidateQueries({ queryKey: ["leads"] }); toast.success(r.scope === "account" ? "This person's data was deleted from your account." : "This person's data was deleted everywhere."); router.push("/leads"); }, onError: toast.error });
 
   if (!id) return <EmptyState title="No lead selected" action={<Link href="/leads"><Button>Back to leads</Button></Link>} />;
   if (error) return <ErrorState error={error} retry={refetch} />;
@@ -93,7 +95,7 @@ function LeadView() {
               if (await confirm({ title: `Add ${lead.email} to your ${svc} list?`, body: `Only if this person agreed to get your newsletters or offers, for example they asked for it or replied yes. They can unsubscribe in ${svc} at any time.`, confirm: "They agreed, add them" })) toBulk.mutate();
             }}>Add to bulk email list</Button>}
           {lead.email && <Button variant="ghost" className="text-danger"
-            onClick={async () => { if (await confirm({ title: `Delete ${lead.email}'s data?`, body: "Use this when the person asks for their data to be deleted. The address is removed from every campaign and from the shared company database, and it can never be added again. This can't be undone.", confirm: "Delete their data", danger: true })) erase.mutate(); }}>Data request</Button>}
+            onClick={async () => { if (await confirm({ title: `Delete ${lead.email}'s data?`, body: me?.is_admin ? "Use this when the person asks for their data to be deleted. The address is removed from every account and from the shared company database, and it can never be added again. This can't be undone." : "Use this when the person asks for their data to be deleted. The address is removed from every campaign in your account and is never emailed by your account again. This can't be undone.", confirm: "Delete their data", danger: true })) erase.mutate(); }}>Data request</Button>}
           <Button variant="ghost" aria-label="Delete lead" className="text-danger" icon={<Trash2 className="size-4" />}
             onClick={async () => { if (await confirm({ title: `Delete ${lead.company}?`, body: "The audit, emails, notes and proposals for this lead are deleted. This can't be undone.", confirm: "Delete", danger: true })) del.mutate(); }} />
         </div>

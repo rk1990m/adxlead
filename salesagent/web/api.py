@@ -200,7 +200,7 @@ def me():
         row = _app().platform_conn().execute("SELECT name FROM accounts WHERE id=?", (int(session["account_id"]),)).fetchone()
         name = row["name"] if row else None
     return jsonify(authenticated=ok, user=session.get("user") if ok else None,
-                   csrf=session["csrf"], first_login=ss.FIRST_PASSWORD_FILE.exists() and not session.get("uid"),
+                   csrf=session["csrf"], first_login=ok and ss.FIRST_PASSWORD_FILE.exists() and not session.get("uid"),
                    autopilot_paused=db.autopilot_paused(conn()) if ok else None,
                    workspace={"name": name or cfg()["offer"].get("company") or "My workspace",
                               "kind": "customer" if session.get("uid") else "owner"} if ok else None,
@@ -705,7 +705,8 @@ def lead_update(lead_id):
 @bp.post("/leads/<int:lead_id>/erase")
 @api_login_required
 def lead_erase(lead_id):
-    """Someone asked for their data to be deleted: remove this person everywhere (needs confirm:true)."""
+    """Someone asked for their data to be deleted (needs confirm:true). The owner erases them everywhere;
+    a customer account erases them from its own data only and never emails them again."""
     c = conn()
     lead = db.get_lead(c, lead_id) or abort(404)
     if body().get("confirm") is not True:
@@ -713,9 +714,13 @@ def lead_erase(lead_id):
     if not lead["email"]:
         _delete_lead(c, lead_id)
         return jsonify(erased=1)
+    if db.is_tenant(c):
+        n = master.erase_in_account(c, lead["email"])
+        log.info("Account %s erased a person's data from its own account (%d leads)", db.account_id_of(c), n)
+        return jsonify(erased=n, scope="account")
     n = master.erase(c, lead["email"])
     log.info("Erased a person's data on request (%d leads)", n)
-    return jsonify(erased=n)
+    return jsonify(erased=n, scope="everywhere")
 
 
 def _set_status(c, lead, status, why):

@@ -55,7 +55,7 @@ fi
 chown -R salesagent:salesagent "$APP"
 chmod 600 "$APP/.env" 2>/dev/null || true
 chmod 700 "$APP"/data 2>/dev/null || true
-find "$APP"/data -maxdepth 2 -type f \( -name '*.db*' -o -name '.master_key' -o -name '*.txt' \) -exec chmod 600 {} + 2>/dev/null || true
+find "$APP"/data -maxdepth 4 -type f \( -name '*.db*' -o -name '.master_key' -o -name '*.txt' \) -exec chmod 600 {} + 2>/dev/null || true
 # keep the systemd unit (security settings) in step with the repo
 if ! cmp -s "$APP/deploy/salesagent-dashboard.service" /etc/systemd/system/salesagent-dashboard.service; then
   cp "$APP/deploy/salesagent-dashboard.service" /etc/systemd/system/

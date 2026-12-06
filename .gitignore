@@ -5,3 +5,12 @@ venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+*.pem
+*.key
+.master_key
+*.db
+*.db-wal
+*.db-shm
+.env.*
+!.env.example
+frontend/node_modules/
