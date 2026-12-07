@@ -108,3 +108,44 @@ def test_logo_routes(client):  # noqa: F811
     assert a.c.delete(f"/api/v1/campaigns/{cid}/logo", headers=a.h()).get_json()["has_logo"] is False
     anon = client.application.test_client()
     assert anon.get(f"/api/v1/campaigns/{cid}/logo.png").status_code == 401
+
+
+def test_business_name_links_to_its_site_in_every_email(monkeypatch, conn, cfg):
+    sent = {}
+
+    class FakeSMTP:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def starttls(self): pass
+        def login(self, *a): pass
+        def send_message(self, msg): sent["msg"] = msg
+
+    monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setenv("SMTP_HOST", "smtp.example")
+    monkeypatch.setenv("SMTP_USER", "me@rank.example")
+    brand_pair = mailer.brand_link({"company": "Cloudesk Work", "brand_link": "https://www.cloudesk.work"})
+    assert brand_pair == ("Cloudesk Work", "https://www.cloudesk.work")
+    assert mailer.brand_link({"company": "Cloudesk Work", "brand_link": "javascript:alert(1)"}) is None
+    assert mailer.brand_link({"company": "Cloudesk Work", "brand_link": "http://cloudesk.work"}) is None
+    mailer.send("a@b.example", "Hi", "Hi Sam,\nRohit from Cloudesk Work <here>.\n--\nCloudesk Work", brand=brand_pair)
+    msg = email.message_from_bytes(sent["msg"].as_bytes())
+    plain = next(p for p in msg.walk() if p.get_content_type() == "text/plain").get_payload(decode=True).decode()
+    html = next(p for p in msg.walk() if p.get_content_type() == "text/html").get_payload(decode=True).decode()
+    assert "Cloudesk Work" in plain and "<a" not in plain                          # the plain text keeps the same words
+    assert html.count('<a href="https://www.cloudesk.work">Cloudesk Work</a>') == 2 and "&lt;here&gt;" in html
+    sent.clear()
+    mailer.send("a@b.example", "Hi", "No name here", brand=brand_pair)
+    assert not sent["msg"].is_multipart()                                           # nothing to link: plain text only
+    # the send pass passes the account's brand link with every email that names the business
+    cfg["sending"]["warmup"] = None
+    cfg["offer"]["brand_link"] = "https://www.cloudesk.work"
+    campaigns.ensure_default(conn, cfg)
+    mailboxes.ensure_main(conn)
+    lid = make_lead(conn, status="replied", company="R", domain="r.example", email="p@r.example", country="US", city="Chicago")
+    name = cfg["offer"]["company"]
+    db.add_message(conn, lid, "reply", "Re: hi", f"Thanks! {name} can help.", status="approved", step=0)
+    got = []
+    mailer.send_due(conn, cfg, TUE_9AM_CHICAGO, sleep=lambda *_: None,
+                    sender=lambda to, s, b, irt=None, **kw: got.append(kw.get("brand")) or "<id>")
+    assert got == [(name, "https://www.cloudesk.work")]

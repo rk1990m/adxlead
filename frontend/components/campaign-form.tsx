@@ -24,7 +24,7 @@ const byLine = (v: string) => v.split("\n").map((x) => x.trim()).filter(Boolean)
 type Form = {
   name: string; pricing: "cloudesk" | "list" | "none"; mode: "settings" | "auto" | "manual"; currency: string;
   website: string; company: string; one_liner: string; pitch: string; proof_points: string; sender_name: string; sender_title: string;
-  booking_link: string; postal_address: string; call_to_action: string; banned_phrases: string;
+  booking_link: string; postal_address: string; call_to_action: string; banned_phrases: string; brand_link: string;
   price_list: PriceItem[];
   provider: string; link_url: string; instructions: string; razorpay_key_id: string; razorpay_key_secret: string; stripe_secret: string; stripe_webhook_secret: string; razorpay_webhook_secret: string;
   markets: string; niches: string; cities: string; search_terms: string; countries: string; hiring_keywords: string; funding: boolean; agency_reviews: boolean;
@@ -46,7 +46,7 @@ function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
     name: c?.name || "", pricing: c?.pricing || "none", mode: c?.mode || defaultMode, currency: c?.currency || "USD",
     website: o.website || "", company: o.company || "", one_liner: o.one_liner || "", pitch: o.pitch || "", proof_points: lines(o.proof_points),
     sender_name: o.sender_name || "", sender_title: o.sender_title || "", booking_link: o.booking_link || "", postal_address: o.postal_address || "",
-    call_to_action: o.call_to_action || "", banned_phrases: lines(o.banned_phrases),
+    call_to_action: o.call_to_action || "", banned_phrases: lines(o.banned_phrases), brand_link: o.brand_link || "",
     price_list: (c?.price_list || []).map((i) => ({ ...i })),
     provider: p?.provider || "", link_url: p?.link_url || "", instructions: p?.instructions || "", razorpay_key_id: p?.razorpay_key_id || "",
     razorpay_key_secret: "", stripe_secret: "", stripe_webhook_secret: "", razorpay_webhook_secret: "",
@@ -78,7 +78,7 @@ function toPayload(f: Form) {
     settings: {
       offer: { company: f.company, website: f.website, one_liner: f.one_liner, pitch: f.pitch, proof_points: byLine(f.proof_points),
         sender_name: f.sender_name, sender_title: f.sender_title, booking_link: f.booking_link, postal_address: f.postal_address,
-        call_to_action: f.call_to_action, banned_phrases: byLine(f.banned_phrases) },
+        call_to_action: f.call_to_action, banned_phrases: byLine(f.banned_phrases), brand_link: f.brand_link },
       hunter: { maps: { niches: split(f.niches), cities: byLine(f.cities) }, job_boards: { search_terms: split(f.search_terms), countries: split(f.countries) },
         hiring: { keywords: split(f.hiring_keywords) }, funding: { enabled: f.funding }, agency_reviews: { enabled: f.agency_reviews }, daily_leads: f.daily_auto ? "0" : f.daily_leads || "0", daily_auto: f.daily_auto },
       qualifier: { ideal_customer: f.ideal_customer, min_score: f.min_score },
@@ -374,6 +374,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
               </div>
             </Row>
             <Row label="Postal address" htmlFor="c-addr" hint="Required at the bottom of every cold email."><Input id="c-addr" value={f.postal_address} onChange={set("postal_address")} placeholder={main.postal_address ? `From Settings: ${main.postal_address}` : ""} /></Row>
+            <Row label="Link your business name to" htmlFor="c-brand" hint="Your business name becomes a link to this page in every email. Starts with https://."><Input id="c-brand" value={f.brand_link} onChange={set("brand_link")} placeholder={main.brand_link ? `From Settings: ${main.brand_link}` : "https://www.yourbusiness.com"} /></Row>
             <Row label="Extra banned phrases" htmlFor="c-ban" hint="One per line, added to the ones in Settings."><Textarea id="c-ban" value={f.banned_phrases} onChange={set("banned_phrases")} className="min-h-14" /></Row>
           </More>
         </Panel>}

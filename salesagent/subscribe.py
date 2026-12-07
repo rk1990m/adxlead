@@ -235,8 +235,9 @@ def confirmation_email(cfg, domain, to, name, link_url):
     msg["Subject"] = f"Please confirm your subscription to {company}"
     msg["Message-ID"] = make_msgid(domain=domain)
     msg.set_content(body)
+    from .mailer import brand_link
     from .newsletter import _html
-    msg.add_alternative(_html(body), subtype="html")
+    msg.add_alternative(_html(body, brand_link(offer)), subtype="html")
     return from_addr, msg.as_bytes()
 
 

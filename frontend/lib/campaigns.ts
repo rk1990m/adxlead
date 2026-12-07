@@ -1,7 +1,7 @@
 import type { CampaignInfo } from "./api";
 
 export type CampaignSettings = {
-  offer?: Partial<Record<"company" | "website" | "one_liner" | "pitch" | "sender_name" | "sender_title" | "booking_link" | "postal_address" | "call_to_action", string>>
+  offer?: Partial<Record<"company" | "website" | "one_liner" | "pitch" | "sender_name" | "sender_title" | "booking_link" | "postal_address" | "call_to_action" | "brand_link", string>>
     & { proof_points?: string[]; banned_phrases?: string[] };
   hunter?: {
     daily_leads?: number | null;

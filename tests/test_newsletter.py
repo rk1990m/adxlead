@@ -382,3 +382,13 @@ def test_repeat_route_and_stop(a):
     assert next(x for x in r["overview"]["campaigns"] if x["id"] == r["id"])["repeat_days"] == 60
     o = a.post(f"/newsletter/campaigns/{r['id']}/repeat-stop", json={}).get_json()["overview"]
     assert next(x for x in o["campaigns"] if x["id"] == r["id"])["repeat_days"] is None
+
+
+def test_newsletter_links_the_business_name(a):
+    cfg = _cfg()
+    cfg["offer"].update(company="Cloudesk Work", brand_link="https://www.cloudesk.work")
+    c = {"from_local": "news", "domain": "news.cloudesk.example", "from_name": "", "subject": "Hi", "reply_to": "",
+         "body": "Hi {first_name},\nNews from Cloudesk Work."}
+    _, raw = newsletter.build(cfg, c, {"name": "Sam", "company": "", "unsubscribe": "https://adxlead.test/u/x"}, "s@x.example")
+    html = message_from_bytes(raw, policy=policy.default).get_body(("html",)).get_content()
+    assert '<a href="https://www.cloudesk.work">Cloudesk Work</a>' in html

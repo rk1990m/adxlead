@@ -229,6 +229,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   a lead keeps its first format, new leads get the least-used one, an optional guarded AI personal line; `messages.format_id`,
   stats in `_campaign_out.format_stats`. Approved formats skip `approve_first` and the quality hold. `POST
   /campaigns/formats/draft` (AI, not on trial; `starter` = 2 templates without AI). Signature + unsubscribe always added.
+- Brand link (`mailer.brand_link/linked_html`): Settings > Your business "Link your business name to" (`offer.brand_link`,
+  https only; a campaign can set its own). Every email naming the business gets an HTML part (beside the unchanged plain
+  text) where the name links there: cold emails, replies, proposals (`_send_pass` -> `send(brand=)`), newsletters and
+  sign-up confirmations (`newsletter._html`). No other links or tracking are added.
 - Contacts (`auditor.social_links/phone_numbers`): social profile links (LinkedIn, Facebook, Instagram, X, YouTube, TikTok;
   never share links) and phone numbers from the website, saved to `leads.socials` / `leads.phone` and `master.save_contacts`.
 - Quality (`quality.py`): rules on every email + a second AI (`llm.review_provider`, a different provider when

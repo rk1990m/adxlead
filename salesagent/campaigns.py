@@ -16,7 +16,7 @@ from . import crypto, db
 log = logging.getLogger(__name__)
 
 OFFER_KEYS = ("company", "website", "one_liner", "pitch", "proof_points", "sender_name", "sender_title",
-              "booking_link", "postal_address", "call_to_action")
+              "booking_link", "postal_address", "call_to_action", "brand_link")
 INHERITED_OFFER_KEYS = ("sender_name", "postal_address")
 MAILBOX_KEYS = ("from_name", "from_email", "smtp_host", "smtp_port", "smtp_user", "smtp_password", "imap_host", "imap_port")
 PRICING = ("cloudesk", "list", "none")

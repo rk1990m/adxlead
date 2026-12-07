@@ -34,17 +34,46 @@ def _smtp(mailbox):
 _URL = re.compile(r"https?://[^\s<>\"')]+")
 
 
-def html_body(text, logo, cid):
-    """The same words as the plain text, as simple HTML with the logo under them. Text is escaped; only links
-    already in the text become clickable."""
+def brand_link(offer):
+    """(business name, https link) when Settings > Your business has "Link your business name to", else None."""
+    offer = offer or {}
+    name, url = (offer.get("company") or "").strip(), (offer.get("brand_link") or "").strip()
+    if len(name) < 3 or not re.match(r"^https://[A-Za-z0-9.-]+\.[A-Za-z]{2,}(/[^\s<>\"']*)?$", url):
+        return None
+    return name, url
+
+
+def linked_html(text, brand=None):
+    """Escaped HTML of the text: links already in it clickable, and the business name (brand) a link to its site."""
+    def piece(t):
+        t = html.escape(t)
+        if brand:
+            name, url = brand
+            t = re.sub(re.escape(html.escape(name)), lambda _m: f'<a href="{html.escape(url, quote=True)}">{html.escape(name)}</a>', t,
+                       flags=re.I)
+        return t
     out, last = [], 0
     for m in _URL.finditer(text):
-        out.append(html.escape(text[last:m.start()]))
+        out.append(piece(text[last:m.start()]))
         url = m.group(0).rstrip(".,;:")
         out.append(f'<a href="{html.escape(url, quote=True)}">{html.escape(url)}</a>{html.escape(m.group(0)[len(url):])}')
         last = m.end()
-    out.append(html.escape(text[last:]))
-    body = "".join(out).replace("\r\n", "\n").replace("\n", "<br>\n")
+    out.append(piece(text[last:]))
+    return "".join(out).replace("\r\n", "\n").replace("\n", "<br>\n")
+
+
+def has_brand(text, brand):
+    return bool(brand) and brand[0].lower() in (text or "").lower()
+
+
+def html_body(text, logo, cid, brand=None):
+    """The same words as the plain text, as simple HTML (logo under them when there is one). Text is escaped; links
+    already in the text become clickable, and so does the business name when a brand link is set."""
+    body = linked_html(text, brand)
+    if not logo:
+        return ('<!doctype html><html><body style="margin:0;padding:0">'
+                '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">'
+                f'{body}</div></body></html>')
     w, h = max(1, (logo.get("width") or 200) // 2), max(1, (logo.get("height") or 60) // 2)
     img = (f'<img src="cid:{cid}" alt="{html.escape(logo.get("alt") or "Logo", quote=True)}" width="{w}" height="{h}" '
            f'style="display:block;border:0;max-width:{w}px;height:auto">')
@@ -53,7 +82,8 @@ def html_body(text, logo, cid):
             f'{body}<div style="margin-top:16px">{img}</div></div></body></html>')
 
 
-def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None, logo=None, reply_to=None, attachments=None):
+def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None, logo=None, reply_to=None, attachments=None,
+         brand=None):
     msg = EmailMessage()
     host, port, user, password = _smtp(mailbox)
     mb = mailbox or {}
@@ -78,8 +108,10 @@ def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None
     msg.set_content(body)
     if logo and logo.get("png"):      # the logo travels inside the email (cid:), never as a link to a server
         cid = make_msgid(domain=from_addr.split("@")[-1] or "localhost")[1:-1]
-        msg.add_alternative(html_body(body, logo, cid), subtype="html")
+        msg.add_alternative(html_body(body, logo, cid, brand), subtype="html")
         msg.get_payload()[1].add_related(logo["png"], "image", "png", cid=f"<{cid}>", filename="logo.png")
+    elif has_brand(body, brand):      # the business name as a link to its site (plain text stays the same words)
+        msg.add_alternative(html_body(body, None, None, brand), subtype="html")
     for data, maintype, subtype, filename in (attachments or []):     # e.g. a calendar invite (.ics) we made
         msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
     if int(port) == 465:          # SSL from the start (Hostinger, Zoho and others recommend 465)
@@ -241,6 +273,9 @@ def _send_pass(conn, cfg, now, sender, sleep, only_id=None):
             if row and row["show_in"] != "off" and (not cold or row["show_in"] == "all"):
                 extra["logo"] = {"png": row["png"], "width": row["width"], "height": row["height"],
                                  "alt": (lead_cfg.get("offer") or {}).get("company") or "Logo"}
+        brand_pair = brand_link(lead_cfg.get("offer"))
+        if brand_pair and has_brand(m["body"], brand_pair):
+            extra["brand"] = brand_pair
         unsub = optout.url(lead) if cold else None
         if unsub:
             extra["unsubscribe_url"] = unsub

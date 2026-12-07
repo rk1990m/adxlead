@@ -498,22 +498,16 @@ def build(cfg, c, person, to):
     msg["List-Unsubscribe"] = f"<{unsub}>"
     msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     msg.set_content(body)
-    msg.add_alternative(_html(body), subtype="html")
+    from .mailer import brand_link
+    msg.add_alternative(_html(body, brand_link(cfg.get("offer"))), subtype="html")
     return from_addr, msg.as_bytes()
 
 
-def _html(text):
-    """The same text as simple HTML (escaped, links clickable). No tracking pixel, no remote images."""
-    import html
-    import re
-    out, last = [], 0
-    for m in re.finditer(r"https?://[^\s<>\"']+", text):
-        url = m.group(0).rstrip(".,;:)")
-        out.append(html.escape(text[last:m.start()]))
-        out.append(f'<a href="{html.escape(url, quote=True)}">{html.escape(url)}</a>')
-        last = m.start() + len(url)
-    out.append(html.escape(text[last:]))
-    body = "".join(out).replace("\n", "<br>\n")
+def _html(text, brand=None):
+    """The same text as simple HTML (escaped, links clickable, the business name linked to its site when Settings has
+    a brand link). No tracking pixel, no remote images."""
+    from .mailer import linked_html
+    body = linked_html(text, brand)
     return ('<!doctype html><html><body style="margin:0;padding:16px">'
             '<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#222;max-width:620px">'
             f'{body}</div></body></html>')
@@ -534,7 +528,8 @@ def send_test(conn, cfg, campaign_id, to, client=None):
     msg["Subject"] = "[Test] " + c["subject"]
     text = c["body"].replace("{first_name}", "there").replace("{company}", "") + _footer(cfg, "(the unsubscribe link goes here)")
     msg.set_content(text)
-    msg.add_alternative(_html(text), subtype="html")
+    from .mailer import brand_link
+    msg.add_alternative(_html(text, brand_link(cfg.get("offer"))), subtype="html")
     (client or ses.Client()).send_raw(msg.as_bytes(), from_addr, to, tags={"adxl_account": _account(conn), "adxl_test": 1},
                                       tenant=row["tenant"])
 
