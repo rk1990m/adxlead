@@ -124,7 +124,8 @@ def tick(conn, cfg, now=None, write_when_paused=False):
         return (c.get("sequence", {}).get("followup_days", [3, 4, 7]) or [3, 4, 7],
                 int(c.get("sequence", {}).get("nurture_after_days", 90)))
 
-    for lead in conn.execute("SELECT * FROM leads WHERE status='ready' ORDER BY score DESC").fetchall():
+    for lead in conn.execute("SELECT * FROM leads WHERE status='ready' "
+                             "ORDER BY fits IS NULL, fits DESC, score DESC").fetchall():
         if lead["campaign_id"] in paused:
             continue
         if db.is_suppressed(conn, lead["email"], db.account_of(conn, lead)):

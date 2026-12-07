@@ -25,8 +25,10 @@ ANGLES = {
 }
 
 STEP_GOALS = {
-    1: "First email. Open with something specific about them. Mention you made a free audit of their website "
-       "and include the audit link exactly as given. End with the call to action.",
+    1: "First email, in this order (SPARK): open with something specific about them, tied to why they are a lead; "
+       "name the problem that creates for them in one sentence; give the one most relevant way we help, using only "
+       "the facts above; mention you made a free audit of their website and include the audit link exactly as given; "
+       "end with ONE call to action. Short lines that read well on a phone.",
     2: "Follow-up 1 (they did not reply). 2-3 sentences. Add ONE new reason: the 7-day risk-free trial. "
        "Do not repeat the first email.",
     3: "Follow-up 2. A different angle: explain in plain words what the first week would look like "

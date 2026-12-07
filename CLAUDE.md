@@ -14,8 +14,8 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 |---|---|---|
 | Hunter | `salesagent/hunter.py`, `sources/*` | Google Maps (gosom scraper / Places / OSM), LinkedIn+Indeed+Glassdoor+ZipRecruiter (JobSpy), HN/Remotive/RemoteOK, funding RSS, Clutch/G2 CSV |
 | Auditor | `auditor.py` | Website checks, email discovery (incl. Cloudflare-protected), MX check, score, audit report token |
-| Qualifier | `qualifier.py` | Rules + Claude: fit yes/no, decision-maker name/role, competitor -> disqualified ("competitor: ...") |
-| Writer | `writer.py` | Writes each sequence step (1 first w/ audit link, 2-3 follow-ups, 4 breakup, 5 nurture) |
+| Qualifier | `qualifier.py` | Rules + Claude: fit yes/no, decision-maker name/role, competitor -> disqualified ("competitor: ..."), FITS score (Firmographics/Intent/Timing/Solution 0-25 each, `leads.fits`/`fits_detail`, tier hot 80+ / follow_up 60+ / nurture 40+ / recycle); below `qualifier.min_fits` (40, 0 = off) -> disqualified; sequencer starts higher FITS first |
+| Writer | `writer.py` | Writes each sequence step (1 first w/ audit link in SPARK order: specific opener, problem, one relevant value, one CTA; 2-3 follow-ups, 4 breakup, 5 nurture) |
 | Sequencer | `sequencer.py` | Decides when each step is due; nurture after step 4 |
 | Sender | `mailer.py` | Sends in the prospect's local window (morning 9:00-11:30 or working day to 17:30), weekdays, warm-up caps, one cold email per mailbox every `gap_minutes` (default 3) |
 | Closer | `closer.py` | Inbox: replies (auto-answer or escalate), bounces, Calendly bookings |
