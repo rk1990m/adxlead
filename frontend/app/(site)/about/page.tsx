@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { CtaBand, PageIntro } from "@/components/site/chrome";
 
 export const metadata: Metadata = {
-  title: { absolute: "About AdxLead" },
+  title: { absolute: "About AdxLead: a sales tool built for Cloudesk Work first" },
   description: "AdxLead started as the tool that finds clients for Cloudesk Work, a company that provides developers on monthly plans.",
   alternates: { canonical: "/about" },
 };

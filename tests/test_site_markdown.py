@@ -37,7 +37,7 @@ def test_build_writes_pages_maps_llms_and_patches_native_files(tmp_path):
     (out / "robots.txt").write_text("User-Agent: *\nAllow: /\nDisallow: /leads\n\nSitemap: https://adxlead.com/sitemap.xml\n")
     (out / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://adxlead.com</loc></url></urlset>')
     pages = site_markdown.build(out, "2026-12-06")
-    assert {p["path"] for p in pages} == {"/", "/features", "/blog/post"}
+    assert {p["path"] for p in pages} == {"/", "/features", "/blog/post", "/privacy"}
     assert (out / "index.md").exists() and (out / "features.md").exists() and (out / "blog" / "post.md").exists()
     assert not (out / "leads.md").exists()
     smap = (out / "sitemap.md").read_text()
@@ -76,3 +76,31 @@ def test_privacy_page_uses_the_shared_legal_details(client):  # noqa: F811
     html = client.get("/privacy").get_data(as_text=True)
     assert legal["company"] in html and legal["updated"] in html and "UK GDPR" in html and "DPDP" in html
     assert "googletagmanager" not in html            # recipients' page: never any tracking
+
+
+def test_privacy_is_indexed_only_on_the_website(client):  # noqa: F811
+    site = client.get("/privacy", base_url="https://adxlead.com").get_data(as_text=True)
+    assert 'content="index, follow"' in site and 'rel="canonical" href="https://adxlead.com/privacy"' in site
+    assert 'name="description"' in site and "BreadcrumbList" in site
+    other = client.get("/privacy", base_url="https://link.example.com").get_data(as_text=True)
+    assert 'content="noindex, nofollow"' in other and "canonical" not in other
+
+
+def test_privacy_markdown_copy(client):  # noqa: F811
+    r = client.get("/privacy.md", base_url="https://adxlead.com")
+    body = r.get_data(as_text=True)
+    assert r.status_code == 200 and r.headers["Content-Type"] == "text/markdown; charset=utf-8"
+    assert r.headers["Link"] == '<https://adxlead.com/privacy>; rel="canonical"'
+    assert body.startswith("---\ntitle:") and "# Privacy policy" in body and "DPDP" in body
+
+
+def test_privacy_listed_in_markdown_maps(tmp_path):
+    from salesagent import site_markdown
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "index.html").write_text('<html><head><title>AdxLead</title><meta name="robots" content="index, follow">'
+                                    '<meta name="description" content="d"></head><body><main><h1>Hi</h1></main></body></html>')
+    pages = site_markdown.build(out, "2026-12-07")
+    assert any(p["path"] == "/privacy" for p in pages)
+    assert "https://adxlead.com/privacy.md" in (out / "sitemap.md").read_text()
+    assert not (out / "privacy.md").exists()

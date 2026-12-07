@@ -4,7 +4,7 @@ import { LEGAL, updatedLine } from "@/components/site/legal";
 
 export const metadata: Metadata = {
   title: "Terms of service",
-  description: "The terms for using AdxLead: business use only, your responsibility for outreach, misuse means suspension without refund, third-party services, billing and liability.",
+  description: "The terms for using AdxLead: business use only, your responsibility for outreach, misuse means suspension without refund, third-party services, billing, liability.",
   alternates: { canonical: "/terms" },
 };
 

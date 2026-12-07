@@ -136,7 +136,7 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 - Website vs app host (`web/app.py::split_hosts/site_or_app`): when the owner's APP_URL (else Settings > Website
   "Dashboard address", read from the process env, never a customer's) is an https `app.` host, adxlead.com serves only
   website pages + `BOTH_HOSTS` (public API, auth/me, audit/proposal/pay/u/book/cal, webhooks, privacy, static, .md) and
-  301/308-redirects the rest to the app host; the app host sends website pages back and `/` to `/today`. Link domains are
+  301/308-redirects the rest to the app host; the app host sends website pages back and `/` to `/today`. www.<site> 301/308s every path to the bare domain. Link domains are
   untouched. Caddy block lists app.adxlead.com. Set the address only after app.adxlead.com resolves and has HTTPS
   (else adxlead.com/login points at a host that doesn't open). Tests: `tests/test_hosts.py`.
 - Link domain: `PUBLIC_BASE_URL` is the user's own link domain (e.g. link.trycloudeskwork.com, A record to the
@@ -346,7 +346,7 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
   selected, positive). Google Fonts Sora (UI/headings) + Spectral (letters), self-hosted via fontsource; Flask pages load
   copies from `salesagent/web/static/fonts` (OFL). Never bring back green or another font. No AI-template tells:
   no eyebrow caps, no gradients/glass, no fake logos/testimonials/numbers, no icon-card grids, no arrows in links.
-  One animation moment (hero letter, CSS, reduced-motion safe). /privacy is the Flask page.
+  One animation moment (hero letter, CSS, reduced-motion safe). /privacy is the Flask page: index, follow + canonical/description/breadcrumb only on adxlead.com (`_privacy_indexable`; link domains and the app keep noindex), Markdown copy at `/privacy.md` (Flask route), listed in sitemap.md by `site_markdown.privacy_page`.
 - Free tools (`salesagent/tools.py`, pages `app/(site)/tools/*`, list in `components/site/tools-list.ts`): SPF/DKIM/DMARC
   checker, blacklist checker, email spam checker (text rules only), website audit. No sign-in: `GET /api/v1/public/tools/dns|blacklist|audit`,
   `POST /public/tools/spam` (CSRF like every write),

@@ -13,7 +13,7 @@ export type Solution = {
 export const SOLUTIONS: Solution[] = [
   {
     slug: "developers-it-services", menu: "Developer and IT services",
-    title: "Lead generation for developer and IT services companies",
+    title: "Lead generation for developer and IT firms",
     headline: "Find companies that are hiring developers right now, and offer them yours.",
     intro: "A company posting a React or Python job has a need today. AdxLead finds those posts on job boards and hiring threads, works out the role and the tech stack, finds a person to write to, and sends a short email about that role, not a generic pitch.",
     buyers: "Staff augmentation firms, dedicated team providers, outsourcing and offshore development companies.",

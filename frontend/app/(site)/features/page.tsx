@@ -5,7 +5,7 @@ import { CtaBand, PageIntro, btn } from "@/components/site/chrome";
 import { FEATURES } from "@/components/site/content";
 
 export const metadata: Metadata = {
-  title: "Features: AI lead finder, cold email and follow-ups",
+  title: "Features: AI lead finder, cold email, follow-ups",
   description: "Find B2B leads, check each one, write personal cold emails, send them safely from your own mailbox, handle replies and send proposals with a payment link.",
   alternates: { canonical: "/features" },
 };

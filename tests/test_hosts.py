@@ -18,7 +18,7 @@ def test_site_and_app_split(client, monkeypatch):  # noqa: F811
     monkeypatch.setenv("DASHBOARD_URL", "https://app.adxlead.com")
     r = go(client, "adxlead.com/today?x=1")
     assert r.status_code == 301 and r.headers["Location"] == "https://app.adxlead.com/today?x=1"
-    assert go(client, "www.adxlead.com/login").headers["Location"] == "https://app.adxlead.com/login"
+    assert go(client, "www.adxlead.com/login").headers["Location"] == "https://adxlead.com/login"  # www -> bare domain first
     for shared in ("adxlead.com/api/v1/public/plans", "adxlead.com/privacy", "adxlead.com/api/v1/auth/me"):
         assert go(client, shared).status_code != 301, shared
     assert go(client, "adxlead.com/pricing").status_code != 301                       # website pages stay
@@ -35,3 +35,11 @@ def test_only_an_app_host_turns_it_on(client, monkeypatch):  # noqa: F811
     monkeypatch.delenv("APP_URL", raising=False)
     monkeypatch.setenv("DASHBOARD_URL", "https://adxlead.com")
     assert go(client, "adxlead.com/today").status_code != 301
+
+
+def test_www_moves_to_the_bare_domain(client, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("DASHBOARD_URL", "https://app.adxlead.com")
+    r = go(client, "www.adxlead.com/pricing?a=1")
+    assert r.status_code == 301 and r.headers["Location"] == "https://adxlead.com/pricing?a=1"
+    r = client.post("/webhooks/stripe/1", base_url="https://www.adxlead.com")
+    assert r.status_code == 308 and r.headers["Location"] == "https://adxlead.com/webhooks/stripe/1"

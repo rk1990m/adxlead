@@ -123,7 +123,7 @@ Many teams send cold email from a second domain (for example getyourbrand.com) s
   },
   {
     slug: "google-postmaster-tools",
-    title: "Google Postmaster Tools: how to set it up and what it shows in 2026",
+    title: "Google Postmaster Tools: setup and what it shows (2026)",
     description: "What Google Postmaster Tools is, how to verify your domain, what the Compliance status dashboard and spam rate mean, and why reputation scores are gone.",
     date: "2026-12-06",
     minutes: 6,

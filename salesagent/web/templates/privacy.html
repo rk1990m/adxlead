@@ -2,7 +2,15 @@
 <html lang="en">
 <head>
 {% include "_public_head.html" %}
-<title>Privacy policy · AdxLead</title>
+<title>Privacy policy | AdxLead</title>
+{% if indexable %}
+<meta name="description" content="What personal data AdxLead handles, why, how long it is kept and your rights under the UK and EU GDPR, US state laws and India's DPDP Act.">
+<link rel="canonical" href="{{ site }}/privacy">
+<meta property="og:type" content="website"><meta property="og:site_name" content="AdxLead">
+<meta property="og:title" content="Privacy policy | AdxLead"><meta property="og:url" content="{{ site }}/privacy">
+<meta property="og:image" content="{{ site }}/og.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"{{ site }}/"},{"@type":"ListItem","position":2,"name":"Privacy policy","item":"{{ site }}/privacy"}]}</script>
+{% endif %}
 <style>.card p, .card li { color:var(--ink); } .card ul { padding-left:20px; margin:8px 0; } .card h2 { margin-top:0; }
 table { width:100%; border-collapse:collapse; font-size:15px; } th, td { text-align:left; padding:8px 8px 8px 0; border-bottom:1px solid var(--line); vertical-align:top; }</style>
 </head>

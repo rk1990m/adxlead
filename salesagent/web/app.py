@@ -194,7 +194,9 @@ def site_or_app():
     shared = path.startswith(BOTH_HOSTS) or path.endswith(".md")
     code = 301 if request.method in ("GET", "HEAD") else 308
     qs = ("?" + request.query_string.decode("latin-1")) if request.query_string else ""
-    if host in (site, "www." + site):
+    if host == "www." + site:  # one website host: www moves to the bare domain
+        return redirect(f"https://{site}{path}{qs}", code=code)
+    if host == site:
         if shared or _is_site_page(path):
             return None
         return redirect(base + path + qs, code=code)
@@ -735,9 +737,32 @@ def legal_details():
         return {"company": "AdxLead", "address": "", "email": env("PRIVACY_EMAIL") or "", "updated": "", "version": ""}
 
 
+def _privacy_indexable():
+    """The policy is indexed only on the website itself; link domains and the app keep it out of search."""
+    from .. import site_markdown
+    return (request.host or "").split(":")[0].lower() == urlparse(site_markdown.SITE).hostname
+
+
+def privacy_html(indexable):
+    from .. import site_markdown
+    return render_template("privacy.html", legal=legal_details(), indexable=indexable, site=site_markdown.SITE)
+
+
 @app.route("/privacy")
 def privacy_page():
-    return render_template("privacy.html", legal=legal_details())
+    return privacy_html(_privacy_indexable())
+
+
+@app.route("/privacy.md")
+def privacy_markdown():
+    """Markdown copy of the policy (the other pages' copies come from the static build)."""
+    from .. import site_markdown
+    page = site_markdown.convert(privacy_html(True), "/privacy", legal_details().get("updated") or "")
+    resp = Response(page["md"], mimetype="text/markdown")
+    resp.charset = "utf-8"
+    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Link"] = f'<{site_markdown.SITE}/privacy>; rel="canonical"'
+    return resp
 
 
 @app.route("/u/<token>", methods=["GET", "POST"])

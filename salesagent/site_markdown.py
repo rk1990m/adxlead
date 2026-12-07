@@ -199,6 +199,19 @@ def _patch_sitemap(root):
             f.write_text(s, encoding="utf-8")
 
 
+def privacy_page(updated):
+    """The Flask privacy policy as a page entry (same template and legal details the app renders)."""
+    from jinja2 import Environment, FileSystemLoader
+    base = Path(__file__).resolve().parent
+    try:
+        legal = json.loads((base.parent / "frontend" / "components" / "site" / "legal.json").read_text(encoding="utf-8"))
+        env = Environment(loader=FileSystemLoader(base / "web" / "templates"), autoescape=True)
+        html = env.get_template("privacy.html").render(legal=legal, indexable=True, site=SITE)
+    except Exception:  # noqa: BLE001 - the maps are still written without it
+        return None
+    return convert(html, "/privacy", updated)
+
+
 def build(root, updated=None):
     root = Path(root)
     updated = updated or date.today().isoformat()
@@ -214,6 +227,10 @@ def build(root, updated=None):
             out.write_text(page["md"], encoding="utf-8")
             page["file"] = out.relative_to(root).as_posix()
             pages.append(page)
+    privacy = privacy_page(updated)  # Flask page, served at /privacy.md by the app; listed in the maps here
+    if privacy and not any(x["path"] == "/privacy" for x in pages):
+        privacy["file"] = None
+        pages.append(privacy)
     order = {"/": 0}
     pages.sort(key=lambda p: (TOPICS.index(topic_of(p["path"])), order.get(p["path"], 1), p["path"]))
 
@@ -247,7 +264,7 @@ def build(root, updated=None):
     _patch_sitemap(root)
     manifest = {"generated": updated, "site": SITE, "pages": [
         {"path": p["path"], "markdown": p["file"], "canonical": p["canonical"],
-         "sha256": hashlib.sha256((root / p["file"]).read_bytes()).hexdigest()} for p in pages]}
+         "sha256": hashlib.sha256((root / p["file"]).read_bytes()).hexdigest()} for p in pages if p.get("file")]}
     (root.parent / "site-markdown-manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     return pages
 
