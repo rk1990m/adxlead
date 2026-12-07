@@ -9,6 +9,7 @@
   found or sent; replies still arrive). A cancelled plan works until the end of the paid period.
 Only api.stripe.com and api.razorpay.com are called.
 """
+import hashlib
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -163,6 +164,10 @@ def _razorpay_pack(conn, event, open_tenant=None):
     paid = int(pay.get("amount") or link.get("amount_paid") or 0)
     if paid != int(pack["price_inr"]) * 100 or (pay.get("currency") or link.get("currency")) != "INR":
         return acct, "amount mismatch: pack not added"
+    # one payment link (or payment) = one pack, whatever event delivered it
+    once = link.get("id") or pay.get("id")
+    if once and not _claim(conn, "razorpay", f"pack:{once}", acct, "bulk_pack"):
+        return acct, "pack already added"
     credit_pack(conn, acct, pack, open_tenant)
     return acct, f"pack {pack['id']} added"
 
@@ -249,7 +254,11 @@ def _ts(v):
 
 def handle_stripe(conn, event, cfg=None):
     typ, obj = event.get("type"), (event.get("data") or {}).get("object") or {}
-    if typ == "checkout.session.completed":
+    if typ in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
+        # "completed" also fires for delayed payment methods (bank debits) before any money arrived
+        # (payment_status "unpaid"); the plan starts only once Stripe says paid (then or via async_payment_succeeded)
+        if obj.get("payment_status") != "paid":
+            return None, "not paid yet"
         meta = obj.get("metadata") or {}
         acct = int(meta.get("account_id") or obj.get("client_reference_id") or 0)
         plan = paid_plan(meta.get("plan"), cfg)
@@ -335,7 +344,12 @@ def receive(conn, provider, body, headers, cfg=None):
     event_id = event.get("id") or headers.get("X-Razorpay-Event-Id") or ""
     if not event_id:
         return 400, "no event id"
-    if not _claim(conn, provider, event_id, None, event.get("type") or event.get("event")):
+    typ = event.get("type") or event.get("event")
+    # Razorpay's X-Razorpay-Event-Id header is NOT signed: a captured signed body replayed with a new header id would
+    # be handled again (e.g. a bulk pack credited twice). Claim the signed bytes as well; real retries repeat both.
+    if provider == "razorpay" and not _claim(conn, provider, "body:" + hashlib.sha256(body).hexdigest(), None, typ):
+        return 200, "already handled"
+    if not _claim(conn, provider, event_id, None, typ):
         return 200, "already handled"
     try:
         acct, result = (handle_stripe if provider == "stripe" else handle_razorpay)(conn, event, cfg)

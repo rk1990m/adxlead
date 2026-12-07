@@ -50,14 +50,15 @@ def verify_stripe(body, header, key, now=None):
         raise BadSignature("bad timestamp")
     if abs((now or time.time()) - ts) > TOLERANCE:
         raise BadSignature("too old")
-    expected = hmac.new(key.encode(), f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
-    if not any(hmac.compare_digest(expected, v) for v in parts.get("v1", [])):
+    expected = hmac.new(key.encode(), f"{ts}.".encode() + body, hashlib.sha256).hexdigest().encode()
+    # bytes, not str: compare_digest raises TypeError on a non-ASCII str (a junk header must be a 400, not a 500)
+    if not any(hmac.compare_digest(expected, v.encode("utf-8", "replace")) for v in parts.get("v1", [])):
         raise BadSignature("signature mismatch")
 
 
 def verify_razorpay(body, header, key):
-    expected = hmac.new(key.encode(), body, hashlib.sha256).hexdigest()
-    if not header or not hmac.compare_digest(expected, header):
+    expected = hmac.new(key.encode(), body, hashlib.sha256).hexdigest().encode()
+    if not header or not hmac.compare_digest(expected, str(header).encode("utf-8", "replace")):
         raise BadSignature("signature mismatch")
 
 
@@ -208,13 +209,18 @@ def receive(conn, cfg, provider, camp_id, body, headers):
     event_id = (event.get("id") if provider == "stripe" else headers.get("X-Razorpay-Event-Id")) or \
         hashlib.sha256(body).hexdigest()
     typ = event.get("type") if provider == "stripe" else event.get("event")
+    # Razorpay's X-Razorpay-Event-Id header is NOT covered by the signature: a replayed signed body with a fresh
+    # header id would be handled again. The signed bytes themselves are claimed too (a real retry repeats both).
+    if provider == "razorpay" and not _claim(conn, provider, "body:" + hashlib.sha256(body).hexdigest(), camp_id, typ):
+        return 200, "duplicate"
     if not _claim(conn, provider, event_id, camp_id, typ):
         return 200, "duplicate"
     try:
         deal_id, result = (handle_stripe if provider == "stripe" else handle_razorpay)(conn, cfg, camp, event)
     except Exception:
         log.exception("Webhook %s %s failed", provider, typ)
-        conn.execute("DELETE FROM webhook_events WHERE provider=? AND event_id=?", (provider, event_id))   # let it retry
+        conn.execute("DELETE FROM webhook_events WHERE provider=? AND event_id IN (?, ?)",            # let it retry
+                     (provider, event_id, "body:" + hashlib.sha256(body).hexdigest()))
         conn.commit()
         return 500, "error"
     _result(conn, provider, event_id, deal_id, result)

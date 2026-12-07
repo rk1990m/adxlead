@@ -236,3 +236,16 @@ def test_campaign_saves_interest_settings(client):  # noqa: F811
     assert a.patch(f"/campaigns/{camp['id']}", {"settings": s}).status_code == 400
     opts = a.get("/interest/options").get_json()
     assert opts["booking_allowed"] and [m["id"] for m in opts["modes"]] == list(booking.MODES)
+
+
+def test_cancel_twice_with_a_stale_row_happens_once(page):
+    """Two cancel posts at the same time both read the row as booked: only the first cancels and emails."""
+    cl, c, tok = page["client"], page["c"], page["token"]
+    free = booking.slots(c, page["cfg"])
+    cl.post(f"/book/{tok}", data={"start": iso(free[1]), "tz": "Europe/London"})
+    stale = booking.by_token(c, tok)
+    booking.cancel(c, stale, "lead", page["cfg"])
+    sent = len(page["sent"])
+    with pytest.raises(booking.BookingError):
+        booking.cancel(c, stale, "lead", page["cfg"])
+    assert len(page["sent"]) == sent and booking.by_token(c, tok)["changes"] == 2

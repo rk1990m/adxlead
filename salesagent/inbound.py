@@ -207,7 +207,8 @@ def from_json(payload):
 def from_google(payload, expected_key):
     """Google Ads lead form webhook. Returns (lead, error). Unknown fields are ignored (Google adds new ones)."""
     p = payload if isinstance(payload, dict) else {}
-    if not expected_key or not secrets.compare_digest(str(p.get("google_key") or ""), expected_key):
+    # bytes: compare_digest raises TypeError (a 500) on a non-ASCII str sent by a stranger
+    if not expected_key or not secrets.compare_digest(str(p.get("google_key") or "").encode(), expected_key.encode()):
         return None, "key"
     d, answers = {}, {}
     for col in p.get("user_column_data") or []:

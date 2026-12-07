@@ -186,3 +186,17 @@ def test_renew_kills_the_old_link(a):
     a.c.post("/api/v1/auth/logout")
     assert a.c.post(f"/s/{old}", json={"email": "a@shop.example"}).status_code == 404
     assert a.c.post(f"/s/{new}", json={"email": "a@shop.example"}).status_code == 200
+
+
+def test_sign_up_redirect_backslash_trick_stays_on_site(a, monkeypatch):
+    cfg = _cfg()
+    cfg["offer"]["website"] = "https://cloudesk.example"
+    from salesagent.web import api as webapi, app as webapp
+    monkeypatch.setattr(webapi, "cfg", lambda: cfg)
+    monkeypatch.setattr(webapp, "cfg", lambda: cfg)
+    token = _link(a)
+    a.c.post("/api/v1/auth/logout")
+    r = a.c.post(f"/s/{token}", data={"email": "kim@shop.example", "redirect": "https://evil.example\\@cloudesk.example/"})
+    assert r.status_code == 200 and "Location" not in r.headers               # a browser would have gone to evil.example
+    r = a.c.post(f"/s/{token}", data={"email": "lee@shop.example", "redirect": "https://cloudesk.example/thanks"})
+    assert r.status_code == 303 and r.headers["Location"] == "https://cloudesk.example/thanks"

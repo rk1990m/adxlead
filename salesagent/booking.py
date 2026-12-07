@@ -385,9 +385,11 @@ def cancel(conn, row, by, cfg, sender=None, reason=""):
         raise BookingError("This call was booked on Calendly - cancel it in Calendly (AdxLead picks that up).")
     if by == "lead" and row["changes"] >= MAX_CHANGES:
         raise BookingError("This booking was changed too many times. Reply to the email instead.")
-    conn.execute("UPDATE bookings SET status='cancelled', cancelled_by=?, changes=changes+1, sequence=sequence+1, updated_at=? "
-                 "WHERE id=? AND status='booked'", (by, db.now(), row["id"]))
+    cur = conn.execute("UPDATE bookings SET status='cancelled', cancelled_by=?, changes=changes+1, sequence=sequence+1, updated_at=? "
+                       "WHERE id=? AND status='booked'", (by, db.now(), row["id"]))
     conn.commit()
+    if cur.rowcount == 0:       # cancelled meanwhile (double click / two tabs): emails and status change happen once
+        raise BookingError("There's no booked call to cancel.")
     row = conn.execute("SELECT * FROM bookings WHERE id=?", (row["id"],)).fetchone()
     lead = db.get_lead(conn, row["lead_id"])
     if lead["status"] == "meeting_booked":

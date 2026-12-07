@@ -89,14 +89,14 @@ def stripe_event(eid, typ, obj):
 
 
 def test_stripe_webhook_activates_only_with_signature_and_right_amount(platform):
-    good = stripe_event("evt_1", "checkout.session.completed", {"metadata": {"account_id": "2", "plan": "growth"},
+    good = stripe_event("evt_1", "checkout.session.completed", {"metadata": {"account_id": "2", "plan": "growth"}, "payment_status": "paid",
                         "amount_total": 14900, "currency": "usd", "subscription": "sub_s", "customer": "cus_1"})
     assert billing.receive(platform, "stripe", good, stripe_headers(good, "wrong"))[0] == 400
     assert billing.receive(platform, "stripe", good, stripe_headers(good)) == (200, "plan growth active")
     acct = platform.execute("SELECT * FROM accounts WHERE id=2").fetchone()
     assert acct["plan"] == "growth" and acct["billing_status"] == "active" and acct["billing_subscription"] == "sub_s"
     assert billing.receive(platform, "stripe", good, stripe_headers(good)) == (200, "already handled")
-    cheap = stripe_event("evt_2", "checkout.session.completed", {"metadata": {"account_id": "2", "plan": "agency"},
+    cheap = stripe_event("evt_2", "checkout.session.completed", {"metadata": {"account_id": "2", "plan": "agency"}, "payment_status": "paid",
                          "amount_total": 100, "currency": "usd"})
     assert "mismatch" in billing.receive(platform, "stripe", cheap, stripe_headers(cheap))[1]
     assert platform.execute("SELECT plan FROM accounts WHERE id=2").fetchone()[0] == "growth"
@@ -159,7 +159,7 @@ def test_saas_webhook_route_is_reachable_without_a_form_token(client, monkeypatc
     pc = webapp.platform_conn()
     pc.execute("INSERT INTO accounts (id, name, plan, created_at, status) VALUES (2, 'Studio', 'trial', ?, 'active')", (db.now(),))
     pc.commit()
-    good = stripe_event("evt_route", "checkout.session.completed", {"metadata": {"account_id": "2", "plan": "growth"},
+    good = stripe_event("evt_route", "checkout.session.completed", {"metadata": {"account_id": "2", "plan": "growth"}, "payment_status": "paid",
                         "amount_total": 14900, "currency": "usd", "subscription": "sub_r", "customer": "cus_r"})
     anon = webapp.app.test_client()
     bad = anon.post("/webhooks/saas/stripe", data=good, headers={**stripe_headers(good, "wrong"), "Content-Type": "application/json"})
@@ -196,3 +196,37 @@ def test_bulk_packs_need_a_paid_plan_and_add_emails_after_a_signed_payment(platf
     assert [tuple(r) for r in tc.execute("SELECT amount, source FROM news_credits")] == [(10000, "pack")]
     bad = json.dumps({"event": "payment_link.paid", "payload": {}}).encode()
     assert billing.receive(platform, "razorpay", bad, {"X-Razorpay-Signature": "nope", "X-Razorpay-Event-Id": "p3"})[0] == 400
+
+
+def test_stripe_checkout_starts_the_plan_only_when_paid(platform):
+    """Delayed payment methods fire checkout.session.completed with payment_status 'unpaid' before any money."""
+    unpaid = stripe_event("evt_u", "checkout.session.completed", {"metadata": {"account_id": "2", "plan": "growth"},
+                          "payment_status": "unpaid", "amount_total": 14900, "currency": "usd", "subscription": "sub_u"})
+    assert billing.receive(platform, "stripe", unpaid, stripe_headers(unpaid)) == (200, "not paid yet")
+    assert platform.execute("SELECT plan FROM accounts WHERE id=2").fetchone()[0] == "trial"
+    paid = stripe_event("evt_a", "checkout.session.async_payment_succeeded", {"metadata": {"account_id": "2", "plan": "growth"},
+                        "payment_status": "paid", "amount_total": 14900, "currency": "usd", "subscription": "sub_u"})
+    assert billing.receive(platform, "stripe", paid, stripe_headers(paid)) == (200, "plan growth active")
+
+
+def test_razorpay_replay_with_a_new_event_id_header_does_not_add_a_pack_twice(platform):
+    """X-Razorpay-Event-Id isn't signed: the same signed body under a fresh header id must not credit again."""
+    platform.execute("UPDATE accounts SET plan='starter', billing_status='active' WHERE id=2")
+    platform.commit()
+
+    def body(link_id, created):
+        return json.dumps({"event": "payment_link.paid", "created_at": created, "payload": {
+            "payment_link": {"entity": {"id": link_id, "notes": {"kind": "bulk_pack", "account_id": "2", "pack": "bulk10k"},
+                                        "currency": "INR"}},
+            "payment": {"entity": {"amount": 90000, "currency": "INR"}}}}).encode()
+
+    def send(b, eid):
+        return billing.receive(platform, "razorpay", b, {"X-Razorpay-Signature": hmac.new(b"rzp_whsec", b, hashlib.sha256).hexdigest(),
+                                                         "X-Razorpay-Event-Id": eid})
+    b1 = body("plink_1", 1)
+    assert send(b1, "evt_a") == (200, "pack bulk10k added")
+    assert send(b1, "evt_forged") == (200, "already handled")                          # replayed body, new header id
+    assert send(body("plink_1", 2), "evt_b") == (200, "pack already added")            # same link, another event
+    assert send(body("plink_2", 3), "evt_c") == (200, "pack bulk10k added")
+    tc = db.connect_tenant(2, platform.execute("PRAGMA database_list").fetchone()[2])
+    assert tc.execute("SELECT SUM(amount) FROM news_credits").fetchone()[0] == 20000

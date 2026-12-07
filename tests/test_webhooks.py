@@ -98,3 +98,36 @@ def test_webhook_route_is_public_and_deals_show_state(tmp_path, monkeypatch):
     r = webapp.app.test_client().post("/webhooks/stripe/999", data=b"{}")
     assert r.status_code == 404          # reached the handler (no CSRF block), unknown campaign
     webapp._conn = None
+
+
+def test_razorpay_replay_with_new_event_id_and_odd_signatures(conn, cfg):
+    cid, lid, did = setup(conn, cfg, "razorpay")
+    deals.save_meta(conn, did, {**deals.get_deal(conn, did)["payment_meta"], "subscription_id": "sub_R"})
+    conn.execute("UPDATE deals SET status='paid' WHERE id=?", (did,))
+    conn.commit()
+    body = json.dumps({"event": "subscription.charged", "created_at": 5,
+                       "payload": {"subscription": {"entity": {"id": "sub_R", "paid_count": 2}}}}).encode()
+    sig = hmac.new(b"whsec_test", body, hashlib.sha256).hexdigest()
+    post = lambda eid: webhooks.receive(conn, cfg, "razorpay", cid, body, {"X-Razorpay-Signature": sig, "X-Razorpay-Event-Id": eid})
+    assert post("e1") == (200, "renewed")
+    assert post("e-forged") == (200, "duplicate")                     # the header id isn't signed: the body is claimed
+    assert deals.get_deal(conn, did)["payment_meta"]["renewals_paid"] == 1
+    # a non-ASCII signature is a plain "bad signature", not a crash
+    assert webhooks.receive(conn, cfg, "razorpay", cid, body, {"X-Razorpay-Signature": "é"})[0] == 400
+    scid, _l, _d = cid, lid, did
+    conn.execute("UPDATE campaigns SET payment=? WHERE id=?",
+                 (json.dumps({"provider": "stripe", "stripe_webhook_secret": crypto.encrypt("whsec_test")}), scid))
+    conn.commit()
+    hdr = {"Stripe-Signature": f"t={int(time.time())},v1=é"}
+    assert webhooks.receive(conn, cfg, "stripe", scid, b"{}", hdr)[0] == 400
+
+
+def test_failed_razorpay_handling_can_be_retried(conn, cfg, monkeypatch):
+    cid, lid, did = setup(conn, cfg, "razorpay")
+    body = json.dumps({"event": "payment_link.paid", "payload": {"payment_link": {"entity": {"reference_id": f"deal-{did}"}}}}).encode()
+    hdr = {"X-Razorpay-Signature": hmac.new(b"whsec_test", body, hashlib.sha256).hexdigest(), "X-Razorpay-Event-Id": "e1"}
+    real = webhooks.handle_razorpay
+    monkeypatch.setattr(webhooks, "handle_razorpay", lambda *a: (_ for _ in ()).throw(RuntimeError("db busy")))
+    assert webhooks.receive(conn, cfg, "razorpay", cid, body, hdr)[0] == 500
+    monkeypatch.setattr(webhooks, "handle_razorpay", real)
+    assert webhooks.receive(conn, cfg, "razorpay", cid, body, hdr) == (200, "won")

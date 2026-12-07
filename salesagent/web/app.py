@@ -875,7 +875,6 @@ def inbound_capture(token):
     """A campaign's capture link: website forms, Zapier, n8n. No sign-in; the unguessable token is the key.
     Form posts get a thank-you page (or a redirect back to the user's own site); JSON posts get JSON."""
     from .. import inbound
-    from urllib.parse import urlparse
     if request.method == "OPTIONS":
         return _cors(app.response_class(status=204))
     c = conn()
@@ -897,8 +896,7 @@ def inbound_capture(token):
     if is_json:
         return _cors(jsonify(ok=ok, error=None if ok else "A valid email and a message are needed.")), 200 if ok else 400
     back = str(data.get("redirect") or "")
-    host = lambda u: (urlparse(u if "://" in u else "https://" + u).hostname or "").removeprefix("www.")
-    if ok and back.startswith("https://") and site and host(back) == host(site):
+    if ok and _same_site_back(back, site):          # never off-site (open redirect), see _same_site_back
         return redirect(back, code=303)
     return render_template("inbound_thanks.html", title="Thank you" if ok else "Something is missing",
                            message="Thanks - your message is in. We'll get back to you soon." if ok else
@@ -929,7 +927,6 @@ def subscribe_capture(token):
     """Newsletter sign-up link (AdxLead Bulk): a form on the customer's site, or Zapier / Make / n8n with JSON.
     The person gets a confirmation email; only the click in it puts them on the list (subscribe.py)."""
     from .. import subscribe
-    from urllib.parse import urlparse
     if request.method == "OPTIONS":
         return _cors(app.response_class(status=204))
     c = conn()
@@ -946,8 +943,7 @@ def subscribe_capture(token):
     s = subscribe.settings(c)
     back = str((data or {}).get("redirect") or s.get("thanks_url") or "")
     site = (cfg().get("offer") or {}).get("website") or ""
-    host = lambda u: (urlparse(u if "://" in u else "https://" + u).hostname or "").removeprefix("www.")
-    if ok and back.startswith("https://") and site and host(back) == host(site):
+    if ok and _same_site_back(back, site):          # never off-site (open redirect), see _same_site_back
         return redirect(back, code=303)
     return render_template("inbound_thanks.html", title="Check your inbox" if ok else "Something is missing",
                            message="We've sent you an email. Click the link in it to confirm your subscription." if ok else
@@ -969,6 +965,24 @@ def subscribe_confirm(token, code):
         return render_template("subscribe_confirm.html", state="done" if ok else "invalid", sender=sender), 200 if ok else 404
     return render_template("subscribe_confirm.html", state="done" if contact["status"] == "active" else "ask", sender=sender,
                            action=url_for("subscribe_confirm", token=token, code=code))
+
+
+def _same_site_back(back, site):
+    """True when a form's `redirect` (or thanks_url) may be followed: https, on the campaign's own website.
+    Python's urlparse and browsers disagree on some addresses: "https://evil.com\\@site.com" is site.com to urlparse
+    but evil.com to a browser (backslash = slash), so backslashes, whitespace/control characters and user-info ("@")
+    are refused outright instead of trusting the parsed host."""
+    from urllib.parse import urlparse
+    back, site = str(back or ""), str(site or "")
+    if not back.startswith("https://") or not site:
+        return False
+    if any(ch == "\\" or ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in back):
+        return False
+    netloc = urlparse(back).netloc
+    if "@" in netloc:
+        return False
+    host = lambda u: (urlparse(u if "://" in u else "https://" + u).hostname or "").lower().removeprefix("www.")
+    return bool(host(back)) and host(back) == host(site)
 
 
 def _cors(resp):

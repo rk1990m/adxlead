@@ -174,3 +174,32 @@ def test_call_recap(conn, cfg, quiet, monkeypatch):
     conn.commit()
     booking.set_outcome(conn, conn.execute("SELECT * FROM bookings WHERE id=?", (row3["id"],)).fetchone(), "held", cfg, NOW)
     assert replies(conn, lid3) == []                                            # no notes: no recap
+
+
+def test_capture_link_redirect_never_leaves_the_campaign_site(client, monkeypatch):  # noqa: F811
+    """Open redirect: urlparse reads "https://evil.example\\@cloudesk.example" as cloudesk.example, a browser goes to
+    evil.example (backslash = slash). Only plain https addresses on the campaign's own site are followed."""
+    from salesagent.web import app as webapp
+    monkeypatch.setattr(notify, "owner", lambda *a, **k: True)
+    monkeypatch.setattr(mailer, "send", lambda *a, **k: "<m@x>")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://link.zara.example")
+    inbound._ip_hits.clear()
+    base = webapp.cfg()
+    conf = {**base, "offer": {**base["offer"], "website": "https://cloudesk.example"}}
+    monkeypatch.setattr(webapp, "cfg", lambda: conf)
+    a = Api(client)
+    token = a.get(f"/campaigns/{campaigns.default_id(webapp.conn())}/inbound").get_json()["url"].rsplit("/", 1)[1]
+    client.post("/api/v1/auth/logout")
+    for i, back in enumerate(["https://evil.example\\@cloudesk.example/thanks", "https://evil.example%5C@cloudesk.example/",
+                              "https://user@cloudesk.example/thanks", "https://evil.example\t@cloudesk.example/"]):
+        r = client.post(f"/in/{token}", data={"name": f"Ann {i}", "company": f"Shop {i}", "email": f"ann{i}@shop{i}.example", "message": "Need a site",
+                                              "redirect": back})
+        assert r.status_code == 200 and "Location" not in r.headers, back
+    r = client.post(f"/in/{token}", data={"name": "Bo", "email": "bo@shop9.example", "message": "Need a site",
+                                          "redirect": "https://www.cloudesk.example/thanks"})
+    assert r.status_code == 303 and r.headers["Location"] == "https://www.cloudesk.example/thanks"
+
+
+def test_google_lead_webhook_odd_key_is_refused_not_a_crash():
+    assert inbound.from_google({"google_key": "é-not-ascii"}, "real-key") == (None, "key")
+    assert inbound.from_google({"google_key": "real-key"}, "real-key")[1] is None
