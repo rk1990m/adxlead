@@ -11,6 +11,13 @@ Each campaign picks one way (settings `interest.mode`):
 Plus `interest.instructions`: the user's own words on how to answer interested people (the AI follows them,
 and every reply still passes guard.problems and the quality check).
 
+After a booked call (`interest.after_call`, each on by default):
+- prep     the user's 1-hour reminder carries a Call Prep Brief (callprep.py), kept on the booking
+- no_show  15 minutes after the call the user is asked whether it happened (lead page buttons, `set_outcome`);
+           "didn't show" queues a friendly email with a link to pick a new time, one short follow-up 3 days later
+           if they don't answer, then the lead goes to nurture 4 days after that
+- revive   stalled proposals get two more emails after the day-2/5 follow-ups (deals.py)
+
 Rules: slots come from the user's weekly hours in their own time zone, minus booked calls of the whole account
 (with the gap between calls), the minimum notice, how many days ahead, and a daily maximum. A slot is booked inside
 one write transaction after checking it is still free, so two people can't take it. A link can change its booking
@@ -38,6 +45,12 @@ MAX_CHANGES = 10
 MAX_SLOTS = 400
 LEAD_REMINDER = timedelta(hours=24)
 OWNER_REMINDER = timedelta(hours=1)
+ASK_AFTER = timedelta(minutes=15)            # after the call ends: ask the user whether it happened
+ASK_WINDOW = timedelta(days=3)               # older calls are not asked about (e.g. right after an update)
+NOSHOW_FOLLOWUP = timedelta(days=3)
+NOSHOW_NURTURE = timedelta(days=4)           # after the follow-up
+AFTER_CALL = {"prep": True, "no_show": True, "revive": True}
+OUTCOMES = ("held", "no_show")
 HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
@@ -79,7 +92,9 @@ def clean(data):
     if link and not link.startswith("https://"):
         raise ValueError("The call link must start with https:// (your Zoom, Google Meet or Teams room).")
     duration = _int(b.get("duration"), 15, 60, 30)
+    ac = d.get("after_call") if isinstance(d.get("after_call"), dict) else {}
     out = {"mode": mode, "instructions": str(d.get("instructions") or "").strip()[:1000],
+           "after_call": {k: bool(ac.get(k, v)) for k, v in AFTER_CALL.items()},
            "booking": {"duration": duration if duration in DURATIONS else 30, "weekdays": days, "start": start, "end": end,
                        "tz": tz, "buffer": _int(b.get("buffer"), 0, 60, 10), "notice_hours": _int(b.get("notice_hours"), 0, 72, 4),
                        "ahead_days": _int(b.get("ahead_days"), 1, 60, 14), "daily_max": _int(b.get("daily_max"), 1, 20, 6),
@@ -107,7 +122,9 @@ def settings_for(cfg):
         mode = "ask_time"                      # no link domain of their own: never send leads to the app's domain
     if mode == "link" and not own_link(cfg.get("offer", {})):
         mode = "ask_time"
-    return {"mode": mode, "instructions": s.get("instructions") or "", "booking": b, "needs_domain": needs_domain}
+    after = {k: bool((s.get("after_call") or {}).get(k, v)) for k, v in AFTER_CALL.items()}
+    return {"mode": mode, "instructions": s.get("instructions") or "", "booking": b, "needs_domain": needs_domain,
+            "after_call": after}
 
 
 def prompt_lines(conn, lead, cfg):
@@ -333,7 +350,8 @@ def book(conn, token, start, tz_name, note, cfg, now=None, sender=None):
         moved = row["status"] == "booked"
         end = chosen + timedelta(minutes=int(s["booking"]["duration"]))
         conn.execute("UPDATE bookings SET status='booked', start_at=?, end_at=?, lead_tz=?, note=?, changes=changes+1, "
-                     "sequence=sequence+?, reminded_lead_at=NULL, reminded_owner_at=NULL, cancelled_by=NULL, updated_at=? WHERE id=?",
+                     "sequence=sequence+?, reminded_lead_at=NULL, reminded_owner_at=NULL, cancelled_by=NULL, prep=NULL, outcome=NULL, "
+                     "outcome_asked_at=NULL, noshow_sent_at=NULL, noshow_followup_at=NULL, updated_at=? WHERE id=?",
                      (iso(chosen), iso(end), lead_tz.key, str(note or "").strip()[:500], 1 if moved else 0, iso(now), row["id"]))
         conn.commit()
     except BaseException:
@@ -418,13 +436,120 @@ def tick(conn, cfg, now=None, sender=None):
                 n += 1
             conn.execute("UPDATE bookings SET reminded_lead_at=? WHERE id=?", (iso(now), row["id"]))
         if row["reminded_owner_at"] is None and start - now <= OWNER_REMINDER:
+            brief = ""
+            if s["after_call"]["prep"]:
+                try:
+                    from . import callprep
+                    brief = "\n\n" + callprep.build(conn, lead, cfg, row)["text"]
+                except Exception as exc:
+                    log.warning("Call brief failed for lead %s: %s", lead["id"], exc)
             _tell_user(conn, lcfg, f"Call in 1 hour: {lead['company']}",
                        f"{_lead_line(lead)} at {when(start, _zone(s['booking']['tz'], 'UTC'))}"
-                       + (f"\nCall link: {s['booking']['meeting_link']}" if s["booking"]["meeting_link"] else ""), email=False)
+                       + (f"\nCall link: {s['booking']['meeting_link']}" if s["booking"]["meeting_link"] else "") + brief,
+                       email=False)
             conn.execute("UPDATE bookings SET reminded_owner_at=? WHERE id=?", (iso(now), row["id"]))
             n += 1
         conn.commit()
+    return n + after_calls(conn, cfg, now)
+
+
+# ---------------------------------------------------------------- after the call (every `work` run)
+def after_calls(conn, cfg, now=None):
+    """Ask the user whether finished calls happened; follow up no-shows. Returns how many things were done."""
+    from . import campaigns, nudge
+    now = now or datetime.now(timezone.utc)
+    n = 0
+    for row in conn.execute("SELECT * FROM bookings WHERE status='booked' AND outcome IS NULL AND outcome_asked_at IS NULL "
+                            "AND end_at <= ? AND end_at >= ?", (iso(now - ASK_AFTER), iso(now - ASK_WINDOW))).fetchall():
+        lead = db.get_lead(conn, row["lead_id"])
+        conn.execute("UPDATE bookings SET outcome_asked_at=? WHERE id=?", (iso(now), row["id"]))
+        conn.commit()
+        if lead is None:
+            continue
+        lcfg = campaigns.for_lead(conn, cfg, lead)
+        if not settings_for(lcfg)["after_call"]["no_show"]:
+            continue
+        _tell_user(conn, lcfg, f"Did the call happen? {lead['company']}",
+                   f"{_lead_line(lead)} - mark it on the lead page (Call happened / They didn't show): "
+                   f"{notify.dashboard_link('/lead/' + str(lead['id']))}", email=False)
+        n += 1
+    for row in conn.execute("SELECT * FROM bookings WHERE status='booked' AND outcome='no_show' AND noshow_sent_at IS NOT NULL "
+                            "AND noshow_sent_at <= ?", (iso(now - NOSHOW_FOLLOWUP),)).fetchall():
+        lead = db.get_lead(conn, row["lead_id"])
+        if lead is None or lead["status"] in ("meeting_booked", "proposal_sent", "won", "lost", "unsubscribed", "bounced", "nurture"):
+            continue
+        if nudge.replied_since(conn, lead["id"], row["noshow_sent_at"]):
+            continue                                       # they answered: the reply flow takes over
+        lcfg = campaigns.for_lead(conn, cfg, lead)
+        if row["noshow_followup_at"] is None:
+            link = rebook_link(conn, lead, lcfg, row)
+            fallback = (f"{_hi(lead)}\n\nJust floating this up in case my last note got buried. "
+                        + (f"If a call still makes sense, any time here works: {link}" if link else
+                           "If a call still makes sense, reply with a day and time that suit you.")
+                        + "\nIf now isn't the right time, no problem at all.")
+            body, problems = nudge.write(conn, lead, lcfg, "A second, very short nudge after they missed a booked call and "
+                                         "didn't answer the first note. One or two sentences, easy to say no.", fallback,
+                                         link=link)
+            nudge.queue(conn, lead, lcfg, "reply", "Re: finding another time", body, problems,
+                        "No-show follow-up for " + lead["company"])
+            conn.execute("UPDATE bookings SET noshow_followup_at=? WHERE id=?", (iso(now), row["id"]))
+            conn.commit()
+            n += 1
+        elif parse(row["noshow_followup_at"]) <= now - NOSHOW_NURTURE and not nudge.replied_since(conn, lead["id"], row["noshow_followup_at"]):
+            days = int(lcfg.get("sequence", {}).get("nurture_after_days", 90))
+            db.update_lead(conn, lead["id"], next_action_at=iso(now + timedelta(days=days)), seq_step=4)
+            db.set_status(conn, lead["id"], "nurture", "missed the call and didn't answer the follow-ups")
+            n += 1
     return n
+
+
+def _hi(lead):
+    first = (lead["contact_name"] or "").split()
+    return f"Hi {first[0]}," if first else "Hi,"
+
+
+def rebook_link(conn, lead, cfg, row=None):
+    """Where a lead picks a new time: their booking page, the user's own link, or "" (ask by email)."""
+    s = settings_for(cfg)
+    if s["mode"] == "booking" and row is not None:
+        return f"{_base()}/book/{row['token']}"
+    if s["mode"] == "link":
+        return own_link(cfg.get("offer", {}))
+    return ""
+
+
+def set_outcome(conn, row, outcome, cfg, now=None):
+    """The user says whether a finished call happened. A no-show queues the recovery email. Returns the row."""
+    from . import campaigns, nudge
+    now = now or datetime.now(timezone.utc)
+    if outcome not in OUTCOMES:
+        raise BookingError("Choose: the call happened, or they didn't show.")
+    if row["status"] != "booked" or not row["start_at"] or parse(row["start_at"]) > now:
+        raise BookingError("Only a booked call that has started can be marked.")
+    if row["outcome"]:
+        raise BookingError("This call is already marked.")
+    conn.execute("UPDATE bookings SET outcome=?, outcome_asked_at=COALESCE(outcome_asked_at, ?) WHERE id=?",
+                 (outcome, iso(now), row["id"]))
+    conn.commit()
+    lead = db.get_lead(conn, row["lead_id"])
+    db.log_event(conn, lead["id"], "call_held" if outcome == "held" else "call_no_show", row["start_at"])
+    if outcome == "no_show":
+        lcfg = campaigns.for_lead(conn, cfg, lead)
+        if lead["status"] == "meeting_booked":
+            db.set_status(conn, lead["id"], "interested", "didn't show up for the call")
+        if settings_for(lcfg)["after_call"]["no_show"]:
+            link = rebook_link(conn, lead, lcfg, row)
+            fallback = (f"{_hi(lead)}\n\nLooks like today's call didn't work out - no problem, things come up.\n"
+                        + (f"If it's still useful, you can pick a new time here: {link}" if link else
+                           "If it's still useful, reply with a day and time that suit you and I'll set it up.")
+                        + "\nOr just reply with what you need and I'll answer by email.")
+            body, problems = nudge.write(conn, lead, lcfg, "They booked a call and didn't show up today. Friendly, no "
+                                         "blame, assume something came up; offer a new time and the option to just "
+                                         "answer by email.", fallback, link=link)
+            nudge.queue(conn, lead, lcfg, "reply", "Missed you today", body, problems, "No-show email for " + lead["company"])
+            conn.execute("UPDATE bookings SET noshow_sent_at=? WHERE id=?", (iso(now), row["id"]))
+            conn.commit()
+    return conn.execute("SELECT * FROM bookings WHERE id=?", (row["id"],)).fetchone()
 
 
 def upcoming(conn, days=30, now=None):

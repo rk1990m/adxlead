@@ -630,6 +630,9 @@ TENANT_COLUMNS = [
     ("deals", "payment_meta", "TEXT NOT NULL DEFAULT '{}'"), ("mailboxes", "health", "TEXT"), ("mailboxes", "pause_reason", "TEXT"),
     ("mailboxes", "role", "TEXT DEFAULT 'cold'"), ("leads", "reply_mailbox_id", "INTEGER"),
     ("leads", "fits", "INTEGER"), ("leads", "fits_detail", "TEXT"),
+    ("bookings", "prep", "TEXT"), ("bookings", "outcome", "TEXT"), ("bookings", "outcome_asked_at", "TEXT"),
+    ("bookings", "noshow_sent_at", "TEXT"), ("bookings", "noshow_followup_at", "TEXT"),
+    ("deals", "revivals_sent", "INTEGER NOT NULL DEFAULT 0"), ("deals", "revived_at", "TEXT"),
 ]
 
 
@@ -645,6 +648,13 @@ def _migrate(conn):
     _add_column(conn, "leads", "socials", "TEXT")                # JSON {network: url} from the business's own site
     _add_column(conn, "leads", "fits", "INTEGER")                # 0-100 FITS score from qualifier.py
     _add_column(conn, "leads", "fits_detail", "TEXT")            # JSON {firmographics, intent, timing, solution, tier}
+    _add_column(conn, "bookings", "prep", "TEXT")                # JSON call brief (callprep.py)
+    _add_column(conn, "bookings", "outcome", "TEXT")             # held | no_show, set by the user after the call
+    _add_column(conn, "bookings", "outcome_asked_at", "TEXT")    # when the user was asked whether the call happened
+    _add_column(conn, "bookings", "noshow_sent_at", "TEXT")      # no-show email queued
+    _add_column(conn, "bookings", "noshow_followup_at", "TEXT")  # second no-show email queued
+    _add_column(conn, "deals", "revivals_sent", "INTEGER NOT NULL DEFAULT 0")   # stalled-proposal emails (deals.revive)
+    _add_column(conn, "deals", "revived_at", "TEXT")
     _add_column(conn, "master_companies", "socials", "TEXT")
     _add_column(conn, "support_messages", "attachments", "TEXT")
     _add_column(conn, "campaigns", "profile_id", "INTEGER")      # business profile the campaign sells for

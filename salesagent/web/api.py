@@ -3018,6 +3018,57 @@ def booking_cancel(bid):
     return jsonify(ok=True)
 
 
+@bp.post("/bookings/<int:bid>/outcome")
+@api_login_required
+def booking_outcome(bid):
+    """After the call: held | no_show. A no-show queues the recovery email (or a draft, off autopilot)."""
+    c = conn()
+    row = c.execute("SELECT * FROM bookings WHERE id=?", (bid,)).fetchone() or abort(404)
+    db.get_lead(c, row["lead_id"]) or abort(404)
+    try:
+        row = booking.set_outcome(c, row, str(body().get("outcome") or ""), cfg())
+    except booking.BookingError as exc:
+        return jsonify(error="bad_request", message=str(exc)), 400
+    return jsonify(ok=True, outcome=row["outcome"])
+
+
+def _call_out(row):
+    from datetime import datetime, timezone
+    from ..schedule import parse
+    started = bool(row["start_at"]) and parse(row["start_at"]) <= datetime.now(timezone.utc)
+    return {"id": row["id"], "status": row["status"], "start_at": row["start_at"], "end_at": row["end_at"],
+            "lead_tz": row["lead_tz"], "note": row["note"], "outcome": row["outcome"],
+            "can_mark": row["status"] == "booked" and started and not row["outcome"]}
+
+
+@bp.get("/leads/<int:lead_id>/call")
+@api_login_required
+def lead_call(lead_id):
+    """The lead's latest booked call (AdxLead booking page) and its Call Prep Brief, if any."""
+    from .. import callprep
+    c = conn()
+    db.get_lead(c, lead_id) or abort(404)
+    row = c.execute("SELECT * FROM bookings WHERE lead_id=? AND start_at IS NOT NULL ORDER BY start_at DESC LIMIT 1",
+                    (lead_id,)).fetchone()
+    if row is None:
+        return jsonify(call=None, prep=None)
+    return jsonify(call=_call_out(row), prep=callprep.saved(row))
+
+
+@bp.post("/leads/<int:lead_id>/call/prep")
+@api_login_required
+def lead_call_prep(lead_id):
+    """Make (or remake) the Call Prep Brief for the lead's latest booked call."""
+    from .. import callprep
+    c = conn()
+    lead = db.get_lead(c, lead_id) or abort(404)
+    row = c.execute("SELECT * FROM bookings WHERE lead_id=? AND status='booked' AND start_at IS NOT NULL "
+                    "ORDER BY start_at DESC LIMIT 1", (lead_id,)).fetchone()
+    if row is None:
+        return jsonify(error="bad_request", message="This lead has no booked call."), 400
+    return jsonify(prep=callprep.build(c, lead, cfg(), row))
+
+
 @bp.get("/interest/options")
 @api_login_required
 def interest_options():

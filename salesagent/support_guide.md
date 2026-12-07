@@ -142,6 +142,16 @@ AdxLead does not send bulk newsletters and does not sell email lists.
   domain, picks a time in their own time zone, and gets a confirmation with a calendar invite; they can move or cancel it
   from the same link. The lead is reminded 24 hours before; the customer 1 hour before. Upcoming calls show on Today,
   where the customer can cancel one (the lead gets an email).
+- After a call or a proposal (campaign, Sending step, "After a call or a proposal"; each on by default, works for any offer):
+  (1) Call brief: the 1-hour reminder (Telegram, else email) carries a short brief from the lead's own data - who they are,
+  why they are a lead, what the audit found, what they wrote, their booking note, the customer's notes - plus questions to ask
+  (AI, not on the trial). Also on the lead page, card "Call", with "Make call brief". (2) No-show: 15 minutes after a call on
+  the AdxLead booking page the customer is asked whether it happened; on the lead page they press "Call happened" or "They
+  didn't show". A no-show sends a friendly email with a link to pick a new time, one short follow-up 3 days later if there
+  is no answer, then the lead goes to nurture. (3) Stalled proposal: after the day-2 and day-5 follow-ups, one new-angle email
+  on day 14 and a closing note on day 30; 5 days later the proposal is closed and the lead goes to nurture. Any reply stops
+  it. Off autopilot (manual campaigns) these emails wait for approval. Calls booked through the customer's own booking link
+  (Calendly etc.) don't get the brief or the no-show question, because AdxLead doesn't know their time.
 - Calendar (left menu, Calendar): week and month view of booked calls. "Add a call" adds a call booked another way;
   "Block time" adds time off. Leads can't book either. "Show these calls in Google Calendar" gives a private address to add
   in Google Calendar (Other calendars, plus, From URL); Google refreshes it every few hours, and a new address stops the old

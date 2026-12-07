@@ -19,7 +19,8 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 | Sequencer | `sequencer.py` | Decides when each step is due; nurture after step 4 |
 | Sender | `mailer.py` | Sends in the prospect's local window (morning 9:00-11:30 or working day to 17:30), weekdays, warm-up caps, one cold email per mailbox every `gap_minutes` (default 3) |
 | Closer | `closer.py` | Inbox: replies (auto-answer or escalate), bounces, Calendly bookings |
-| Deal agent | `deals.py` | Proposal (real pricing + discounts), Razorpay payment link, follow-ups, won + welcome |
+| Deal agent | `deals.py` | Proposal (real pricing + discounts), Razorpay payment link, follow-ups, won + welcome; Stalled Deal Revival (`deals.revive`: after day 2/5 follow-ups, day 14 new-angle email + day 30 closing note via `nudge.py`, lost + nurture 5 days later; any reply stops it; only proposals sent in the last 60 days, >= 7 days between) |
+| After call | `callprep.py`, `booking.after_calls/set_outcome`, `nudge.py` | Campaign `interest.after_call` {prep, no_show, revive} (default on, any offer). Call Prep Brief in the user's 1-hour reminder + `bookings.prep` (facts from data only, AI adds questions/angle/careful/unknown). No-show: 15 min after a booking-page call the user is asked; lead page `POST /bookings/<id>/outcome` held/no_show; no_show = rebook email, follow-up day 3, nurture day 7. Routes `GET /leads/<id>/call`, `POST /leads/<id>/call/prep`. Emails pass `guard.problems` + quality, off autopilot = escalated. Tests: `tests/test_after_call.py` |
 | Pricing | `pricing.py` | Mirrors Cloudesk Work prices from rk1990m/cloudesk |
 | Settings | `settings_store.py`, `crypto.py` | Keys (encrypted) + business settings saved from the dashboard (DB overrides .env / config.yaml) |
 | Network | `net.py` | `fetch_page` = SSRF-guarded fetch for untrusted URLs |

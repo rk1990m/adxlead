@@ -2,7 +2,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { BookingHours, Interest, InterestMode, InterestOptions } from "@/lib/campaigns";
+import type { AfterCall, BookingHours, Interest, InterestMode, InterestOptions } from "@/lib/campaigns";
 import { Checkbox, Field, Input, Panel, Select, Textarea, cx } from "@/components/ui";
 import { Check } from "lucide-react";
 
@@ -28,8 +28,11 @@ export const DEFAULT_HOURS: BookingHours = { duration: 30, weekdays: [0, 1, 2, 3
   tz: typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata" : "Asia/Kolkata",
   buffer: 10, notice_hours: 4, ahead_days: 14, daily_max: 6, meeting_link: "" };
 
+export const DEFAULT_AFTER_CALL: AfterCall = { prep: true, no_show: true, revive: true };
+
 export function emptyInterest(i?: Partial<Interest>): Interest {
-  return { mode: i?.mode || "", instructions: i?.instructions || "", booking: { ...DEFAULT_HOURS, ...(i?.booking || {}) } };
+  return { mode: i?.mode || "", instructions: i?.instructions || "", booking: { ...DEFAULT_HOURS, ...(i?.booking || {}) },
+    after_call: { ...DEFAULT_AFTER_CALL, ...(i?.after_call || {}) } };
 }
 
 /** What the campaign does when someone replies that they're interested. */
@@ -106,6 +109,17 @@ export function InterestPanel({ value, onChange, bookingLink, onBookingLink, eff
             placeholder="e.g. Ask about their team size before suggesting a call. Don't mention prices in the first reply." />
         </Field>
       </div>
+
+      <fieldset className="mt-4 space-y-2">
+        <legend className="text-[13px] font-medium">After a call or a proposal</legend>
+        {([["prep", "Call brief with my 1-hour reminder (who they are, what they said, questions to ask)"],
+          ["no_show", "After a booked call, ask me if it happened; if they didn't show, email them a link to pick a new time"],
+          ["revive", "Proposal with no reply: one new-angle email on day 14, a closing note on day 30"]] as [keyof AfterCall, string][]).map(([k, label]) => (
+          <div key={k}><Checkbox label={label} checked={(value.after_call || DEFAULT_AFTER_CALL)[k]}
+            onChange={(e) => onChange({ ...value, after_call: { ...DEFAULT_AFTER_CALL, ...(value.after_call || {}), [k]: e.target.checked } })} /></div>
+        ))}
+        <p className="text-[12.5px] text-muted">These emails use only your lead&apos;s real data and pass the same safety and quality checks. Off autopilot they wait for your approval.</p>
+      </fieldset>
     </Panel>
   );
 }
