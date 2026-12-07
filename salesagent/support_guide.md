@@ -231,7 +231,8 @@ them first and people who booked a call.
 
 - Settings, Team, enter the email, Send invite. They get a link to set their password (works for 7 days).
 - Team seats depend on the plan (plans list). Waiting invites count as seats.
-- Team members can do everything except team, billing, data export and closing the account.
+- Team members can do everything except team, billing, data export, closing the account, saved keys and passwords
+  (Settings keys) and how clients pay in a campaign (payment keys, payment link, bank details): only the account owner changes those.
 - Each person can belong to one AdxLead account.
 
 ## 11. Account, security and data

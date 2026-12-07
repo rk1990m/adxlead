@@ -45,6 +45,7 @@ CONSENT_Q = re.compile(r"(newsletter|e-?mail (?:me|updates?|offers?)|updates|off
 YES = {"yes", "y", "true", "1", "on", "checked", "agree", "i agree", "agreed", "accept", "accepted", "ok", "subscribe",
        "subscribed", "haan", "ha", "ji haan", "sure"}
 _ip_hits = {}
+PRUNE_AT = 1000          # past this many tracked keys, entries older than an hour are dropped (memory stays bounded)
 
 
 class SubscribeError(Exception):
@@ -158,6 +159,9 @@ def allowed(conn, ip, now=None):
     if len(hits) >= PER_IP_HOUR:
         return False
     _ip_hits[key] = hits + [t]
+    if len(_ip_hits) > PRUNE_AT:
+        for k in [k for k, hs in _ip_hits.items() if not hs or t - hs[-1] >= 3600]:
+            _ip_hits.pop(k, None)
     day = _now().date().isoformat()
     n = conn.execute("SELECT COUNT(*) FROM news_contacts WHERE account_id=? AND source='website' AND created_at>=?",
                      (_account(conn), day)).fetchone()[0]

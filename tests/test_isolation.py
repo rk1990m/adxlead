@@ -376,3 +376,148 @@ def test_newsletter_signup_link_stays_in_its_account(world, client, monkeypatch)
     assert url == f"https://link.customer.example/s/{ttoken}"
     new = client.post("/api/v1/newsletter/subscribe-link/renew", json={"confirm": True}, headers=h).get_json()["subscribe"]["url"]
     assert subscribe.link(owner)["token"] == otoken and ttoken not in new  # the owner's link is untouched
+
+
+SHEET = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345"
+
+
+def test_a_google_sheet_belongs_to_the_one_account_that_connected_it(client, world, monkeypatch):  # noqa: F811
+    """Every account reads through the same platform service account: another account's sheet id must open nothing."""
+    from salesagent import inbound, sheets
+    read = []
+    monkeypatch.setattr(sheets, "headers", lambda sid, tab="", http=None: (["Email"], 0))
+    monkeypatch.setattr(sheets, "values", lambda sid, tab="", http=None: read.append(sid) or [["Email"], ["x@lead.example"]])
+    a = world["owner_api"]
+    ocid = campaigns.default_id(webapp.conn())
+    r = a.put(f"/campaigns/{ocid}/inbound/sheet", {"sheet": SHEET, "mapping": {"Email": "email"}})
+    assert r.status_code == 200, r.get_json()
+    assert sheets.owner_of(webapp.platform_conn(), SHEET) == 1
+    h = sign_in_as(client, 2)
+    tcid = campaigns.default_id(world["tc"])
+    r = client.post(f"/api/v1/campaigns/{tcid}/inbound/sheet/preview", json={"sheet": SHEET}, headers=h)
+    assert r.status_code == 400 and "another AdxLead account" in r.get_json()["message"]
+    r = client.put(f"/api/v1/campaigns/{tcid}/inbound/sheet", json={"sheet": SHEET, "mapping": {"Email": "email"}}, headers=h)
+    assert r.status_code == 400 and sheets.owner_of(webapp.platform_conn(), SHEET) == 1
+    # a sheet id written straight into the customer's database (e.g. before owners were kept) is never read either
+    tc = world["tc"]
+    src = inbound.source_for(tc, tcid)
+    tc.execute("UPDATE inbound_sources SET sheet_id=?, sheet_map=?, sheet_row=1 WHERE id=?", (SHEET, '{"Email": "email"}', src["id"]))
+    tc.commit()
+    assert sheets.read_new(tc, tenant_config(), inbound.source_for(tc, tcid)) == 0 and read == []
+    # the owner disconnects: the sheet is free and the customer may connect its own copy of it
+    client.post("/api/v1/auth/logout")
+    a = Api(client)
+    assert a.put(f"/campaigns/{ocid}/inbound/sheet", {"sheet": ""}).status_code == 200
+    assert sheets.owner_of(webapp.platform_conn(), SHEET) is None
+    h = sign_in_as(client, 2)
+    r = client.put(f"/api/v1/campaigns/{tcid}/inbound/sheet", json={"sheet": SHEET, "mapping": {"Email": "email"}}, headers=h)
+    assert r.status_code == 200 and sheets.owner_of(webapp.platform_conn(), SHEET) == 2
+
+
+def test_closed_account_links_answer_404_not_500(client, world):  # noqa: F811
+    from salesagent import account_data
+    token = optout.token(world["tenant_lead"], 2)
+    world["tc"].close()
+    account_data.close(webapp.platform_conn(), 2, "test")
+    webapp._local.__dict__.get("tenants", {}).pop(2, None)
+    assert client.post("/webhooks/stripe/2/1", data=b"{}").status_code == 404
+    assert client.get(f"/u/{token}").status_code == 404
+
+
+def test_waitlist_from_a_signed_in_customer_goes_to_the_platform_and_its_owner(client, world, monkeypatch):  # noqa: F811
+    from salesagent import notify
+    from salesagent.web import api
+    api._waitlist_hits.clear()                      # other tests used up this IP's hourly allowance
+    told = []
+    monkeypatch.setattr(notify, "owner", lambda *a, **k: told.append(env("OWNER_EMAIL")) or True)
+    monkeypatch.setenv("OWNER_EMAIL", "owner@platform.example")
+    ss.set_env_value(world["tc"], "OWNER_EMAIL", "alerts@customer.example")
+    world["tc"].commit()
+    h = sign_in_as(client, 2)
+    assert client.post("/api/v1/public/waitlist", json={"email": "new@prospect.example"}, headers=h).status_code == 200
+    assert webapp.platform_conn().execute("SELECT 1 FROM waitlist WHERE email='new@prospect.example'").fetchone()
+    assert "waitlist" not in {r[0] for r in world["tc"].execute("SELECT name FROM main.sqlite_master")}
+    assert told == ["owner@platform.example"]
+
+
+def test_a_team_member_cannot_change_keys_or_how_clients_pay(client, world):  # noqa: F811
+    """Mailbox passwords, payment keys and the payment link/bank text are the account owner's: a member could
+    otherwise send the account's clients' money to their own account."""
+    from werkzeug.security import generate_password_hash
+    pc = webapp.platform_conn()
+    pc.execute("INSERT INTO users (account_id, email, name, password_hash, email_verified_at, created_at, role) "
+               "VALUES (2, 'member@customer2.example', 'M', ?, ?, ?, 'member')",
+               (generate_password_hash("a long member password"), db.now(), db.now()))
+    pc.commit()
+    client.post("/api/v1/auth/logout")
+    r = client.post("/api/v1/auth/login", json={"user": "member@customer2.example", "password": "a long member password"})
+    h = {"X-CSRF-Token": r.get_json()["csrf"]}
+    r = client.put("/api/v1/settings/keys", json={"RAZORPAY_KEY_SECRET": "member-own-secret"}, headers=h)
+    assert r.status_code == 403 and ss.get_env_value(world["tc"], "RAZORPAY_KEY_SECRET") == ""
+    cid = campaigns.default_id(world["tc"])
+    r = client.patch(f"/api/v1/campaigns/{cid}", json={"payment": {"provider": "manual", "instructions": "Pay to my own bank"}}, headers=h)
+    assert r.status_code == 403
+    # saving other campaign fields with the payment block unchanged still works for a member
+    r = client.patch(f"/api/v1/campaigns/{cid}", json={"name": "Renamed", "payment": {"provider": ""}}, headers=h)
+    assert r.status_code == 200, r.get_json()
+    h = sign_in_as(client, 2)                       # the account owner may
+    assert client.put("/api/v1/settings/keys", json={"RAZORPAY_KEY_SECRET": "owner-secret"}, headers=h).status_code == 200
+
+
+def test_customer_campaign_never_gets_the_cloudesk_work_price_engine(client, world):  # noqa: F811
+    h = sign_in_as(client, 2)
+    cid = campaigns.default_id(world["tc"])
+    r = client.patch(f"/api/v1/campaigns/{cid}", json={"pricing": "cloudesk"}, headers=h)
+    assert r.status_code == 400 and world["tc"].execute("SELECT pricing FROM campaigns WHERE id=?", (cid,)).fetchone()[0] != "cloudesk"
+
+
+def test_platform_pause_also_stops_the_run_buttons(client, world):  # noqa: F811
+    pc = webapp.platform_conn()
+    db.set_setting(pc, "platform_paused", "1")
+    h = sign_in_as(client, 2)
+    cid = campaigns.default_id(world["tc"])
+    assert client.post("/api/v1/run/work", headers=h).status_code == 403
+    assert client.post("/api/v1/run/find", headers=h).status_code == 403
+    assert client.post(f"/api/v1/campaigns/{cid}/find", json={"count": 5}, headers=h).status_code == 403
+    assert client.post("/api/v1/hunter/run", json={"sources": ["maps"]}, headers=h).status_code == 403
+
+
+def test_trial_and_expired_plans_cannot_search_through_the_hunter_page(client, world, monkeypatch):  # noqa: F811
+    from salesagent import hunter as h_
+    ran = []
+    monkeypatch.setattr(h_, "_run_one", lambda *a, **k: ran.append(k.get("budget")) or 0)
+    pc = webapp.platform_conn()
+    pc.execute("UPDATE accounts SET plan='trial' WHERE id=2")
+    pc.commit()
+    h = sign_in_as(client, 2)
+    assert client.post("/api/v1/hunter/run", json={"sources": ["maps"]}, headers=h).status_code == 402
+    pc.execute("UPDATE accounts SET plan='starter' WHERE id=2")
+    pc.commit()
+    r = client.post("/api/v1/hunter/run", json={"sources": ["maps"]}, headers=h)
+    assert r.status_code == 202
+    from test_api import wait_job
+    wait_job(type("A", (), {"get": lambda self, u: client.get("/api/v1" + u)})(), r.get_json()["job"]["id"])
+    assert ran == [{"left": 1000}]                  # one press adds at most the plan's per-press cap
+
+
+def test_a_customer_job_failure_is_noted_in_its_own_account_not_the_owners(client, world, monkeypatch):  # noqa: F811
+    from salesagent import auditor
+    from test_api import wait_job
+    monkeypatch.setattr(auditor, "audit_lead", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("customer-only detail")))
+    h = sign_in_as(client, 2)
+    r = client.post("/api/v1/auditor/run", json={"urls": ["https://custsite.example"]}, headers=h)
+    job = wait_job(type("A", (), {"get": lambda self, u: client.get("/api/v1" + u)})(), r.get_json()["job"]["id"])
+    assert job["status"] == "failed"
+    owner = webapp.platform_conn().execute("SELECT detail FROM events WHERE type='job_failed'").fetchall()
+    assert not any("customer-only" in (e[0] or "") for e in owner)
+    assert world["tc"].execute("SELECT 1 FROM events WHERE type='job_failed' AND detail LIKE '%customer-only%'").fetchone()
+
+
+def test_customers_cannot_run_the_platform_ai_key_test(client, world, monkeypatch):  # noqa: F811
+    called = []
+    monkeypatch.setattr(webapp, "run_integration_test", lambda what: called.append(what) or (False, "Claude: 401 key sk-ant-xyz"))
+    h = sign_in_as(client, 2)
+    for what in ("claude", "ai"):
+        r = client.post(f"/api/v1/settings/test/{what}", headers=h)
+        assert r.status_code == 403 and "sk-ant" not in r.get_data(as_text=True)
+    assert called == []

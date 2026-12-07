@@ -327,10 +327,16 @@ def pagespeed(url):
     key = env("PAGESPEED_API_KEY")
     if not key:
         return None
-    r = net.get("https://www.googleapis.com/pagespeedonline/v5/runPagespeed",
-                params={"url": url, "strategy": "mobile", "key": key}, timeout=90)
-    score = r.json().get("lighthouseResult", {}).get("categories", {}).get("performance", {}).get("score")
-    return int(score * 100) if score is not None else None
+    # The platform key travels in the query string, so a requests error text holds it ("...?key=AIza...").
+    # Never let that text reach the audit facts (shared through the master, shown to customers) or the logs.
+    try:
+        r = net.get("https://www.googleapis.com/pagespeedonline/v5/runPagespeed",
+                    params={"url": url, "strategy": "mobile", "key": key}, timeout=90)
+        score = r.json().get("lighthouseResult", {}).get("categories", {}).get("performance", {}).get("score")
+        return int(score * 100) if score is not None else None
+    except Exception as exc:
+        log.info("pagespeed not available (%s)", type(exc).__name__)
+        return None
 
 
 def guess_website(company, country=None, timeout=8):

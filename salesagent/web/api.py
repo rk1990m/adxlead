@@ -21,7 +21,7 @@ from flask import Blueprint, Response, abort, jsonify, request, session
 from .. import abuse, newsletter, ses, goals, inbound, account_data, accounts, bookcal, mailer, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from .. import words as _words
-from ..config import env
+from ..config import account_env, env
 from ..schedule import iso
 
 log = logging.getLogger(__name__)
@@ -79,6 +79,14 @@ def _account_status():
         return "active"
     row = _app().platform_conn().execute("SELECT status FROM accounts WHERE id=?", (int(session.get("account_id") or 0),)).fetchone()
     return row["status"] if row else "banned"
+
+
+def _customer_paused():
+    """A refusal (response) when the owner paused every customer account ("Pause all customer accounts"), else None.
+    Cron already skips them (db.accounts_to_run); the run buttons must not start the same work by hand."""
+    if int(session.get("account_id") or 1) == 1 or not abuse.platform_paused(_app().platform_conn()):
+        return None
+    return jsonify(error="paused", message="Searching and sending are paused for a short while. Replies still come in."), 403
 
 
 ALWAYS_OPEN = {"api.me", "api.api_logout", "api.settings_password", "api.settings_get"}
@@ -166,6 +174,9 @@ def start_job(kind, label, fn):
         for j in _jobs.values():
             if j["kind"] == kind and j["status"] == "running" and j.get("account") == _app().current_account():
                 return None
+        cutoff = iso(now() - timedelta(days=1))      # finished jobs are kept a day, so the dict can't grow forever
+        for k in [k for k, j in _jobs.items() if j["finished_at"] and j["finished_at"] < cutoff]:
+            _jobs.pop(k, None)
         jid = uuid.uuid4().hex[:10]
         job = {"id": jid, "kind": kind, "label": label, "status": "running", "progress": "", "account": _app().current_account(),
                "started_at": iso(now()), "finished_at": None, "result": None, "error": None}
@@ -183,8 +194,8 @@ def start_job(kind, label, fn):
         except Exception as exc:  # shown in the app; also logged as an event
             job["status"] = "failed"
             job["error"] = str(exc)[:300]
-            try:
-                db.log_event(db.connect(_app().app.config.get("DB_PATH")), None, "job_failed", f"{label}: {exc}")
+            try:   # into the account's own database (it was always the platform's, so a customer's failure showed the owner)
+                _app().run_as(account, lambda: db.log_event(_app().conn(), None, "job_failed", f"{label}: {exc}"[:500]))
             except Exception:
                 pass
         finally:
@@ -965,6 +976,9 @@ def leads_bulk():
 @api_login_required
 def hunter_run():
     data = body()
+    stop = _customer_paused()
+    if stop:
+        return stop
     sources = [s for s in data.get("sources", []) if s in ("maps", "job_boards", "hiring", "funding", "agency_reviews")]
     if not sources:
         return jsonify(error="no_sources", message="Pick at least one source."), 400
@@ -972,6 +986,16 @@ def hunter_run():
     if cid is False:
         return jsonify(error="bad_campaign", message="That campaign doesn't exist."), 400
     camp = campaigns.get(conn(), cid or campaigns.default_id(conn()))
+    # the plan applies here exactly as on the campaign's Find leads button: the trial never searches (it gets
+    # directory leads there), an expired plan finds nothing, and one press adds at most find_cap leads
+    acct = (camp["account_id"] if camp else None) or db.account_id_of(conn())
+    rules_ = plans.rules(conn(), acct, cfg())
+    if rules_.get("search") is False:
+        return jsonify(error="not_in_plan", message="On the trial, use Find leads on your campaign: it brings leads from "
+                       "AdxLead's database."), 402
+    cap = plans.find_cap(conn(), acct, cfg())
+    if cap <= 0:
+        return jsonify(error="plan", message="Your plan has no new leads left right now."), 402
     conf = campaigns.merged(cfg(), camp) if camp else cfg()
     for key in ("maps", "job_boards"):
         conf["hunter"].setdefault(key, {})
@@ -989,7 +1013,7 @@ def hunter_run():
     def work(progress):
         c = conn()
         progress("Searching " + ", ".join(sources))
-        added = hunter._run_one(c, conf, sources, camp["id"] if camp else None)
+        added = hunter._run_one(c, conf, sources, camp["id"] if camp else None, budget={"left": cap})
         out = {"new_leads": added}
         if auto and added:
             progress(f"Auditing {added} new leads")
@@ -1277,6 +1301,9 @@ def autopilot():
 @api_login_required
 def run_now(what):
     from .. import cli
+    stop = _customer_paused()
+    if stop:
+        return stop
     path = _app().app.config.get("DB_PATH")
     if what == "work":
         job = start_job("work", "Check inbox + send due emails", lambda p: cli.work(conn(), cfg()))
@@ -1608,6 +1635,16 @@ def _clean_payment(data, old):
     return out
 
 
+def _payment_changed(data, old):
+    """True when this payment body would change anything saved (a new or cleared secret, provider, link, bank text)."""
+    data = data if isinstance(data, dict) else {}
+    secrets_ = ("razorpay_key_secret", "stripe_secret", "razorpay_webhook_secret", "stripe_webhook_secret")
+    if any(str(data.get(k) or "").strip() or data.get(f"clear_{k}") for k in secrets_):
+        return True
+    return any(str(data.get(k) or "").strip() != str(old.get(k) or "").strip()
+               for k in ("provider", "link_url", "instructions", "razorpay_key_id"))
+
+
 def _unreadable(v):
     try:
         crypto.decrypt(v)
@@ -1725,6 +1762,9 @@ def _save_campaign(camp, data):
     mode = data.get("mode", camp["mode"] if camp else "manual")
     if pricing_ not in campaigns.PRICING or mode not in campaigns.MODES:
         raise ValueError("Unknown pricing or mode.")
+    if pricing_ == "cloudesk" and db.is_tenant(c):
+        # the Cloudesk Work price engine and wording are the platform owner's offer, never a customer's
+        raise ValueError("The Cloudesk Work price list is only for the Cloudesk Work campaign.")
     if pricing_ == "cloudesk" and not (camp and (camp["is_default"] or camp["pricing"] == "cloudesk")):
         raise ValueError("The Cloudesk Work price list is only for the Cloudesk Work campaign.")
     currency = str(data.get("currency", camp["currency"] if camp else "USD")).upper()
@@ -1734,6 +1774,10 @@ def _save_campaign(camp, data):
     plist = json.dumps(pricing.clean_price_list(data["price_list"])) if "price_list" in data else (camp["price_list"] if camp else "[]")
     if pricing_ == "list" and not json.loads(plist):
         raise ValueError("Add at least one item to the price list, or choose no price list.")
+    if "payment" in data and user_role() != "owner" and _payment_changed(data["payment"], campaigns.payment(camp) if camp else {}):
+        # how clients pay (keys, payment link, bank details) is the account owner's call: a member must not
+        # be able to send clients' money to their own account
+        raise PermissionError("Only the account owner can change how clients pay.")
     pay = json.dumps(_clean_payment(data["payment"], campaigns.payment(camp) if camp else {})) if "payment" in data else (camp["payment"] if camp else "{}")
     if "mailbox_ids" in data:
         ids = [int(i) for i in data["mailbox_ids"] or []]
@@ -1775,6 +1819,10 @@ def campaign_create():
         camp = _save_campaign(None, body())
     except (ValueError, TypeError) as exc:
         return jsonify(error="bad_request", message=str(exc)), 400
+    except PermissionError as exc:
+        return jsonify(error="forbidden", message=str(exc)), 403
+    except plans.LimitReached as exc:            # a new business profile over the plan (was a 500)
+        return jsonify(error="plan_limit", message=str(exc)), 402
     return jsonify(campaign=_campaign_out(camp, True)), 201
 
 
@@ -1786,6 +1834,10 @@ def campaign_update(cid):
         camp = _save_campaign(camp, body())
     except (ValueError, TypeError) as exc:
         return jsonify(error="bad_request", message=str(exc)), 400
+    except PermissionError as exc:
+        return jsonify(error="forbidden", message=str(exc)), 403
+    except plans.LimitReached as exc:
+        return jsonify(error="plan_limit", message=str(exc)), 402
     return jsonify(campaign=_campaign_out(camp, True))
 
 
@@ -1852,6 +1904,9 @@ def campaign_find(cid):
     leads were added, then check their websites and qualify them. Runs in the background."""
     c = conn()
     camp = campaigns.get(c, cid) or abort(404)
+    stop = _customer_paused()
+    if stop:
+        return stop
     if camp["status"] == "stopped":
         return jsonify(error="stopped", message="This campaign is stopped. Start it again to find leads."), 409
     acct = camp["account_id"] or 1
@@ -2387,6 +2442,7 @@ def campaign_inbound_sheet_preview(cid):
     data = body()
     try:
         sid = sheets.sheet_id(data.get("sheet"))
+        sheets.check_owner(conn(), sid)      # another account's sheet is never read for this one
         heads, rows = sheets.headers(sid, data.get("tab") or "")
     except sheets.SheetError as exc:
         return jsonify(error="sheet", message=str(exc)), 400
@@ -2403,17 +2459,23 @@ def campaign_inbound_sheet_save(cid):
     if not data.get("sheet"):
         c.execute("UPDATE inbound_sources SET sheet_id=NULL, sheet_tab=NULL, sheet_map=NULL, sheet_row=NULL WHERE id=?", (src["id"],))
         c.commit()
+        sheets.release(c, src["sheet_id"])
         return jsonify(ok=True, sheet=None)
     try:
         sid = sheets.sheet_id(data.get("sheet"))
         mapping = sheets.clean_mapping(data.get("mapping"))
+        sheets.check_owner(c, sid)
         heads, rows = sheets.headers(sid, data.get("tab") or "")
+        sheets.claim(c, sid)                 # one sheet, one account (platform sheet_owners)
     except sheets.SheetError as exc:
         return jsonify(error="sheet", message=str(exc)), 400
+    old_sid = src["sheet_id"]
     start = 1 if data.get("import_existing") else 1 + rows
     c.execute("UPDATE inbound_sources SET sheet_id=?, sheet_tab=?, sheet_map=?, sheet_row=? WHERE id=?",
               (sid, str(data.get("tab") or "")[:100], json.dumps(mapping), start, src["id"]))
     c.commit()
+    if old_sid and old_sid != sid:
+        sheets.release(c, old_sid)
     return jsonify(ok=True, sheet={"id": sid, "headers": heads, "mapping": mapping, "rows_read": start})
 
 
@@ -2617,18 +2679,22 @@ def public_waitlist():
     if len(hits) >= 5:
         return jsonify(error="rate_limited", message="Too many requests. Try again in an hour."), 429
     _waitlist_hits[ip] = hits + [t]
+    if len(_waitlist_hits) > 1000:          # forget idle IPs so the dict can't grow without limit
+        for k in [k for k, hs in _waitlist_hits.items() if not hs or t - hs[-1] >= 3600]:
+            _waitlist_hits.pop(k, None)
     clip = lambda k, n: str(d.get(k) or "").strip()[:n]
     email = clip("email", 254).lower()
     if not EMAIL_RE.match(email):
         return jsonify(error="bad_email", message="Enter a valid work email."), 400
     plan = clip("plan", 20)
-    c = conn()
+    c = _app().platform_conn()          # platform table: never the signed-in customer's own database
     cur = c.execute("INSERT OR IGNORE INTO waitlist (email, name, company, website, sells, plan, ip, created_at) VALUES (?,?,?,?,?,?,?,?)",
                     (email, clip("name", 100), clip("company", 120), clip("website", 200), clip("sells", 500), plan, ip, iso(now())))
     c.commit()
     if cur.rowcount:
-        notify.owner("New early-access request", f"{clip('name', 100)} <{email}>\nCompany: {clip('company', 120)}\n"
-                     f"Website: {clip('website', 200)}\nPlan: {plan or '-'}\nSells: {clip('sells', 500)}")
+        with account_env(None):         # the platform owner is told, never the signed-in customer's own alert address
+            notify.owner("New early-access request", f"{clip('name', 100)} <{email}>\nCompany: {clip('company', 120)}\n"
+                         f"Website: {clip('website', 200)}\nPlan: {plan or '-'}\nSells: {clip('sells', 500)}")
     return jsonify(ok=True)
 
 
@@ -3358,6 +3424,7 @@ def settings_get():
 
 @bp.put("/settings/keys")
 @api_login_required
+@account_owner_required          # mailbox passwords, payment keys, link domain: an invited member could redirect payments
 def settings_keys():
     data, c, changed = body(), conn(), 0
     allowed = {f[0] for f in _visible_env_fields()}
@@ -3431,6 +3498,9 @@ def settings_password():
 @bp.post("/settings/test/<what>")
 @api_login_required
 def settings_test(what):
+    if what in ("claude", "ai") and not is_admin():
+        # platform AI keys are the owner's: a customer must not read the providers' error texts (or spend calls) here
+        return jsonify(error="forbidden", message="AI is included in your plan; there is nothing to test here."), 403
     ok, msg = _app().run_integration_test(what)
     return jsonify(ok=ok, message=msg), (200 if ok else 400)
 
@@ -3471,7 +3541,9 @@ def bad_request(_e):
 
 # ------------------------------------------------------------------ calls booked on the booking page (booking.py)
 def _cal_base():
-    return (env("APP_URL") or request.host_url).rstrip("/")
+    """Where the calendar feed link points: a configured address only, never the request's Host header (a forged
+    Host would otherwise end up in the link the user pastes into Google Calendar). Same address as sign-up emails."""
+    return _app_url("").rstrip("/")
 
 
 @bp.get("/calendar")

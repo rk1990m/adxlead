@@ -23,7 +23,7 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 | After call | `callprep.py`, `booking.after_calls/set_outcome`, `nudge.py` | Campaign `interest.after_call` {prep, no_show, revive} (default on, any offer). Call Prep Brief in the user's 1-hour reminder + `bookings.prep` (facts from data only, AI adds questions/angle/careful/unknown). No-show: 15 min after a booking-page call the user is asked; lead page `POST /bookings/<id>/outcome` held/no_show; no_show = rebook email, follow-up day 3, nurture day 7. Routes `GET /leads/<id>/call`, `POST /leads/<id>/call/prep`. Emails pass `guard.problems` + quality, off autopilot = escalated. Tests: `tests/test_after_call.py` |
 | Inbound | `inbound.py` | People who contact the user first. Capture link `POST /in/<token>` per campaign (table `inbound_sources`, `public_tokens` kind inbound, Flask public, form or JSON: name/email/company/website/phone/message, honeypot `website_url`, optional `redirect` to the user's own site, 20/IP/hour + 200/link/day, CORS *), on link domains (`/in/` in nginx-links + Caddy). Inbox: `mailboxes.inbound_campaign_id` -> new senders become leads (`closer.process(inbound_campaign=)`, automatic mail skipped). Vendor pitches ignored, known people attached, else lead source `inbound` -> `closer.handle_reply`; first 10 inbound replies per campaign escalated; FITS scored, never dropped. Log `inbound_log`. Routes `GET /campaigns/<id>/inbound`, `POST .../inbound/renew {confirm}`, `POST /mailboxes/<id>/inbound`. Tests `tests/test_inbound.py` |
 | Goals | `goals.py` | Campaign `goal` (sale, quote, appointment, consultation, demo, site_visit, reservation, admission, event, callback, partnership, hiring, donation, repeat; empty = old behaviour): next step in the reply prompt (`goals.prompt_lines`, called by `closer.analyse`), pipeline words (`goals.words_for` unless own words), what won means. Missing setup (`goals.missing`: price list / booking / address / payment link / form link) -> replies only ask + owner note once a day. Callback: honest promise (`callback_promise`, Mon-Sat 9-19 user tz) + alert via `booking._tell_user`. Reservation: `party_and_date` + the campaign's own payment link. Settings `inbound` {reply_mode first10/instant/always, direct_proposal, form_link, address}. Route `GET /goals` |
-| Inbound sources | `inbound.py`, `sheets.py`, `crm.pull_forms` | Adapters to one shape: `from_form` (website snippet: utm_*, _page, _ref, _t; verified only if Origin/Referer = campaign website), `from_json` (Zapier/Make/n8n: platform, ad_name, lead_id, other fields = answers; received), `from_google` (`POST /in/<token>/google`, `google_key` checked against `inbound_sources.google_key` encrypted, is_test dropped, unknown fields ignored; verified), `from_row` (Google Sheet shared with the platform service account GOOGLE_SERVICE_ACCOUNT_JSON, JWT RS256 by hand, only oauth2/sheets.googleapis.com; received), `from_hubspot` (form submissions; verified). Origin `leads.origin` verified/received/uploaded/suspicious (manual add + CSV = uploaded, never inbound). Suspicious (`inbound.suspicious`: disposable, no MX via `mail_check`, fake phone, <3 s, gibberish, 5+/IP-hash/hour) = held (disqualified, no reply) until `POST /inbound/<id>/release` or `/fake`. Duplicates: same platform id ever, same email 10 min. Form answers/UTM/ad name stored (`leads.form_answers/utm/ad_name`) and in the text the reply AI reads. Direct proposal (`inbound.plan`): sensitive words -> owner; campaign price list + one clear match -> sent (switch on) or drafted. `send` cron runs `cli.fast_inbound` (inbound mailboxes, sheets, HubSpot forms) every 3 min. Inbound tab `GET /inbound`, `GET /inbound/report`. Tests `tests/test_inbound_sources.py` |
+| Inbound sources | `inbound.py`, `sheets.py`, `crm.pull_forms` | Adapters to one shape: `from_form` (website snippet: utm_*, _page, _ref, _t; verified only if Origin/Referer = campaign website), `from_json` (Zapier/Make/n8n: platform, ad_name, lead_id, other fields = answers; received), `from_google` (`POST /in/<token>/google`, `google_key` checked against `inbound_sources.google_key` encrypted, is_test dropped, unknown fields ignored; verified), `from_row` (Google Sheet shared with the platform service account GOOGLE_SERVICE_ACCOUNT_JSON, JWT RS256 by hand, only oauth2/sheets.googleapis.com; received; one sheet = one account via platform `sheet_owners` (`sheets.claim/check_owner/release`): another account's sheet id is refused on preview, save and read, freed on disconnect or account close), `from_hubspot` (form submissions; verified). Origin `leads.origin` verified/received/uploaded/suspicious (manual add + CSV = uploaded, never inbound). Suspicious (`inbound.suspicious`: disposable, no MX via `mail_check`, fake phone, <3 s, gibberish, 5+/IP-hash/hour) = held (disqualified, no reply) until `POST /inbound/<id>/release` or `/fake`. Duplicates: same platform id ever, same email 10 min. Form answers/UTM/ad name stored (`leads.form_answers/utm/ad_name`) and in the text the reply AI reads. Direct proposal (`inbound.plan`): sensitive words -> owner; campaign price list + one clear match -> sent (switch on) or drafted. `send` cron runs `cli.fast_inbound` (inbound mailboxes, sheets, HubSpot forms) every 3 min. Inbound tab `GET /inbound`, `GET /inbound/report`. Tests `tests/test_inbound_sources.py` |
 | Calendly | `calendly.py` | Account connects a personal access token (encrypted); campaign `interest.calendar` adxlead/calendly. `work` -> `calendly.sync`: scheduled events (-1/+30 days) whose invitee email is a lead of a Calendly campaign -> `bookings` (source calendly, external_id, reminded_lead_at set: Calendly reminds the invitee) so the brief, owner reminder and no-show flow work; moved/cancelled followed; owner cancel refused (cancel in Calendly). Only api.calendly.com. Routes `/calendly`, `/calendly/connect`, `/calendly/disconnect {confirm}`, `/calendly/sync`. Tests `tests/test_calendly.py` |
 | Call Recap | `booking.recap` | Lead page "Call happened" with notes + next step -> `POST /bookings/<id>/outcome {outcome:held, notes, next_step}`: note saved, recap email via `nudge.py`; a promised date (`booking.DATE_PROMISE`) always waits for approval |
 | CRM | `crm.py` | AdxLead's own CRM by default, or HubSpot / Pipedrive / Zoho CRM (adapters with upsert/deal/note/optout/erase/closed; Pipedrive personal API token, api.pipedrive.com, won/lost = deal status; Zoho Self Client client id + secret + refresh token + data centre, accounts.zoho.<dc> + www.zohoapis.<dc>/crm/v8). HubSpot: Settings > CRM, private app token `pat-...`, encrypted per account, `crm.connect` creates contact fields adxlead_fits/tier/source/opted_out. `db.set_status` -> `crm_queue` (contact from replied on, mapped deal stages `crm_stage_map`, notes from inbound/call brief/recap, opt-out); `work` -> `crm.tick` (drain with 429 backoff, `poll_closed`: deal won/lost in the CRM stops AdxLead, lost_reason crm). Erase -> HubSpot GDPR delete / Pipedrive + Zoho contact delete. Only those CRM hosts. Routes `/crm`, `/crm/connect {provider, token | client_id, client_secret, refresh_token, dc}`, `/crm/hubspot/forms`, `/crm/disconnect {confirm}`, `/crm/stages` GET/PUT. Tests `tests/test_crm.py` |
@@ -52,13 +52,13 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   sidebar item only for admins): AI keys + data keys for every account (SaaS users never add AI keys; cost is in
   the plan), platform status (server IP, last `find`/`work` run from settings `last_run:*`, autopilot), scraper
   speed, accounts with plan and usage, plans.
-- Prices: `pricing='cloudesk'` (Cloudesk Work engine, default campaign only), `list` (campaign's own price list,
+- Prices: `pricing='cloudesk'` (Cloudesk Work engine, the owner's default campaign only - never a customer account's), `list` (campaign's own price list,
   `pricing.list_quote`, import from Excel/CSV or the website), `none` (no proposals, `deals.NoPriceList`).
   Campaigns other than Cloudesk Work never get Cloudesk Work wording (`writer.GENERIC_*`).
 - Payments per campaign (`payments.py`): razorpay | stripe (auto paid-check) | link | manual (owner marks paid) |
   none. Keys via `crypto.encrypt`; only api.razorpay.com / api.stripe.com are called.
   Subscriptions (price-list items billed weekly/monthly/yearly): Stripe = `/pay/<token>` opens a fresh Checkout
-  (each item a line, recurring items = subscription, discount = coupon once); Razorpay = plan + subscription with
+  (reused for 30 minutes, `payment_meta.stripe_open`, so link scanners don't burn the 50-session cap; each item a line, recurring items = subscription, discount = coupon once); Razorpay = plan + subscription with
   one-time items as an add-on; link/manual = `deals.renewals` emails the client before each period. One billing
   interval per subscription (`quote.warning`). Deal extras live in `deals.payment_meta`.
 - Mailboxes (`mailboxes.py`): #1 main = Settings; more are shared by all campaigns. A campaign uses one or more;
@@ -249,8 +249,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   pricing cloudesk) = developers: the audit is a hiring brief (roles + tech stack), score is signal strength +
   reachability (`auditor.score_need`), no website report or website criticism in emails.
 - Plans (`plans.py`, docs/PLANS.md): Starter/Growth/Agency limits on campaigns, mailboxes, business profiles and
-  new leads contacted per month; owner account (id 1, table `accounts`) unlimited. Trial (`plans.TRIAL`, docs/PLANS.md):
-  14 days, master-database leads only (max 100, never the owner's or busy companies), first 30 cold emails AI +
+  new leads contacted per month (queued by the sequencer, and enforced again at send time on emails really sent,
+  `plans.first_emails_left`, so bulk-approved drafts can't go over); owner account (id 1, table `accounts`) unlimited. Trial (`plans.TRIAL`, docs/PLANS.md):
+  14 days, master-database leads only (max 100, never the owner's or busy companies; the Hunter page `POST /hunter/run` obeys
+  the same rules: trial refused, expired refused, `find_cap` per press), first 30 cold emails AI +
   automatic then template + approval, no AI on replies or qualifying, 1 AI draft, 2 proposals, no bulk email,
   nothing new after it ends. Applied through `plans.rules` -> `campaigns.with_plan` (`cfg["_plan"]`).
 - `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,
@@ -258,7 +260,8 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 
 ## Customer accounts (tenancy)
 - Owner = account 1 = the platform database (`data/sales.db`): owner's data plus platform-only tables
-  (`db.PLATFORM_TABLES`: master_*, accounts, users, auth_tokens, public_tokens, signup_log, erased, waitlist).
+  (`db.PLATFORM_TABLES`: master_*, accounts, users, auth_tokens, public_tokens, signup_log, erased, waitlist, sheet_owners...).
+  `POST /public/waitlist` always writes the platform database and alerts the platform owner, even from a signed-in customer.
 - Every other account has its OWN database file `data/accounts/<id>.db` (`db.connect_tenant`), with the platform
   database ATTACHed as `platform`: unqualified master_* names resolve there, everything else is the account's own.
   `db.account_id_of(conn)` / `db.is_tenant(conn)`. Triggers force campaigns/business_profiles.account_id to the account.
@@ -300,11 +303,13 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   Growth 3, Agency 10; waiting invites count). Invite = 7-day one-time link (SHA-256 stored) from the platform mailbox; 10 a
   day per account, no disposable or already-registered addresses, account must be active. `/auth/invite` (info),
   `/auth/accept-invite` (name, password, terms). `api.account_owner_required` (team, billing checkout/cancel, export,
-  close); `/auth/me` returns `role`. Removing a member deletes the login.
+  close, `PUT /settings/keys`); a member's campaign save that changes `payment` (keys, link, bank text: `api._payment_changed`)
+  is 403; `/auth/me` returns `role`. Removing a member deletes the login.
 - Customer data (`account_data.py`, Settings tab "Your data"): `GET /account/export` = ZIP of every table as CSV + account.json,
   never secrets (encrypted values, password/secret/token/key columns, settings table, images), once per 10 min.
   `POST /account/close {confirm, password}`: cancels the subscription, deletes users/invites/tokens, the account database
-  and its local backups, sets the account `closed` (no name/domain, domain can sign up again). `db.connect_tenant` raises
+  and its local backups, frees its Google Sheets and SES domain (`sheet_owners`, `news_domain_owners`), sets the account
+  `closed` (no name/domain, domain can sign up again); its old links and webhooks answer 404 (`app.account_closed`). `db.connect_tenant` raises
   `db.AccountClosed` rather than recreating a closed account's database. Tests: `tests/test_team.py`.
 - Owner two-step sign-in (`twofa.py`, TOTP RFC 6238, Settings > Security for admins, `components/two-step.tsx`, QR drawn in
   the browser): secret encrypted in settings `owner_2fa`, replay guard on the time step, 10 recovery codes (SHA-256 only).
@@ -322,7 +327,8 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   drafts (`tools.spam_check` "bad") stay drafts. After each `work` run `abuse.check_account` pauses an account whose last 7
   days (>= 30 cold emails) bounce > 8% or unsubscribe > 10% (signs everyone out, owner alerted). Admin shows "Sending health"
   per account and a "Pause all customer accounts" switch (`POST /admin/customers-paused`, setting `platform_paused`;
-  `db.accounts_to_run` then returns only [1]). Tests: `tests/test_abuse.py`.
+  `db.accounts_to_run` then returns only [1]; the run buttons `/run/work|find`, `/hunter/run`, `/campaigns/<id>/find` answer
+  403 for customers too, `api._customer_paused`). Tests: `tests/test_abuse.py`.
 - Across accounts a company is protected by `master.blocked` (open conversation 60 days, recent pitch 30 days), not by `sequencer.busy_elsewhere` (per account).
 
 ## Commands

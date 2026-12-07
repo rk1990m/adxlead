@@ -110,6 +110,8 @@ def close(pc, account_id, closed_by, billing_cancel=None):
         pc.execute("DELETE FROM auth_tokens WHERE user_id=?", (uid,))
     pc.execute("DELETE FROM users WHERE account_id=?", (account_id,))
     pc.execute("DELETE FROM invites WHERE account_id=?", (account_id,))
+    pc.execute("DELETE FROM sheet_owners WHERE account_id=?", (account_id,))    # its Google Sheets can be connected again
+    pc.execute("DELETE FROM news_domain_owners WHERE account_id=?", (account_id,))   # and its sending domain verified again
     cols = {c[1] for c in pc.execute("PRAGMA main.table_info(public_tokens)")}
     if "account_id" in cols:
         pc.execute("DELETE FROM public_tokens WHERE account_id=?", (account_id,))

@@ -216,6 +216,20 @@ def init_store():
     g.account_env_token = set_account_env(ss.account_values(conn()))
 
 
+@app.errorhandler(db.AccountClosed)
+def account_closed(exc):
+    """A closed account's links (audit, proposal, booking, inbound, webhooks...) and stale sign-ins: 404, never a 500.
+    A browser still signed in to that account is signed out."""
+    try:
+        if int(session.get("account_id") or 0) == int(exc.args[0] if exc.args else -1):
+            session.clear()
+    except (TypeError, ValueError):
+        pass
+    if request.path.startswith("/api/"):
+        return {"error": "not_found"}, 404
+    return Response("Not found", status=404, mimetype="text/plain")
+
+
 @app.teardown_request
 def end_account_env(_exc=None):
     token = g.pop("account_env_token", None)
@@ -1033,6 +1047,9 @@ def booking_page(token):
                            can_change=row["changes"] < booking.MAX_CHANGES), 200 if not error else 409
 
 
+PAY_REUSE_SECONDS = 30 * 60
+
+
 @app.get("/pay/<token>")
 @as_link_account("proposal")
 def pay_page(token):
@@ -1046,6 +1063,11 @@ def pay_page(token):
     lead = db.get_lead(c, d["lead_id"])
     camp = campaigns.get(c, lead["campaign_id"] or campaigns.default_id(c))
     meta = d["payment_meta"]
+    # Mail link scanners open this address too: reuse the session made in the last 30 minutes (Stripe keeps a
+    # Checkout Session open for at least 30 minutes) instead of making a new one per GET and burning the cap.
+    recent = meta.get("stripe_open") or {}
+    if recent.get("url") and time.time() - float(recent.get("at") or 0) < PAY_REUSE_SECONDS:
+        return redirect(recent["url"], code=303)
     if len(meta.get("stripe_sessions", [])) >= 50:
         return redirect(back + "?pay_error=1")
     try:
@@ -1054,6 +1076,7 @@ def pay_page(token):
         log.warning("Stripe checkout failed for deal %s: %s", d["id"], exc)
         return redirect(back + "?pay_error=1")
     meta["stripe_sessions"] = (meta.get("stripe_sessions") or []) + [sid]
+    meta["stripe_open"] = {"id": sid, "url": url, "at": time.time()}
     if coupon:
         meta["stripe_coupon"] = coupon
     deals.save_meta(c, d["id"], meta)

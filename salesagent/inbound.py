@@ -77,6 +77,14 @@ STOP = {"the", "and", "for", "with", "our", "your", "you", "need", "want", "look
         "services", "monthly", "per", "from", "get", "this", "that", "have", "are", "can", "one", "all"}
 _ip_hits: dict = {}
 _mx_cache: dict = {}
+PRUNE_AT = 1000          # past this many tracked keys, entries older than an hour are dropped (memory stays bounded)
+MX_CACHE_MAX = 5000      # domains come from public form posts: the cache is emptied when it gets this big
+
+
+def _prune(hits, t):
+    if len(hits) > PRUNE_AT:
+        for k in [k for k, hs in hits.items() if not hs or t - hs[-1] >= 3600]:
+            hits.pop(k, None)
 
 
 # ---------------------------------------------------------------- capture links
@@ -129,6 +137,7 @@ def allowed(conn, src, ip, now=None):
     if len(hits) >= PER_IP_HOUR:
         return False
     _ip_hits[(src["token"], ip)] = hits + [t]
+    _prune(_ip_hits, t)
     day = datetime.now(timezone.utc).date().isoformat()
     n = conn.execute("SELECT COUNT(*) FROM inbound_log WHERE campaign_id=? AND channel!='email' AND created_at>=?",
                      (src["campaign_id"], day)).fetchone()[0]
@@ -289,6 +298,8 @@ def _takes_mail(domain):
     except Exception:
         ok = None                                              # outage / timeout: never call a lead fake for that
     if ok is not None:
+        if len(_mx_cache) >= MX_CACHE_MAX:
+            _mx_cache.clear()
         _mx_cache[domain] = ok
     return ok
 

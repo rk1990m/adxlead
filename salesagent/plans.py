@@ -116,6 +116,20 @@ def usage(conn, account_id=None):
             "contacted_per_month": contacted, "business_profiles": profiles}
 
 
+def first_emails_left(conn, account_id=None, cfg=None):
+    """How many more NEW leads may get their first cold email this month (None = no limit). Counted on what was
+    really SENT, so the send pass enforces the plan even when many drafts were queued and then approved at once
+    (usage() counts approved emails too, which is right for queueing but not as the last gate)."""
+    account_id = account_id or db.account_id_of(conn)
+    limit = for_account(conn, account_id, cfg)["limits"].get("contacted_per_month")
+    if limit is UNLIMITED:
+        return None
+    sent = conn.execute("SELECT COUNT(DISTINCT m.lead_id) FROM messages m JOIN leads l ON l.id=m.lead_id "
+                        "JOIN campaigns c ON c.id=l.campaign_id WHERE c.account_id=? AND m.kind='first' AND m.status='sent' "
+                        "AND m.sent_at>=?", (account_id, _month_start())).fetchone()[0]
+    return max(0, limit - sent)
+
+
 def check(conn, what, account_id=None, adding=1, cfg=None):
     """Raise LimitReached if adding `adding` more of `what` goes over the plan."""
     account_id = account_id or db.account_id_of(conn)

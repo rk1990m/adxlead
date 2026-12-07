@@ -144,9 +144,52 @@ def clean_mapping(mapping):
     return clean
 
 
+# ---------------------------------------------------------------- one sheet, one account
+# Every account reads through the same platform service account, so Google would let any account read any sheet
+# shared with it. The first account that connects a sheet owns it (platform table sheet_owners, like
+# news_domain_owners for SES domains); no other account can preview, connect or read it.
+TAKEN = "This sheet is already connected to another AdxLead account. Use a copy of the sheet, or ask us for help."
+
+
+def _owners(conn):
+    return "platform.sheet_owners" if db.is_tenant(conn) else "sheet_owners"
+
+
+def owner_of(conn, sid):
+    row = conn.execute(f"SELECT account_id FROM {_owners(conn)} WHERE sheet_id=?", (sid,)).fetchone()
+    return int(row[0]) if row else None
+
+
+def check_owner(conn, sid):
+    """Raise SheetError when another account owns this sheet."""
+    owner = owner_of(conn, sid)
+    if owner is not None and owner != db.account_id_of(conn):
+        raise SheetError(TAKEN)
+
+
+def claim(conn, sid):
+    """This account owns the sheet from now on (refused if another account got it first)."""
+    me = db.account_id_of(conn)
+    conn.execute(f"INSERT OR IGNORE INTO {_owners(conn)} (sheet_id, account_id, created_at) VALUES (?,?,?)", (sid, me, db.now()))
+    conn.commit()
+    check_owner(conn, sid)
+
+
+def release(conn, sid):
+    """Free the sheet when none of this account's campaigns reads it any more."""
+    if sid and not conn.execute("SELECT 1 FROM inbound_sources WHERE sheet_id=?", (sid,)).fetchone():
+        conn.execute(f"DELETE FROM {_owners(conn)} WHERE sheet_id=? AND account_id=?", (sid, db.account_id_of(conn)))
+        conn.commit()
+
+
 def read_new(conn, cfg, src, http=None):
     """New rows of one campaign's sheet -> inbound leads. Returns how many rows were handled."""
     from . import inbound
+    try:
+        claim(conn, src["sheet_id"])        # sheets connected before owners were kept are claimed on first read
+    except SheetError as exc:
+        db.set_setting(conn, f"sheet_error:{src['campaign_id']}", str(exc)[:300])
+        return 0
     try:
         vals = values(src["sheet_id"], src["sheet_tab"] or "", http)
     except SheetError as exc:

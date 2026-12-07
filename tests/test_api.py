@@ -190,7 +190,7 @@ def test_csv_import_with_duplicates(a):
 def test_hunter_run_job(a, monkeypatch):
     from salesagent import hunter as h
     seen = {}
-    monkeypatch.setattr(h, "_run_one", lambda c, conf, only, cid: seen.update(only=only, niches=conf["hunter"]["maps"]["niches"], cid=cid) or 0)
+    monkeypatch.setattr(h, "_run_one", lambda c, conf, only, cid, budget=None: seen.update(only=only, niches=conf["hunter"]["maps"]["niches"], cid=cid) or 0)
     r = a.post("/hunter/run", {"sources": ["maps"], "niches": ["gym"], "cities": ["Leeds, UK"]})
     assert r.status_code == 202
     job = wait_job(a, r.get_json()["job"]["id"])

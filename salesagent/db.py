@@ -186,6 +186,11 @@ CREATE TABLE IF NOT EXISTS news_domain_owners (  -- platform: one sending domain
     account_id INTEGER NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sheet_owners (  -- platform: one Google Sheet belongs to one account (sheets.py)
+    sheet_id TEXT PRIMARY KEY,
+    account_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS news_events (    -- platform: each SNS message handled once (webhooks_ses.py)
     message_id TEXT PRIMARY KEY,
     account_id INTEGER, kind TEXT,
@@ -544,7 +549,7 @@ def connect(path=None):
 PLATFORM_TABLES = {"master_companies", "master_keywords", "master_sources", "master_emails", "master_audits",
                    "master_searches", "master_signals", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log",
                    "saas_events", "invites", "support_messages", "telegram_links", "telegram_chats",
-                   "news_domain_owners", "news_events"}
+                   "news_domain_owners", "news_events", "sheet_owners"}
 
 
 def tenant_schema():

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 
-from . import brand, campaigns, db, mailboxes, mailsafety, master, net, notify, optout
+from . import brand, campaigns, db, mailboxes, mailsafety, master, net, notify, optout, plans
 from .config import customer_scope, env
 from .schedule import in_window, iso, lead_tz, next_send_time, parse
 
@@ -228,6 +228,7 @@ def _send_pass(conn, cfg, now, sender, sleep, only_id=None):
     rooms = {}
     legacy = {"room": None, "used": 0}
     logos = {}
+    firsts = {"left": False}         # new leads this account may still contact this month (False = not read yet)
 
     def room(mb):
         if mb["id"] not in rooms:
@@ -262,6 +263,11 @@ def _send_pass(conn, cfg, now, sender, sleep, only_id=None):
         cold = m["kind"] in WINDOWED
         if cold and (lead_cfg.get("_plan") or {}).get("expired"):
             continue          # trial over: queued cold emails wait; replies and proposals still go
+        if m["kind"] == "first":
+            if firsts["left"] is False:
+                firsts["left"] = plans.first_emails_left(conn, db.account_of(conn, lead), cfg)
+            if firsts["left"] is not None and firsts["left"] <= 0:
+                continue      # the plan's new leads for this month are used up: the email waits for next month
         if cold:
             if camp is not None and camp["status"] != "active":
                 continue  # paused, stopped or not started: cold emails wait, replies and proposals still go
@@ -326,6 +332,8 @@ def _send_pass(conn, cfg, now, sender, sleep, only_id=None):
         conn.commit()
         master.email_event(conn, m["to_email"], "delivered")
         if m["kind"] == "first":
+            if firsts["left"] not in (False, None):
+                firsts["left"] -= 1
             master.signal(conn, m["to_email"], "pitched", master.offer_category(lead_cfg), lead["company_id"])
         db.log_event(conn, m["lead_id"], f"sent:{m['kind']}", m["subject"])
         n += 1

@@ -44,7 +44,7 @@ def ask(email, http_get=None):
         r = http_get(ZEROBOUNCE, params={"api_key": env("ZEROBOUNCE_API_KEY"), "email": email}, timeout=30)
         return ZB_MAP.get(str((r.json() or {}).get("status") or "").lower(), "unknown")
     except Exception as exc:
-        log.warning("verify: %s check failed: %s", p, str(exc)[:120])
+        log.warning("verify: %s check failed (%s)", p, type(exc).__name__)   # error text can hold the key from the URL
         return "unknown"
 
 
