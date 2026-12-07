@@ -96,8 +96,8 @@ CONFIG_FIELDS = [
     ("offer.sender_title", "Your title", "e.g. Founder, Cloudesk Work", "text"),
     ("offer.booking_link", "Calendly link", "Interested leads get this link to book a call", "text"),
     ("offer.postal_address", "Postal address", "Required at the bottom of every cold email", "text"),
-    ("offer.brand_link", "Link your business name to", "Your business name becomes a link to this page in every email, "
-     "e.g. https://www.yourbusiness.com (must start with https://)", "text"),
+    ("offer.brand_link", "Link your business name to", "Your business name becomes a link in every email. Empty: your main website. "
+     "Fill it only for another page, e.g. https://www.yourbusiness.com (starts with https://)", "text"),
     ("offer.call_to_action", "Call to action", "Last line of the first email", "text"),
     ("offer.banned_phrases", "Banned phrases (private)", "One per line. The agents never write these. Stored only here, never on GitHub.", "lines"),
     ("autopilot", "Autopilot", "On = emails go out automatically. Off = every email waits for your approval.", "bool"),

@@ -127,7 +127,10 @@ def test_business_name_links_to_its_site_in_every_email(monkeypatch, conn, cfg):
     brand_pair = mailer.brand_link({"company": "Cloudesk Work", "brand_link": "https://www.cloudesk.work"})
     assert brand_pair == ("Cloudesk Work", "https://www.cloudesk.work")
     assert mailer.brand_link({"company": "Cloudesk Work", "brand_link": "javascript:alert(1)"}) is None
-    assert mailer.brand_link({"company": "Cloudesk Work", "brand_link": "http://cloudesk.work"}) is None
+    assert mailer.brand_link({"company": "Cloudesk Work", "brand_link": "ftp://cloudesk.work"}) is None
+    assert mailer.brand_link({"company": "Rank Studio", "website": "rankstudio.example/"}) == ("Rank Studio", "https://rankstudio.example")
+    assert mailer.brand_link({"company": "Rank Studio", "website": "http://rankstudio.example"}) == ("Rank Studio", "https://rankstudio.example")
+    assert mailer.brand_link({"company": "Rank Studio"}) is None
     mailer.send("a@b.example", "Hi", "Hi Sam,\nRohit from Cloudesk Work <here>.\n--\nCloudesk Work", brand=brand_pair)
     msg = email.message_from_bytes(sent["msg"].as_bytes())
     plain = next(p for p in msg.walk() if p.get_content_type() == "text/plain").get_payload(decode=True).decode()

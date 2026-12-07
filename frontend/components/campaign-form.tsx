@@ -374,7 +374,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
               </div>
             </Row>
             <Row label="Postal address" htmlFor="c-addr" hint="Required at the bottom of every cold email."><Input id="c-addr" value={f.postal_address} onChange={set("postal_address")} placeholder={main.postal_address ? `From Settings: ${main.postal_address}` : ""} /></Row>
-            <Row label="Link your business name to" htmlFor="c-brand" hint="Your business name becomes a link to this page in every email. Starts with https://."><Input id="c-brand" value={f.brand_link} onChange={set("brand_link")} placeholder={main.brand_link ? `From Settings: ${main.brand_link}` : "https://www.yourbusiness.com"} /></Row>
+            <Row label="Link your business name to" htmlFor="c-brand" hint="Your business name becomes a link in every email. Empty: this campaign's website. Starts with https://."><Input id="c-brand" value={f.brand_link} onChange={set("brand_link")} placeholder={main.brand_link ? `From Settings: ${main.brand_link}` : "https://www.yourbusiness.com"} /></Row>
             <Row label="Extra banned phrases" htmlFor="c-ban" hint="One per line, added to the ones in Settings."><Textarea id="c-ban" value={f.banned_phrases} onChange={set("banned_phrases")} className="min-h-14" /></Row>
           </More>
         </Panel>}

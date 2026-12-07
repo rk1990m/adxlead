@@ -35,9 +35,14 @@ _URL = re.compile(r"https?://[^\s<>\"')]+")
 
 
 def brand_link(offer):
-    """(business name, https link) when Settings > Your business has "Link your business name to", else None."""
+    """(business name, https link): Settings / campaign "Link your business name to", else the business's main website."""
     offer = offer or {}
     name, url = (offer.get("company") or "").strip(), (offer.get("brand_link") or "").strip()
+    if not url:                          # by default the business's own main website (campaign / Settings "website")
+        site = (offer.get("website") or "").strip()
+        if site and "://" not in site:
+            site = "https://" + site
+        url = re.sub(r"^http://", "https://", site).rstrip("/")
     if len(name) < 3 or not re.match(r"^https://[A-Za-z0-9.-]+\.[A-Za-z]{2,}(/[^\s<>\"']*)?$", url):
         return None
     return name, url
