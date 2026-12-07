@@ -14,6 +14,7 @@ import { EmailCard } from "@/components/shared";
 import { HealthRing, IssueBreakdown, ReportActions, health } from "@/components/audit";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { useAuth } from "@/components/providers";
+import { LostReasonDialog } from "@/components/lost-reason";
 
 type Detail = { lead: Lead; report_url: string | null; audit: Audit | null; messages: Message[]; events: EventRow[]; deals: DealRow[];
   notes: { id: number; body: string; created_at: string }[] };
@@ -40,6 +41,9 @@ function LeadView() {
     onError: toast.error,
   });
   const status = useMutation({ mutationFn: (s: string) => api.patch(`/leads/${id}`, { status: s }), onSuccess: () => { refresh(); toast.success("Status updated."); }, onError: toast.error });
+  const [losing, setLosing] = useState(false);
+  const lose = useMutation({ mutationFn: (reason: string) => api.patch(`/leads/${id}`, { status: "lost", lost_reason: reason }),
+    onSuccess: () => { setLosing(false); refresh(); toast.success("Marked lost."); }, onError: toast.error });
   const { data: meta } = useMeta();
   const move = useMutation({ mutationFn: (cid: string) => api.patch(`/leads/${id}`, { campaign_id: Number(cid) }), onSuccess: () => { refresh(); toast.success("Moved to the other campaign."); }, onError: toast.error });
   const del = useMutation({ mutationFn: () => api.del(`/leads/${id}`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["leads"] }); toast.success("Lead deleted."); router.push("/leads"); }, onError: toast.error });
@@ -86,12 +90,14 @@ function LeadView() {
             const s = e.target.value;
             if (!s) return;
             if (s === "ready" && !(await confirm({ title: "Mark as qualified?", body: "Email 1 will be scheduled for this lead on the next run.", confirm: "Mark qualified" }))) return;
+            if (s === "lost") { setLosing(true); return; }
             status.mutate(s);
           }}>
             <option value="">Move to…</option>
             {["ready", "interested", "meeting_booked", "won", "nurture", "lost", "disqualified", "unsubscribed"].filter((s) => s !== lead.status)
               .map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
           </Select>
+          <LostReasonDialog company={lead.company} open={losing} onClose={() => setLosing(false)} busy={lose.isPending} onPick={(r) => lose.mutate(r)} />
           {lead.email && bulkQ.data?.ready && inbound.length > 0 && !["unsubscribed", "bounced"].includes(lead.status) &&
             <Button loading={toBulk.isPending} onClick={async () => {
               const svc = bulkQ.data?.provider === "brevo" ? "Brevo" : "Mailchimp";
@@ -366,8 +372,13 @@ function CallCard({ leadId }: { leadId: number }) {
   const q = useQuery({ queryKey: key, queryFn: () => api.get<CallInfo>(`/leads/${leadId}/call`) });
   const inv = () => { qc.invalidateQueries({ queryKey: key }); qc.invalidateQueries({ queryKey: ["lead", String(leadId)] }); };
   const prep = useMutation({ mutationFn: () => api.post(`/leads/${leadId}/call/prep`), onSuccess: () => { inv(); toast.success("Call brief ready."); }, onError: toast.error });
-  const mark = useMutation({ mutationFn: (outcome: string) => api.post(`/bookings/${q.data?.call?.id}/outcome`, { outcome }),
-    onSuccess: (_r, outcome) => { inv(); toast.success(outcome === "no_show" ? "Marked. A friendly email to pick a new time is on its way (or waiting for your approval)." : "Marked as held."); },
+  const [held, setHeld] = useState(false);
+  const [notes, setNotes] = useState("");
+  const [next, setNext] = useState("");
+  const mark = useMutation({ mutationFn: (outcome: string) => api.post(`/bookings/${q.data?.call?.id}/outcome`, outcome === "held" ? { outcome, notes, next_step: next } : { outcome }),
+    onSuccess: (_r, outcome) => { inv(); setHeld(false);
+      toast.success(outcome === "no_show" ? "Marked. A friendly email to pick a new time is on its way (or waiting for your approval)."
+        : notes.trim() ? "Saved. The recap email is drafted - check it in Today if it waits for you." : "Marked as held."); },
     onError: toast.error });
   if (q.isLoading) return <Panel title="Call" className="lg:col-span-3"><SkeletonRows rows={2} /></Panel>;
   if (q.error) return <Panel title="Call" className="lg:col-span-3"><ErrorState error={q.error} retry={() => q.refetch()} /></Panel>;
@@ -380,10 +391,19 @@ function CallCard({ leadId }: { leadId: number }) {
       <p className="text-[13.5px]">{dateTime(call.start_at)}{outcome && <span className="ml-2"><Badge>{outcome}</Badge></span>}</p>
       {call.can_mark && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" variant="primary" loading={mark.isPending && mark.variables === "held"} onClick={() => mark.mutate("held")}>Call happened</Button>
+          <Button size="sm" variant="primary" onClick={() => setHeld(true)}>Call happened</Button>
           <Button size="sm" loading={mark.isPending && mark.variables === "no_show"} onClick={() => mark.mutate("no_show")}>They didn&apos;t show</Button>
         </div>
       )}
+      <Dialog open={held} onClose={() => setHeld(false)} title="How did the call go?"
+        footer={<><Button onClick={() => setHeld(false)}>Cancel</Button><Button variant="primary" loading={mark.isPending} onClick={() => mark.mutate("held")}>{notes.trim() ? "Save and draft recap" : "Mark as held"}</Button></>}>
+        <Field label="Call notes (optional)" htmlFor="call-notes" hint="One point per line. With notes, AdxLead drafts a short recap email to them.">
+          <Textarea id="call-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={"2 React developers\nstart in January\nCFO approves the budget"} />
+        </Field>
+        <Field label="Next step" htmlFor="call-next" hint="A date in it means the recap waits for your OK.">
+          <Input id="call-next" value={next} onChange={(e) => setNext(e.target.value)} placeholder="I'll send the proposal by Thursday" />
+        </Field>
+      </Dialog>
       {q.data?.prep ? (
         <div className="mt-3">
           <p className="text-[12px] text-muted">Call brief, made {dateTime(q.data.prep.made_at)}</p>

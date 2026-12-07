@@ -3,6 +3,7 @@ import { CampaignFilter } from "@/components/campaign-select";
 import { useCampaignFilter } from "@/lib/hooks";
 import Link from "next/link";
 import { useState } from "react";
+import { LostReasonDialog } from "@/components/lost-reason";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
 import type { DragEndEvent } from "@dnd-kit/core";
@@ -24,6 +25,7 @@ export default function PipelinePage() {
   const [q, setQ] = useState("");
   const [source, setSource] = useState("");
   const [active, setActive] = useState<Card | null>(null);
+  const [losing, setLosing] = useState<Card | null>(null);
   const [mobileStage, setMobileStage] = useState("interested");
   const dq = useDebounced(q);
   const [campaign] = useCampaignFilter();
@@ -32,7 +34,7 @@ export default function PipelinePage() {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
 
   const move = useMutation({
-    mutationFn: (v: { lead_id: number; stage: string }) => api.post("/pipeline/move", v),
+    mutationFn: (v: { lead_id: number; stage: string; lost_reason?: string }) => api.post("/pipeline/move", v),
     onMutate: async (v) => {
       await qc.cancelQueries({ queryKey: key });
       const prev = qc.getQueryData<{ columns: Column[] }>(key);
@@ -58,6 +60,7 @@ export default function PipelinePage() {
     }
     if (stage === "qualified" && !(await confirm({ title: `Mark ${card.company} as qualified?`, body: "Email 1 will be scheduled on the next run.", confirm: "Mark qualified" }))) return;
     if (stage === "won" && !(await confirm({ title: `Mark ${card.company} as won?`, body: "Scheduled emails to this lead stop.", confirm: "Mark won" }))) return;
+    if (stage === "lost") { setLosing(card); return; }
     move.mutate({ lead_id: card.id, stage });
   }
 
@@ -72,6 +75,8 @@ export default function PipelinePage() {
 
   return (
     <>
+      <LostReasonDialog company={losing?.company || ""} open={!!losing} onClose={() => setLosing(null)} busy={move.isPending}
+        onPick={(r) => { if (losing) move.mutate({ lead_id: losing.id, stage: "lost", lost_reason: r }, { onSuccess: () => setLosing(null) }); }} />
       <PageHeader title="Sales Pipeline" description="Drag a lead to another stage to update it. Stages the agent manages itself (like Contacted) can't be dropped into."
         actions={<div className="flex w-full flex-wrap gap-2 sm:w-auto">
           <CampaignFilter />

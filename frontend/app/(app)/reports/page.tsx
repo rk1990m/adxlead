@@ -5,7 +5,7 @@ import { Download } from "lucide-react";
 import { api } from "@/lib/api";
 import { CATEGORY_LABEL, SOURCE_LABEL, money, number, pct } from "@/lib/format";
 import { EmailChart, LeadsChart, RevenueChart, type SeriesPoint } from "@/components/charts";
-import { Button, EmptyState, ErrorState, PageHeader, Panel, Select, Skeleton } from "@/components/ui";
+import { Button, EmptyState, ErrorState, PageHeader, Panel, Select, Skeleton, SkeletonRows } from "@/components/ui";
 
 type SourceRow = { source: string; found: number; contacted: number; replied: number; interested: number; won: number };
 type Reports = {
@@ -115,11 +115,39 @@ export default function ReportsPage() {
             </Panel>
           </div>
 
+          <WinLoss days={days} />
+
           <Panel title="Daily summary (what the owner email says)">
             <pre className="whitespace-pre-wrap font-[inherit] text-[13px] leading-relaxed text-muted">{data.daily_summary}</pre>
           </Panel>
         </div>
       )}
     </>
+  );
+}
+
+
+type WinLossData = { days: number; won: number; lost: number; win_rate: number | null; reasons: { id: string; label: string; count: number }[] };
+
+/** Won vs lost and why (reasons picked when a lead is moved to Lost, or set by AdxLead). */
+function WinLoss({ days }: { days: number }) {
+  const q = useQuery({ queryKey: ["win-loss", days], queryFn: () => api.get<WinLossData>(`/reports/win-loss?days=${days}`) });
+  const d = q.data;
+  return (
+    <Panel title="Won and lost" action={d && d.win_rate != null ? <span className="num text-[13px] font-semibold">{d.win_rate}% won</span> : undefined}>
+      {q.error ? <ErrorState error={q.error} retry={q.refetch} /> : !d ? <SkeletonRows rows={3} /> : !(d.won + d.lost) ? (
+        <EmptyState title="No closed deals yet" body="When leads are won or lost, the reasons show up here." />
+      ) : (
+        <div className="space-y-3 text-[13px]">
+          <p>{d.won} won, {d.lost} lost in the last {d.days} days.</p>
+          {d.reasons.length > 0 && <ul className="space-y-1.5">{d.reasons.map((r) => (
+            <li key={r.id} className="flex items-center gap-3">
+              <span className="w-40 shrink-0">{r.label}</span>
+              <span className="h-2 rounded bg-pine" style={{ width: `${Math.max(4, Math.round(100 * r.count / Math.max(1, d.lost)))}%`, maxWidth: "60%" }} />
+              <span className="num text-muted">{r.count}</span>
+            </li>))}</ul>}
+        </div>
+      )}
+    </Panel>
   );
 }

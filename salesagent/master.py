@@ -94,6 +94,11 @@ def _erase_in(conn, email):
         bulk.remove(conn, email, erase=True)
     except Exception:
         pass
+    try:      # and from that account's own CRM (HubSpot GDPR delete)
+        from . import crm
+        crm.erase(conn, email)
+    except Exception:
+        pass
     conn.execute("DELETE FROM bulk_contacts WHERE email=?", (email,))
     n = 0
     for lead in conn.execute("SELECT * FROM leads WHERE lower(email)=?", (email,)).fetchall():

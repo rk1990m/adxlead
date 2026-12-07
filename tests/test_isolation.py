@@ -233,3 +233,37 @@ def test_call_brief_and_outcome_stay_in_their_account(world, client, monkeypatch
     assert client.post(f"/api/v1/leads/{olead}/call/prep", headers=h).status_code == 404
     assert client.post(f"/api/v1/bookings/{row['id']}/outcome", json={"outcome": "no_show"}, headers=h).status_code == 404
     assert owner.execute("SELECT outcome FROM bookings WHERE id=?", (row["id"],)).fetchone()[0] is None
+
+
+def test_inbound_crm_radar_and_win_loss_stay_in_their_account(world, client, monkeypatch):  # noqa: F811
+    from salesagent import inbound, mailer, notify
+    monkeypatch.setattr(notify, "owner", lambda *a, **k: True)
+    monkeypatch.setattr(mailer, "send", lambda *a, **k: "<m@x>")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://link.owner.example")
+    inbound._ip_hits.clear()
+    owner = webapp.conn()
+    ocid = campaigns.default_id(owner)
+    otoken = inbound.source_for(owner, ocid)["token"]
+    tc = world["tc"]
+    tcid = campaigns.default_id(tc)
+    ttoken = inbound.source_for(tc, tcid)["token"]
+    pc = webapp.platform_conn()
+    assert pc.execute("SELECT account_id FROM public_tokens WHERE token=? AND kind='inbound'", (ttoken,)).fetchone()[0] == 2
+    client.post("/api/v1/auth/logout")
+    assert client.post(f"/in/{ttoken}", json={"name": "Sara Lee", "email": "sara@pixelagency.example", "message": "Need a dev"}).status_code == 200
+    assert tc.execute("SELECT 1 FROM leads WHERE email='sara@pixelagency.example'").fetchone()        # landed in account 2
+    assert not owner.execute("SELECT 1 FROM leads WHERE email='sara@pixelagency.example'").fetchone()
+    h = sign_in_as(client, 2)
+    other = max(ocid, tcid) + 50
+    assert client.get(f"/api/v1/campaigns/{other}/inbound").status_code == 404
+    assert client.post(f"/api/v1/campaigns/{other}/inbound/renew", json={"confirm": True}, headers=h).status_code == 404
+    assert client.post("/api/v1/mailboxes/999/inbound", json={"campaign_id": tcid}, headers=h).status_code == 404
+    assert client.get(f"/api/v1/campaigns/{tcid}/inbound").get_json()["needs_domain"] is True   # never the owner's domain
+    ss.set_env_value(tc, "PUBLIC_BASE_URL", "https://link.customer.example")
+    tc.commit()
+    assert client.get(f"/api/v1/campaigns/{tcid}/inbound").get_json()["url"] == f"https://link.customer.example/in/{ttoken}"
+    assert otoken not in str(client.get(f"/api/v1/campaigns/{tcid}/inbound").get_json())
+    assert client.get("/api/v1/crm").get_json()["connected"] is False                  # owner's CRM never shows
+    assert all(i["company"] != "Owner Secret Co" for i in client.get("/api/v1/radar").get_json()["items"])
+    db.set_status(owner, world["owner_lead"], "lost")
+    assert client.get("/api/v1/reports/win-loss").get_json()["lost"] == 0

@@ -75,6 +75,8 @@ ENV_FIELDS = [
     ("TELEGRAM_BOT_TOKEN", "Bot token", "From @BotFather in Telegram: /newbot, then copy the token. Users connect their own Telegram in Settings, Integrations and get only their booking notifications.", True, "Telegram bot"),
     ("GOOGLE_PLACES_API_KEY", "Google Places API key (optional)", "Only used if the free Google Maps scraper is unavailable", True, "Optional"),
     ("PAGESPEED_API_KEY", "PageSpeed API key (optional)", "Adds Google speed scores to audits", True, "Optional"),
+    ("REOON_API_KEY", "Reoon email checker key (optional)", "reoon.com -> API. Checks each address before the first cold email; free plan 600 checks a month", True, "Optional"),
+    ("ZEROBOUNCE_API_KEY", "ZeroBounce key (optional)", "Used only when no Reoon key is set", True, "Optional"),
 ]
 ENV_NAMES = {f[0] for f in ENV_FIELDS}
 

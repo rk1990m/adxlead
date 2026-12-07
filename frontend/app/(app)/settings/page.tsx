@@ -13,6 +13,7 @@ import { IntegrationGroup, type KeyField } from "@/components/integration-group"
 import { TelegramCard } from "@/components/booking-ui";
 import Link from "next/link";
 import { BulkEmailTab } from "@/components/bulk-email";
+import { CrmTab } from "@/components/crm-tab";
 import { BusinessForm, type BizField } from "@/components/settings-form";
 
 type SettingsData = { keys: KeyField[]; business: BizField[]; first_login: boolean; autopilot_paused: boolean };
@@ -20,6 +21,7 @@ type SettingsData = { keys: KeyField[]; business: BizField[]; first_login: boole
 const TABS = [
   { id: "general", label: "Your business" },
   { id: "integrations", label: "Integrations" },
+  { id: "crm", label: "CRM" },
   { id: "bulk", label: "Bulk email" },
   { id: "security", label: "Security" },
   { id: "team", label: "Team", customers: true },
@@ -101,6 +103,7 @@ function SettingsInner() {
           tab === "security" ? <SecurityTab first={first || data.first_login} />
           : tab === "team" ? <TeamTab />
           : tab === "data" ? <DataTab canManage={me?.role === "owner"} />
+          : tab === "crm" ? <CrmTab canManage={!me || me.role !== "member"} />
           : tab === "bulk" ? <BulkEmailTab keys={data.keys.filter((k) => k.group === "Bulk email")} />
           : tab === "integrations" ? (
             <div className="space-y-4">

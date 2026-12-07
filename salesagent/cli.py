@@ -61,6 +61,11 @@ def work(conn, cfg, send=True):
         out["call_reminders"] = booking.tick(conn, cfg)
     except Exception as exc:
         log.warning("Booking reminders failed: %s", exc)
+    try:   # the user's own CRM: send queued changes, stop leads they closed there (crm.py)
+        from . import crm
+        out["crm"] = crm.tick(conn)
+    except Exception as exc:
+        log.warning("CRM sync failed: %s", exc)
     try:   # new clients to the user's Mailchimp / Brevo list, when turned on
         from . import bulk
         out["bulk_added"] = bulk.sync_clients(conn)

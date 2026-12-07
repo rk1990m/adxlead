@@ -7,11 +7,12 @@ import { ArrowLeft, Check, ChevronDown, Circle, Globe, Plus, Sparkles, Trash2, U
 import { api } from "@/lib/api";
 import { fileProblem } from "@/lib/format";
 import { CampaignLogo } from "@/components/campaign-logo";
-import type { BusinessProfile, Campaign, Mailbox, CampaignsResponse, Formats, Interest, PlaybookDraft, PriceItem, ProfileResponse } from "@/lib/campaigns";
+import type { BusinessProfile, Campaign, Mailbox, CampaignsResponse, Formats, Interest, PlaybookDraft, PriceItem, ProfileResponse, Words } from "@/lib/campaigns";
 import { Badge, Button, Checkbox, Field, Input, Panel, PasswordInput, Select, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { HealthTag } from "@/components/mailbox-health";
 import { InterestPanel, emptyInterest } from "@/components/interest-panel";
+import { InboundPanel } from "@/components/inbound-panel";
 import { FormatsPanel, emptyFormats } from "@/components/formats-panel";
 import { DemandHints } from "@/components/demand";
 
@@ -28,9 +29,10 @@ type Form = {
   provider: string; link_url: string; instructions: string; razorpay_key_id: string; razorpay_key_secret: string; stripe_secret: string; stripe_webhook_secret: string; razorpay_webhook_secret: string;
   markets: string; niches: string; cities: string; search_terms: string; countries: string; hiring_keywords: string; funding: boolean; agency_reviews: boolean;
   ideal_customer: string; min_score: string; d1: string; d2: string; d3: string;
-  mailbox_ids: number[]; from_name: string; checks: string[]; reply_mailbox_ids: number[]; window: string; gap_minutes: string; daily_leads: string; daily_auto: boolean;
+  mailbox_ids: number[]; from_name: string; checks: string[]; reply_mailbox_ids: number[]; window: string; gap_minutes: string; verify_strict: boolean; daily_leads: string; daily_auto: boolean;
   pb_type: string; contact_roles: string; angle: string; report: boolean; answers: BusinessProfile;
   interest: Interest;
+  words: Partial<Words>;
   formats: Formats;
 };
 const ANSWER_KEYS = ["customers", "deal_size", "regions", "buyers", "not_fit", "when_needed"] as const;
@@ -52,11 +54,12 @@ function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
     min_score: s.qualifier?.min_score != null ? String(s.qualifier.min_score) : "",
     d1: d[0] ? String(d[0]) : "", d2: d[1] ? String(d[1]) : "", d3: d[2] ? String(d[2]) : "",
     mailbox_ids: c?.mailbox_ids || [], from_name: s.sending?.from_name || "", checks: s.auditor?.checks || [],
-    daily_leads: h.daily_leads ? String(h.daily_leads) : "", daily_auto: !!h.daily_auto, window: s.sending?.window || "morning", gap_minutes: s.sending?.gap_minutes ? String(s.sending.gap_minutes) : "3",
+    daily_leads: h.daily_leads ? String(h.daily_leads) : "", daily_auto: !!h.daily_auto, window: s.sending?.window || "morning", gap_minutes: s.sending?.gap_minutes ? String(s.sending.gap_minutes) : "3", verify_strict: !!s.sending?.verify_strict,
     reply_mailbox_ids: s.sending?.reply_mailbox_ids?.length ? s.sending.reply_mailbox_ids : s.sending?.reply_mailbox_id ? [s.sending.reply_mailbox_id] : [],
     pb_type: c?.playbook?.type || "", contact_roles: lines(c?.playbook?.contact_roles), angle: c?.playbook?.angle || "",
     report: c?.playbook ? !!c.playbook.report : false, answers: { ...(c?.profile || {}) },
     interest: emptyInterest(s.interest),
+    words: { ...(s.words || {}) },
     formats: emptyFormats(s.formats),
   };
 }
@@ -76,9 +79,10 @@ function toPayload(f: Form) {
         hiring: { keywords: split(f.hiring_keywords) }, funding: { enabled: f.funding }, agency_reviews: { enabled: f.agency_reviews }, daily_leads: f.daily_auto ? "0" : f.daily_leads || "0", daily_auto: f.daily_auto },
       qualifier: { ideal_customer: f.ideal_customer, min_score: f.min_score },
       sequence: { followup_days: f.d1 && f.d2 && f.d3 ? [f.d1, f.d2, f.d3] : [] },
-      sending: { from_name: f.from_name, reply_mailbox_ids: f.reply_mailbox_ids, window: f.window, gap_minutes: f.gap_minutes || "3" },
+      sending: { from_name: f.from_name, reply_mailbox_ids: f.reply_mailbox_ids, window: f.window, gap_minutes: f.gap_minutes || "3", verify_strict: f.verify_strict },
       auditor: { checks: f.checks },
       interest: f.interest,
+      words: f.words,
       formats: f.formats,
     },
     ...(f.pb_type ? { playbook: { type: f.pb_type, contact_roles: byLine(f.contact_roles), angle: f.angle, report: f.report, buyer: f.ideal_customer } } : {}),
@@ -532,6 +536,8 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
               <Input id="c-gap" type="number" inputMode="numeric" min={1} max={30} value={f.gap_minutes} onChange={set("gap_minutes")} />
             </Field>
           </div>
+          <div className="mt-3"><Checkbox label="Only email addresses the email checker confirmed (fewer leads, fewer bounces)" checked={f.verify_strict}
+            onChange={(e) => setF((x) => ({ ...x, verify_strict: e.target.checked }))} /></div>
           <div className="mt-6">
             <BoxPicker title="Hot leads emails" hint="When someone replies, answers, proposals and payment emails come from these, in the same thread. With more than one, new hot leads are shared between them and each lead keeps the person who first answered. They never send this campaign's cold emails."
               items={hotChoices} chosen={chosenHot}
@@ -558,6 +564,10 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
 
         {show(2) && <InterestPanel value={f.interest} onChange={(interest) => setF((x) => ({ ...x, interest }))} effective={campaign?.interest_effective}
           bookingLink={f.booking_link} onBookingLink={(booking_link) => setF((x) => ({ ...x, booking_link }))} />}
+
+        {show(2) && campaign?.id && <InboundPanel campaignId={campaign.id} />}
+
+        {show(2) && <WordsPanel value={f.words} onChange={(words) => setF((x) => ({ ...x, words }))} />}
 
         {show(2) && <Panel title="Autopilot or manual">
           <div className="grid gap-2 sm:grid-cols-3">
@@ -708,5 +718,29 @@ function BoxPicker({ title, hint, items, chosen, onToggle, empty, perDay }: {
         </ul>
       ) : <p className="rounded-[var(--radius-control)] border border-dashed border-line px-3 py-3 text-[13px] text-muted">{empty}</p>}
     </fieldset>
+  );
+}
+
+
+const WORD_PRESETS: Record<string, Words> = {
+  "Standard": { lead: "Lead", interested: "Interested", meeting_booked: "Meeting booked", won: "Won" },
+  "Clinic": { lead: "Patient", interested: "Enquiry", meeting_booked: "Appointment", won: "Booked" },
+  "Agency": { lead: "Prospect", interested: "Interested", meeting_booked: "Discovery call", won: "Client" },
+  "Real estate": { lead: "Buyer", interested: "Enquiry", meeting_booked: "Viewing", won: "Closed" },
+  "Shop": { lead: "Customer", interested: "Interested", meeting_booked: "Demo", won: "Paid" },
+};
+const WORD_KEYS: [keyof Words, string][] = [["lead", "A lead is called"], ["interested", "Interested"], ["meeting_booked", "Call booked"], ["won", "Won"]];
+
+/** The campaign's own words for its pipeline (only labels change). */
+function WordsPanel({ value, onChange }: { value: Partial<Words>; onChange: (v: Partial<Words>) => void }) {
+  const cur = { ...WORD_PRESETS.Standard, ...value };
+  return (
+    <Panel title="Your pipeline words">
+      <p className="mb-3 max-w-[72ch] text-[13px] text-muted">Shown on the Sales Pipeline when this campaign is picked. A dentist might say Patient, Appointment and Booked.</p>
+      <div className="mb-3 flex flex-wrap gap-2">{Object.entries(WORD_PRESETS).map(([name, w]) => (
+        <Button key={name} size="sm" variant={WORD_KEYS.every(([k]) => cur[k] === w[k]) ? "primary" : "ghost"} onClick={() => onChange({ ...w })}>{name}</Button>))}</div>
+      <div className="grid max-w-xl gap-3 sm:grid-cols-2">{WORD_KEYS.map(([k, label]) => (
+        <Field key={k} label={label} htmlFor={`w-${k}`}><Input id={`w-${k}`} maxLength={30} value={cur[k]} onChange={(e) => onChange({ ...cur, [k]: e.target.value })} /></Field>))}</div>
+    </Panel>
   );
 }

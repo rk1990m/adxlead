@@ -53,6 +53,7 @@ export default function TodayPage() {
             </section>
           </div>
           <div className="space-y-6 self-start">
+          <Radar />
           <UpcomingCalls />
           <Panel title={`Going out today (${data.scheduled.length})`} pad={false} className="self-start">
             {data.scheduled.length ? <ul className="max-h-[560px] divide-y divide-line overflow-y-auto">{data.scheduled.map((m) => (
@@ -66,5 +67,26 @@ export default function TodayPage() {
         </div>
       )}
     </>
+  );
+}
+
+
+type RadarItem = { lead_id: number; company: string; contact: string | null; status: string; kind: string; why: string; hours: number };
+
+/** Conversations going cold: they wrote and wait for an answer, opened the proposal again, or went quiet. */
+function Radar() {
+  const q = useQuery({ queryKey: ["radar"], queryFn: () => api.get<{ items: RadarItem[] }>("/radar"), refetchInterval: 120_000 });
+  if (q.error) return <Panel title="Going cold"><ErrorState error={q.error} retry={q.refetch} /></Panel>;
+  if (!q.data) return <Panel title="Going cold"><SkeletonRows rows={2} /></Panel>;
+  const items = q.data.items;
+  return (
+    <Panel title={`Going cold (${items.length})`} pad={false}>
+      {items.length ? <ul className="max-h-[420px] divide-y divide-line overflow-y-auto">{items.map((r) => (
+        <li key={r.lead_id} className="px-4 py-2.5">
+          <Link href={`/leads/view?id=${r.lead_id}`} className="block truncate text-[13px] font-medium hover:text-pine">{r.company}{r.contact ? ` · ${r.contact}` : ""}</Link>
+          <span className="block text-[12px] text-muted">{r.why}{r.kind === "unanswered" ? ` · ${r.hours < 48 ? `${r.hours} h` : `${Math.floor(r.hours / 24)} days`}` : ""}</span>
+        </li>))}</ul>
+        : <EmptyState title="Nothing is going cold" body="Leads who wait for you, or went quiet, show up here." />}
+    </Panel>
   );
 }
