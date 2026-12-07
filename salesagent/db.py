@@ -201,7 +201,9 @@ CREATE TABLE IF NOT EXISTS news_campaigns (  -- one newsletter: subject + text, 
     status TEXT NOT NULL DEFAULT 'draft',    -- draft | sending | waiting | sent | stopped
     note TEXT,                               -- why it is waiting (test send, quota, paused)
     total INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT
+    created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT,
+    repeat_days INTEGER,                     -- send a copy again this many days after it finishes (newsletter.repeat_due)
+    next_run_at TEXT, parent_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS news_sends (      -- one recipient of one newsletter
     id INTEGER PRIMARY KEY,
@@ -724,6 +726,9 @@ def _rebuild_suppression(conn):
 
 TENANT_COLUMNS = [
     ("news_sends", "contact_id", "INTEGER"),
+    ("news_campaigns", "repeat_days", "INTEGER"),
+    ("news_campaigns", "next_run_at", "TEXT"),
+    ("news_campaigns", "parent_id", "INTEGER"),
     ("news_contacts", "source", "TEXT"),
     ("news_contacts", "lead_id", "INTEGER"),
     ("news_contacts", "page", "TEXT"),
@@ -778,6 +783,9 @@ def _migrate(conn):
     _add_column(conn, "messages", "format_id", "TEXT")           # the approved email format used (formats.py)
     _add_column(conn, "master_signals", "account_id", "INTEGER")
     _add_column(conn, "news_sends", "contact_id", "INTEGER")     # a recipient from the uploaded list (news_contacts)
+    _add_column(conn, "news_campaigns", "repeat_days", "INTEGER")
+    _add_column(conn, "news_campaigns", "next_run_at", "TEXT")
+    _add_column(conn, "news_campaigns", "parent_id", "INTEGER")
     _add_column(conn, "news_contacts", "source", "TEXT")
     _add_column(conn, "news_contacts", "lead_id", "INTEGER")
     _add_column(conn, "news_contacts", "page", "TEXT")

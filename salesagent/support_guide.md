@@ -145,6 +145,8 @@ them first and people who booked a call.
 - Own list on the Bulk email page: CSV with email (needed), name, company, up to 20,000 rows, plus how these people
   agreed (required) and a tick that everyone agreed. Bought, rented or copied lists are not allowed (acceptable use).
   Each person gets their own unsubscribe link; unsubscribed and bounced people are never added again.
+- Repeating newsletters: when writing one, "How often" can be every 2, 3 or 6 months. Each repeat goes only to people
+  who got no newsletter from the customer in that time (people who joined later included). "Stop repeating" ends it.
 - Website sign-ups: Bulk email page, "Your subscribers", "Make my sign-up link" (needs the customer's link domain).
   They paste the ready form on their site, or send email + name to the link from a form plugin, Zapier, Make or n8n.
   Each person gets a confirm email from the customer's domain and joins only after clicking it (not counted in the

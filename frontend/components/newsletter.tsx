@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleDashed, Copy, PauseCircle } from "lucide-react";
 import { api } from "@/lib/api";
-import { Badge, Button, Checkbox, EmptyState, ErrorState, Field, Input, Panel, SkeletonRows, Textarea, cx } from "@/components/ui";
+import { Badge, Button, Checkbox, EmptyState, ErrorState, Field, Input, Panel, Select, SkeletonRows, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { ago } from "@/lib/format";
 
@@ -12,7 +12,7 @@ type Domain = { domain: string; status: "pending" | "verified" | "failed"; mail_
   error: string | null; checked_at: string | null; records: DnsRecord[] };
 type Counts = Record<"queued" | "sent" | "delivered" | "bounced" | "complained" | "skipped" | "failed", number>;
 type NewsCampaign = { id: number; subject: string; status: string; note: string | null; total: number; audience: string[];
-  created_at: string; finished_at: string | null; counts: Counts };
+  created_at: string; finished_at: string | null; counts: Counts; repeat_days: number | null; next_run_at: string | null };
 type Overview = {
   ready: boolean; domain: Domain | null; stage: string; stage_text: string; paused_reason: string | null; stage_left: number | null;
   allowance: { monthly: number | null; used: number; monthly_left: number | null; credits: number; left: number | null };
@@ -278,10 +278,11 @@ function Compose({ o, onCreated }: { o: Overview; onCreated: (o: Overview) => vo
   const [local, setLocal] = useState("news");
   const [replyTo, setReplyTo] = useState("");
   const [aud, setAud] = useState<string[]>(["clients", "replied", "list"]);
+  const [repeat, setRepeat] = useState(0);
   const total = aud.reduce((n, a) => n + (o.audience_counts[a] || 0), 0);
   const create = useMutation({
     mutationFn: () => api.post<{ id: number; overview: Overview }>("/newsletter/campaigns",
-      { subject, body, audience: aud, from_name: fromName, from_local: local, reply_to: replyTo }),
+      { subject, body, audience: aud, from_name: fromName, from_local: local, reply_to: replyTo, repeat_days: repeat }),
     onSuccess: (r) => { onCreated(r.overview); setSubject(""); setBody(""); toast.success("Saved as a draft. Send yourself a test, then send it below."); },
     onError: toast.error,
   });
@@ -308,6 +309,14 @@ function Compose({ o, onCreated }: { o: Overview; onCreated: (o: Overview) => vo
         <Field label="Replies go to (optional)" htmlFor="nl-reply" hint="Your normal mailbox, so replies reach you"><Input id="nl-reply" type="email" value={replyTo} onChange={(e) => setReplyTo(e.target.value)} /></Field>
         <Field label="Subject" htmlFor="nl-subject"><Input id="nl-subject" value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)} /></Field>
         <Field label="Email" htmlFor="nl-body"><Textarea id="nl-body" rows={10} value={body} onChange={(e) => setBody(e.target.value)} placeholder={"Hi {first_name},\n\n..."} /></Field>
+        <Field label="How often" htmlFor="nl-repeat" hint="A repeat goes only to people who got nothing from you in that time, including people who join later. Good for staying in touch with old clients and quiet leads. Stop it any time below.">
+          <Select id="nl-repeat" value={repeat} onChange={(e) => setRepeat(Number(e.target.value))}>
+            <option value={0}>Send once</option>
+            <option value={60}>Send now, then again every 2 months</option>
+            <option value={90}>Send now, then again every 3 months</option>
+            <option value={180}>Send now, then again every 6 months</option>
+          </Select>
+        </Field>
         <div><Button type="submit" variant="primary" loading={create.isPending} disabled={!subject.trim() || !body.trim() || !aud.length}>Save draft</Button></div>
       </form>
     </StepCard>
@@ -330,6 +339,10 @@ function History({ o, onChange, inv }: { o: Overview; onChange: (o: Overview) =>
     mutationFn: (id: number) => api.post<{ overview: Overview }>(`/newsletter/campaigns/${id}/stop`, {}),
     onSuccess: (r) => { onChange(r.overview); toast.success("Stopped. Nobody else gets it."); }, onError: toast.error,
   });
+  const stopRepeat = useMutation({
+    mutationFn: (id: number) => api.post<{ overview: Overview }>(`/newsletter/campaigns/${id}/repeat-stop`, {}),
+    onSuccess: (r) => { onChange(r.overview); toast.success("It won't be sent again."); }, onError: toast.error,
+  });
   if (!o.campaigns.length) return <Panel><EmptyState title="No newsletters yet" body="Write one above. It's saved as a draft until you send it." /></Panel>;
   return (
     <Panel title="Your newsletters" pad={false}>
@@ -344,6 +357,12 @@ function History({ o, onChange, inv }: { o: Overview; onChange: (o: Overview) =>
               </div>
               <p className="text-muted">{fmt(sent)} of {fmt(c.total)} sent, {fmt(c.counts.bounced)} bounced, {fmt(c.counts.complained)} spam reports{c.counts.skipped ? `, ${fmt(c.counts.skipped)} skipped` : ""}. Created {ago(c.created_at)}.</p>
               {c.note && <p className="text-amber">{c.note}</p>}
+              {c.repeat_days && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-muted">Repeats every {Math.round(c.repeat_days / 30)} months{c.next_run_at ? `, next on ${new Date(c.next_run_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}` : ""}.</p>
+                  <Button size="sm" variant="ghost" loading={stopRepeat.isPending && stopRepeat.variables === c.id} onClick={() => stopRepeat.mutate(c.id)}>Stop repeating</Button>
+                </div>
+              )}
               {c.status === "draft" && (
                 <div className="flex flex-wrap items-end gap-2">
                   <div className="w-64"><Field label="Send a test to" htmlFor={`t-${c.id}`}><Input id={`t-${c.id}`} type="email" placeholder="you@yourbusiness.com" value={testTo[c.id] || ""} onChange={(e) => setTestTo({ ...testTo, [c.id]: e.target.value })} /></Field></div>

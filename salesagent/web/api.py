@@ -2793,7 +2793,8 @@ def newsletter_create():
     try:
         cid = newsletter.create(conn(), cfg(), str(d.get("subject") or ""), str(d.get("body") or ""),
                                 [str(g) for g in groups][:5], str(d.get("from_name") or ""),
-                                str(d.get("from_local") or "news"), str(d.get("reply_to") or ""))
+                                str(d.get("from_local") or "news"), str(d.get("reply_to") or ""),
+                                repeat_days=d.get("repeat_days") if isinstance(d.get("repeat_days"), int) else 0)
     except newsletter.NewsError as exc:
         return _news_error(exc)
     return jsonify(id=cid, overview=newsletter.overview(conn(), cfg()))
@@ -2828,6 +2829,13 @@ def newsletter_send(cid):
 @api_login_required
 def newsletter_stop(cid):
     newsletter.stop(conn(), cid)
+    return jsonify(ok=True, overview=newsletter.overview(conn(), cfg()))
+
+
+@bp.post("/newsletter/campaigns/<int:cid>/repeat-stop")
+@api_login_required
+def newsletter_repeat_stop(cid):
+    newsletter.stop_repeat(conn(), cid)
     return jsonify(ok=True, overview=newsletter.overview(conn(), cfg()))
 
 

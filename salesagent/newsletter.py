@@ -372,7 +372,10 @@ def _clean_text(v, limit):
     return v[:limit]
 
 
-def create(conn, cfg, subject, body, groups, from_name="", from_local="news", reply_to=""):
+REPEAT_DAYS = (60, 90, 180)
+
+
+def create(conn, cfg, subject, body, groups, from_name="", from_local="news", reply_to="", repeat_days=0):
     import re
     row = domain(conn)
     if not row or row["status"] != "verified":
@@ -387,13 +390,16 @@ def create(conn, cfg, subject, body, groups, from_name="", from_local="news", re
     if "\n" in subject:
         raise NewsError("The subject must be one line.")
     groups = [g for g in groups if g in AUDIENCES]
+    repeat_days = int(repeat_days or 0)
+    if repeat_days and repeat_days not in REPEAT_DAYS:
+        raise NewsError("Repeat every 60, 90 or 180 days, or send once.")
     people = audience(conn, groups)
     if not people:
         raise NewsError("Nobody in this audience yet.")
-    cur = conn.execute("INSERT INTO news_campaigns (account_id, subject, body, from_name, from_local, domain, reply_to, audience, total, created_at) "
-                       "VALUES (?,?,?,?,?,?,?,?,?,?)",
+    cur = conn.execute("INSERT INTO news_campaigns (account_id, subject, body, from_name, from_local, domain, reply_to, audience, total, "
+                       "created_at, repeat_days) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                        (_account(conn), subject, body, (from_name or "").strip()[:80], local, row["domain"], reply_to,
-                        json.dumps(groups), len(people), _iso(_now())))
+                        json.dumps(groups), len(people), _iso(_now()), repeat_days or None))
     cid = cur.lastrowid
     conn.executemany("INSERT OR IGNORE INTO news_sends (campaign_id, lead_id, contact_id, email) VALUES (?,?,?,?)",
                      [(cid, p["lead_id"], p["contact_id"], p["email"]) for p in people])
@@ -419,7 +425,49 @@ def start(conn, cfg, campaign_id):
     conn.commit()
 
 
+def stop_repeat(conn, campaign_id):
+    """No more copies of this newsletter (the whole chain of repeats)."""
+    row = conn.execute("SELECT id, parent_id FROM news_campaigns WHERE id=? AND account_id=?", (campaign_id, _account(conn))).fetchone()
+    if row:
+        root = row["parent_id"] or row["id"]
+        conn.execute("UPDATE news_campaigns SET repeat_days=NULL, next_run_at=NULL WHERE account_id=? AND (id=? OR parent_id=?)",
+                     (_account(conn), root, root))
+        conn.commit()
+
+
+def repeat_due(conn, cfg, now=None):
+    """Repeating newsletters (the user chose 'again every N days' when sending): a fresh copy goes to the audience as it
+    is today, minus anyone who got any newsletter from this account in the last N days. The copy carries the repeat on."""
+    n = now or _now()
+    made = 0
+    for c in conn.execute("SELECT * FROM news_campaigns WHERE account_id=? AND status='sent' AND repeat_days IS NOT NULL "
+                          "AND next_run_at IS NOT NULL AND next_run_at<=?", (_account(conn), _iso(n))).fetchall():
+        conn.execute("UPDATE news_campaigns SET next_run_at=NULL WHERE id=?", (c["id"],))
+        since = _iso(n - timedelta(days=int(c["repeat_days"])))
+        recent = {r[0] for r in conn.execute(
+            "SELECT s.email FROM news_sends s JOIN news_campaigns k ON k.id=s.campaign_id WHERE k.account_id=? AND s.sent_at>=? "
+            "AND s.status IN ('sent','delivered','bounced','complained')", (_account(conn), since))}
+        try:
+            people = [p for p in audience(conn, json.loads(c["audience"] or "[]")) if p["email"] not in recent]
+        except NewsError:
+            people = []
+        if not people:
+            conn.execute("UPDATE news_campaigns SET next_run_at=? WHERE id=?",
+                         (_iso(n + timedelta(days=int(c["repeat_days"]))), c["id"]))
+            continue
+        cur = conn.execute("INSERT INTO news_campaigns (account_id, subject, body, from_name, from_local, domain, reply_to, audience, "
+                           "total, created_at, started_at, repeat_days, parent_id, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
+                           (c["account_id"], c["subject"], c["body"], c["from_name"], c["from_local"], c["domain"], c["reply_to"],
+                            c["audience"], len(people), _iso(n), _iso(n), c["repeat_days"], c["parent_id"] or c["id"]))
+        conn.executemany("INSERT OR IGNORE INTO news_sends (campaign_id, lead_id, contact_id, email) VALUES (?,?,?,?)",
+                         [(cur.lastrowid, p["lead_id"], p["contact_id"], p["email"]) for p in people])
+        made += 1
+    conn.commit()
+    return made
+
+
 def stop(conn, campaign_id):
+    stop_repeat(conn, campaign_id)
     conn.execute("UPDATE news_campaigns SET status='stopped', finished_at=? WHERE id=? AND account_id=? AND status IN ('draft','sending','waiting')",
                  (_iso(_now()), campaign_id, _account(conn)))
     conn.execute("UPDATE news_sends SET status='skipped' WHERE campaign_id=? AND status='queued'", (campaign_id,))
@@ -503,6 +551,8 @@ def tick(conn, cfg, client=None, now=None, notify_owner=None):
     """One `send` pass: send queued newsletter emails within the stage, the allowance and PER_PASS."""
     n = now or _now()
     s = check_health(conn, notify_owner, n)
+    if s["stage"] != "paused" and env("PUBLIC_BASE_URL") and (cfg.get("offer") or {}).get("postal_address"):
+        repeat_due(conn, cfg, n)
     camps = conn.execute("SELECT * FROM news_campaigns WHERE status='sending' AND account_id=? ORDER BY id", (_account(conn),)).fetchall()
     if not camps:
         return 0
@@ -554,7 +604,8 @@ def tick(conn, cfg, client=None, now=None, notify_owner=None):
             conn.execute("UPDATE news_sends SET status='sent', ses_id=?, sent_at=? WHERE id=?", (mid, _iso(n), q["id"]))
             sent += 1
         if not conn.execute("SELECT 1 FROM news_sends WHERE campaign_id=? AND status='queued'", (c["id"],)).fetchone():
-            conn.execute("UPDATE news_campaigns SET status='sent', note=NULL, finished_at=? WHERE id=?", (_iso(n), c["id"]))
+            conn.execute("UPDATE news_campaigns SET status='sent', note=NULL, finished_at=?, next_run_at=CASE WHEN repeat_days "
+                         "THEN ? ELSE NULL END WHERE id=?", (_iso(n), _iso(n + timedelta(days=int(c["repeat_days"] or 0))), c["id"]))
         if sent >= budget:
             break
     if a["monthly_left"] is not None and sent > a["monthly_left"]:
@@ -613,6 +664,7 @@ def overview(conn, cfg):
         counts = dict(conn.execute("SELECT status, COUNT(*) FROM news_sends WHERE campaign_id=? GROUP BY status", (c["id"],)).fetchall())
         out.append({"id": c["id"], "subject": c["subject"], "status": c["status"], "note": c["note"], "total": c["total"],
                     "audience": json.loads(c["audience"] or "[]"), "created_at": c["created_at"], "finished_at": c["finished_at"],
+                    "repeat_days": c["repeat_days"], "next_run_at": c["next_run_at"],
                     "counts": {k: counts.get(k, 0) for k in ("queued", "sent", "delivered", "bounced", "complained", "skipped", "failed")}})
     stage_text = {"test1": f"Test 1: your first {TEST_SIZES[0]} emails", "test2": f"Test 2: the next {TEST_SIZES[1]} emails",
                   "full": "Full sending", "paused": "Paused"}[s["stage"]]

@@ -342,3 +342,43 @@ def test_admin_overview_shows_bulk_state(a):
     newsletter.tick(c, _cfg(), client=fake)
     acct = next(x for x in a.get("/admin/overview").get_json()["accounts"] if x["id"] == 1)
     assert acct["bulk"]["stage"] == "test1" and acct["bulk"]["sent_month"] == 2 and acct["bulk"]["monthly"] is None
+
+
+def test_repeat_every_90_days_skips_people_who_heard_from_you_recently(a):
+    c, fake = _c(), FakeSes()
+    newsletter.resume(c, "full")
+    _domain(c, fake)
+    _people(c, 3)
+    cid = newsletter.create(c, _cfg(), "Checking in", "Hi {first_name},\nAny new work coming up?", ["replied"], repeat_days=90)
+    newsletter.start(c, _cfg(), cid)
+    t0 = datetime(2026, 12, 8, 10, tzinfo=timezone.utc)
+    assert newsletter.tick(c, _cfg(), client=fake, now=t0) == 3
+    first = c.execute("SELECT * FROM news_campaigns WHERE id=?", (cid,)).fetchone()
+    assert first["status"] == "sent" and first["next_run_at"].startswith("2027-03-08")
+    assert newsletter.tick(c, _cfg(), client=fake, now=t0 + timedelta(days=30)) == 0          # not yet
+    _people(c, 1, start=7)                                                                    # someone new since
+    other = newsletter.create(c, _cfg(), "Other news", "Hi", ["replied"])                     # p0 heard from us 10 days ago
+    c.execute("DELETE FROM news_sends WHERE campaign_id=? AND email!='p0@client0.example'", (other,))
+    c.execute("UPDATE news_sends SET status='sent', sent_at=? WHERE campaign_id=?", ((t0 + timedelta(days=80)).isoformat(), other))
+    c.execute("UPDATE news_campaigns SET status='sent' WHERE id=?", (other,))
+    c.commit()
+    assert newsletter.tick(c, _cfg(), client=fake, now=t0 + timedelta(days=91)) == 3
+    copy = c.execute("SELECT * FROM news_campaigns WHERE parent_id=?", (cid,)).fetchone()
+    got = {r[0] for r in c.execute("SELECT email FROM news_sends WHERE campaign_id=?", (copy["id"],))}
+    assert "p0@client0.example" not in got and "p7@client7.example" in got and len(got) == 3
+    assert copy["repeat_days"] == 90 and copy["next_run_at"]
+    assert c.execute("SELECT next_run_at FROM news_campaigns WHERE id=?", (cid,)).fetchone()[0] is None
+    newsletter.stop_repeat(c, cid)                                                             # stops the whole chain
+    assert not c.execute("SELECT 1 FROM news_campaigns WHERE repeat_days IS NOT NULL").fetchone()
+    with pytest.raises(newsletter.NewsError):
+        newsletter.create(c, _cfg(), "x", "y", ["replied"], repeat_days=7)
+
+
+def test_repeat_route_and_stop(a):
+    c, fake = _c(), FakeSes()
+    _domain(c, fake)
+    _people(c, 1)
+    r = a.post("/newsletter/campaigns", json={"subject": "Hi", "body": "Hello", "audience": ["replied"], "repeat_days": 60}).get_json()
+    assert next(x for x in r["overview"]["campaigns"] if x["id"] == r["id"])["repeat_days"] == 60
+    o = a.post(f"/newsletter/campaigns/{r['id']}/repeat-stop", json={}).get_json()["overview"]
+    assert next(x for x in o["campaigns"] if x["id"] == r["id"])["repeat_days"] is None

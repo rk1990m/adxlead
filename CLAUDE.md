@@ -189,7 +189,9 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   opt-out is lifted only by that click. Ad / website form answers saying yes to an "email me / updates / newsletter" question
   (`subscribe.consent_question`) put the lead on the list at once (source ad/form, `inbound._newsletter_tick`); leads without
   it stay only in audience "inbound", unticked in the app with a warning. Routes `/newsletter/subscribe-link[/renew {confirm}]`.
-  Tests `tests/test_subscribe.py`. Own list: `news_contacts` (CSV via vault purpose `newsletter_csv`, `POST /newsletter/contacts`
+  Tests `tests/test_subscribe.py`. Repeats: `news_campaigns.repeat_days` (60/90/180, chosen at create) -> on finish
+  `next_run_at`; `tick` -> `newsletter.repeat_due` makes a copy (parent_id, status sending) for today's audience minus anyone
+  who got any newsletter in the last N days; `/newsletter/campaigns/<id>/repeat-stop` (and Stop) end the whole chain. Own list: `news_contacts` (CSV via vault purpose `newsletter_csv`, `POST /newsletter/contacts`
   multipart file + `consent` text (>= 10 chars) + `confirm=yes`, 20,000 rows; `/newsletter/contacts/clear {confirm}`),
   audience group `list`, sends carry `news_sends.contact_id`; unsubscribe token `c<acct>-<contact>.<sig>`
   (`optout.contact_token/parse_contact`) on the same `/u/` route -> `newsletter.unsubscribe_contact` (suppressed).
