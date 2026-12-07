@@ -182,6 +182,7 @@ function LeadView() {
               <dt className="text-muted">Reason</dt><dd>{lead.fit_reason || "–"}</dd>
               <dt className="text-muted">Decision maker</dt><dd>{lead.contact_name ? `${lead.contact_name}${lead.contact_role ? ` (${lead.contact_role})` : ""}` : "Not found on the website"}</dd>
               <dt className="text-muted">Lead score</dt><dd><ScorePill score={lead.score} /></dd>
+              <dt className="text-muted">FITS score</dt><dd><FitsLine lead={lead} /></dd>
             </dl>
             {lead.status === "audited" && <Button className="mt-4" variant="primary" loading={qualify.isPending} onClick={() => qualify.mutate()}>Qualify now</Button>}
           </Panel>
@@ -332,5 +333,23 @@ function Socials({ json }: { json?: string | null }) {
     <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[13px]">
       {list.map(([k, url]) => <a key={k} href={safeHref(url)} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 text-pine hover:underline">{NETWORKS[k] || k}<ExternalLink className="size-3" /></a>)}
     </p>
+  );
+}
+
+
+const FITS_LABELS: Record<string, string> = { hot: "Hot", follow_up: "Follow up", nurture: "Nurture", recycle: "Recycle" };
+
+function FitsLine({ lead }: { lead: Lead }) {
+  if (lead.fits == null) return <>–</>;
+  let d: Record<string, number | string> = {};
+  try { d = JSON.parse(lead.fits_detail || "{}"); } catch { d = {}; }
+  const tier = typeof d.tier === "string" ? FITS_LABELS[d.tier] : undefined;
+  return (
+    <span>
+      {lead.fits}/100{tier ? ` · ${tier}` : ""}
+      <span className="block text-muted text-[12.5px]">
+        Firmographics {d.firmographics ?? "–"} · Intent {d.intent ?? "–"} · Timing {d.timing ?? "–"} · Solution {d.solution ?? "–"} (each out of 25)
+      </span>
+    </span>
   );
 }

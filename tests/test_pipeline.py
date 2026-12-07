@@ -74,6 +74,69 @@ def test_qualifier_uses_claude_for_fit_and_contact(conn, cfg, monkeypatch):
     assert (lead["status"], lead["contact_name"], lead["contact_role"]) == ("ready", "Mike Ross", "Owner")
 
 
+def _claude_site(responses_mod, url):
+    responses_mod.get(url, body="<h1>Site</h1>")
+    for p in ("/about", "/about-us", "/team"):
+        responses_mod.get(url + p, status=404)
+
+
+@responses.activate
+def test_qualifier_saves_fits_score_and_tier(conn, cfg, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    _claude_site(responses, "http://oldplumbing.com")
+    responses.post(llm.API_URL, json=claude({"fit": True, "reason": "hiring a full stack dev", "contact_name": None,
+                                             "contact_role": None,
+                                             "fits": {"firmographics": 22, "intent": 24, "timing": 20, "solution": 99}}))
+    lid = make_lead(conn)
+    qualifier.run(conn, cfg)
+    lead = db.get_lead(conn, lid)
+    assert lead["status"] == "ready" and lead["fits"] == 91          # 99 is clamped to 25
+    assert json.loads(lead["fits_detail"])["tier"] == "hot"
+
+
+@responses.activate
+def test_qualifier_drops_low_fits_and_ignores_bad_fits(conn, cfg, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    _claude_site(responses, "http://low.com")
+    _claude_site(responses, "http://odd.com")
+    responses.post(llm.API_URL, json=claude({"fit": True, "reason": "big enterprise", "contact_name": None,
+                                             "contact_role": None,
+                                             "fits": {"firmographics": 5, "intent": 10, "timing": 10, "solution": 5}}))
+    responses.post(llm.API_URL, json=claude({"fit": True, "reason": "ok", "contact_name": None, "contact_role": None,
+                                             "fits": {"firmographics": "high"}}))
+    low = make_lead(conn, company="Low Co", email="a@low.com", domain="low.com", website="http://low.com")
+    assert qualifier.qualify_lead(conn, db.get_lead(conn, low), cfg) is False
+    lead = db.get_lead(conn, low)
+    assert lead["status"] == "disqualified" and lead["fit_reason"].startswith("low FITS score 30/100")
+    odd = make_lead(conn, company="Odd Co", email="a@odd.com", domain="odd.com", website="http://odd.com")
+    assert qualifier.qualify_lead(conn, db.get_lead(conn, odd), cfg) is True
+    assert db.get_lead(conn, odd)["fits"] is None                      # unusable FITS = rules only, still ready
+    assert qualifier.fits_tier(79) == "follow_up" and qualifier.fits_tier(40) == "nurture" and qualifier.fits_tier(0) == "recycle"
+
+
+@responses.activate
+def test_min_fits_zero_turns_the_gate_off(conn, cfg, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    cfg["qualifier"]["min_fits"] = 0
+    _claude_site(responses, "http://oldplumbing.com")
+    responses.post(llm.API_URL, json=claude({"fit": True, "reason": "ok", "contact_name": None, "contact_role": None,
+                                             "fits": {"firmographics": 0, "intent": 5, "timing": 0, "solution": 0}}))
+    lid = make_lead(conn)
+    assert qualifier.qualify_lead(conn, db.get_lead(conn, lid), cfg) is True
+    assert db.get_lead(conn, lid)["fits"] == 5
+
+
+def test_sequencer_starts_hot_fits_leads_first(conn, cfg):
+    plain = make_lead(conn, status="ready", company="Plain", email="a@plain.com", domain="plain.com", score=95)
+    warm = make_lead(conn, status="ready", company="Warm", email="a@warm.com", domain="warm.com", score=40)
+    hot = make_lead(conn, status="ready", company="Hot", email="a@hot.com", domain="hot.com", score=40)
+    db.update_lead(conn, warm, fits=65)
+    db.update_lead(conn, hot, fits=88)
+    assert sequencer.tick(conn, cfg, TUE_9AM_CHICAGO) == 3
+    order = [r["lead_id"] for r in conn.execute("SELECT lead_id FROM messages ORDER BY id")]
+    assert order == [hot, warm, plain]
+
+
 # ---------------------------------------------------------------- sequencer + sender
 def run_sender(conn, cfg, now, sent):
     return mailer.send_due(conn, cfg, now=now, sender=lambda to, s, b, irt=None, **kw: sent.append((to, s, b, irt)) or f"<id{len(sent)}@x>",

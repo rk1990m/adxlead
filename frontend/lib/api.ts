@@ -112,6 +112,8 @@ export type Lead = {
   audit_views: number;
   audit_token?: string | null;
   fit_reason?: string | null;
+  fits?: number | null;
+  fits_detail?: string | null;
   campaign_id?: number | null;
   created_at: string;
   updated_at: string;

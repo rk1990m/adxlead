@@ -83,6 +83,7 @@ auditor:
 qualifier:
   min_score: 30             # leads below this audit score are not emailed
   use_claude: true          # Claude checks fit + finds the decision maker's name
+  min_fits: 40              # FITS score 0-100 (Firmographics, Intent, Timing, Solution); below = not emailed, 0 = off
   ideal_customer: >-
     Small and mid-size businesses, startups and agencies in the US, UK or Australia that need
     ongoing website, app or software development but cannot justify a full in-house team.

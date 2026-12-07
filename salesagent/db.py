@@ -629,6 +629,7 @@ TENANT_COLUMNS = [
     ("campaigns", "payment", "TEXT NOT NULL DEFAULT '{}'"), ("deals", "payment_provider", "TEXT"),
     ("deals", "payment_meta", "TEXT NOT NULL DEFAULT '{}'"), ("mailboxes", "health", "TEXT"), ("mailboxes", "pause_reason", "TEXT"),
     ("mailboxes", "role", "TEXT DEFAULT 'cold'"), ("leads", "reply_mailbox_id", "INTEGER"),
+    ("leads", "fits", "INTEGER"), ("leads", "fits_detail", "TEXT"),
 ]
 
 
@@ -642,6 +643,8 @@ def _migrate(conn):
     _add_column(conn, "messages", "format_id", "TEXT")           # the approved email format used (formats.py)
     _add_column(conn, "master_signals", "account_id", "INTEGER")
     _add_column(conn, "leads", "socials", "TEXT")                # JSON {network: url} from the business's own site
+    _add_column(conn, "leads", "fits", "INTEGER")                # 0-100 FITS score from qualifier.py
+    _add_column(conn, "leads", "fits_detail", "TEXT")            # JSON {firmographics, intent, timing, solution, tier}
     _add_column(conn, "master_companies", "socials", "TEXT")
     _add_column(conn, "support_messages", "attachments", "TEXT")
     _add_column(conn, "campaigns", "profile_id", "INTEGER")      # business profile the campaign sells for
