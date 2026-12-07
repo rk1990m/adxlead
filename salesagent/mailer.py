@@ -12,7 +12,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 
 from . import brand, campaigns, db, mailboxes, mailsafety, master, net, notify, optout
-from .config import env
+from .config import customer_scope, env
 from .schedule import in_window, iso, lead_tz, next_send_time, parse
 
 log = logging.getLogger(__name__)
@@ -28,7 +28,16 @@ def _smtp(mailbox):
         host, port = mailbox["smtp_host"], int(mailbox.get("smtp_port") or 587)
         net.check_mail_host(host, port, "smtp")
         return host, port, mailbox["smtp_user"], mailbox.get("smtp_password", "")
-    return env("SMTP_HOST"), int(env("SMTP_PORT", "587")), env("SMTP_USER"), env("SMTP_PASSWORD")
+    host, port = env("SMTP_HOST"), int(env("SMTP_PORT", "587"))
+    if customer_scope():      # a customer typed its main mailbox's server in Settings: same rule as any mailbox
+        net.check_mail_host(host, port, "smtp")
+    return host, port, env("SMTP_USER"), env("SMTP_PASSWORD")
+
+
+def _user_typed(mailbox):
+    """The mail server was typed in by a user (own mailbox or a customer's main mailbox): connect with the socket
+    check (net.guarded_mail). The owner's own .env server is trusted (it may be a local relay)."""
+    return bool(mailbox and mailbox.get("own_server")) or customer_scope()
 
 
 _URL = re.compile(r"https?://[^\s<>\"')]+")
@@ -119,12 +128,13 @@ def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None
         msg.add_alternative(html_body(body, None, None, brand), subtype="html")
     for data, maintype, subtype, filename in (attachments or []):     # e.g. a calendar invite (.ics) we made
         msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
+    wrap = net.guarded_mail if _user_typed(mailbox) else (lambda cls: cls)
     if int(port) == 465:          # SSL from the start (Hostinger, Zoho and others recommend 465)
-        with smtplib.SMTP_SSL(host, port, timeout=30) as s:
+        with wrap(smtplib.SMTP_SSL)(host, port, timeout=30) as s:
             s.login(user, password)
             s.send_message(msg)
     else:                          # 587 / 25 / 2525: plain connection upgraded with STARTTLS
-        with smtplib.SMTP(host, port, timeout=30) as s:
+        with wrap(smtplib.SMTP)(host, port, timeout=30) as s:
             s.starttls()
             s.login(user, password)
             s.send_message(msg)
@@ -334,7 +344,10 @@ def fetch_inbox(days=14, mailbox=None):
         net.check_mail_host(host, port, "imap")
     else:
         host, port, user, password = env("IMAP_HOST"), int(env("IMAP_PORT", "993")), env("SMTP_USER"), env("SMTP_PASSWORD")
-    with imaplib.IMAP4_SSL(host, port) as im:
+        if customer_scope():      # a customer's main mailbox: typed in by the customer
+            net.check_mail_host(host, port, "imap")
+    imap = net.guarded_mail(imaplib.IMAP4_SSL) if _user_typed(mailbox) else imaplib.IMAP4_SSL
+    with imap(host, port) as im:
         im.login(user, password)
         im.select("INBOX", readonly=True)
         _, data = im.search(None, f'(SINCE "{since}")')

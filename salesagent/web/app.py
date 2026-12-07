@@ -334,7 +334,10 @@ def login():
             session["user"] = name
             session["pv"] = _password_version()
             nxt, home_url = request.args.get("next", ""), url_for("home")
-            return redirect(nxt if nxt.startswith("/") and not nxt.startswith(("//", "/\\")) else home_url)
+            # same-site paths only; a control character or backslash ("/\t/evil.com") is dropped by browsers or werkzeug and
+            # would turn the path into "//evil.com"
+            local = nxt.startswith("/") and not nxt.startswith("//") and not any(ch == "\\" or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in nxt)
+            return redirect(nxt if local else home_url)
         flash("Wrong user or password.")
     return render_template("login.html", first_login=ss.FIRST_PASSWORD_FILE.exists())
 
@@ -612,7 +615,12 @@ def run_integration_test(what):
             msg = f"Test email sent to {to}. Check the inbox (and spam)."
         elif what == "inbox":
             import imaplib
-            with imaplib.IMAP4_SSL(env("IMAP_HOST"), int(env("IMAP_PORT", "993"))) as im:
+            from ..config import customer_scope
+            host, port, imap = env("IMAP_HOST"), int(env("IMAP_PORT", "993")), imaplib.IMAP4_SSL
+            if customer_scope():      # a customer typed this server in: public mail server only, socket checked too
+                net.check_mail_host(host, port, "imap")
+                imap = net.guarded_mail(imaplib.IMAP4_SSL)
+            with imap(host, port) as im:
                 im.login(env("SMTP_USER"), env("SMTP_PASSWORD"))
                 im.select("INBOX", readonly=True)
             msg = "Inbox login works - replies can be read."

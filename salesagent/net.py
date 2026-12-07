@@ -8,8 +8,11 @@ Two kinds of requests:
   is checked after DNS resolution AND again on the actual socket (blocks DNS-rebinding), on every
   redirect hop, with a response-size cap.
 """
+import functools
+import imaplib
 import ipaddress
 import re
+import smtplib
 import socket
 from urllib.parse import urljoin, urlparse
 
@@ -186,6 +189,49 @@ def check_mail_host(host, port, kind="smtp"):
         raise BlockedURL(f"{host} could not be found.")
     if not ips or any(not ip_allowed(ip) for ip in ips):
         raise BlockedURL("That mail server is not reachable from the internet.")
+
+
+def mail_socket(host, port, timeout=None, source_address=None):
+    """socket.create_connection for a mail server a user typed in. The address actually connected to is checked
+    too: check_mail_host resolves the name once, smtplib/imaplib resolve it again, so a DNS answer that changes in
+    between (DNS rebinding) could otherwise reach 127.0.0.1:25 or another internal service."""
+    sock = socket.create_connection((host, port), timeout, source_address)
+    try:
+        peer = sock.getpeername()[0]
+    except OSError:
+        peer = None
+    if peer is None or not ip_allowed(peer):
+        sock.close()
+        raise BlockedURL("That mail server is not reachable from the internet.")
+    return sock
+
+
+class _MailGuard:
+    """Mixed into smtplib.SMTP/SMTP_SSL and imaplib.IMAP4/IMAP4_SSL: connect through mail_socket (TLS starts only
+    after the address passed)."""
+
+    def _get_socket(self, host, port, timeout):              # smtplib
+        if timeout is not None and not timeout:
+            raise ValueError("Non-blocking socket (timeout=0) is not supported")
+        sock = mail_socket(host, port, timeout, getattr(self, "source_address", None))
+        if isinstance(self, smtplib.SMTP_SSL):
+            sock = self.context.wrap_socket(sock, server_hostname=self._host)
+        return sock
+
+    def _create_socket(self, timeout=None):                   # imaplib
+        if timeout is not None and not timeout:
+            raise ValueError("Non-blocking socket (timeout=0) is not supported")
+        sock = mail_socket(self.host, self.port, timeout)
+        if isinstance(self, imaplib.IMAP4_SSL):
+            sock = self.ssl_context.wrap_socket(sock, server_hostname=self.host)
+        return sock
+
+
+@functools.lru_cache(maxsize=None)
+def guarded_mail(cls):
+    """cls (smtplib.SMTP, smtplib.SMTP_SSL, imaplib.IMAP4_SSL...) with its socket checked like fetch_page's. Use it
+    for every mail server a user typed in (after check_mail_host)."""
+    return type(f"Guarded{cls.__name__}", (_MailGuard, cls), {})
 
 
 def safe_href(url):

@@ -2580,11 +2580,11 @@ def mailbox_test(mid):
     try:
         port = int(mb["smtp_port"] or 587)
         net.check_mail_host(mb["smtp_host"], port, "smtp")
-        if port == 465:
-            with smtplib.SMTP_SSL(mb["smtp_host"], port, timeout=20) as s:
+        if port == 465:           # guarded: the address connected to is checked again (DNS rebinding)
+            with net.guarded_mail(smtplib.SMTP_SSL)(mb["smtp_host"], port, timeout=20) as s:
                 s.login(mb["smtp_user"], mb["smtp_password"])
         else:
-            with smtplib.SMTP(mb["smtp_host"], port, timeout=20) as s:
+            with net.guarded_mail(smtplib.SMTP)(mb["smtp_host"], port, timeout=20) as s:
                 s.starttls()
                 s.login(mb["smtp_user"], mb["smtp_password"])
     except Exception as exc:

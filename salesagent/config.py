@@ -53,6 +53,12 @@ def reset_account_env(token):
     _account_env.reset(token)
 
 
+def customer_scope():
+    """True while running as a customer account (its settings came from its own database, typed in by the customer -
+    e.g. its main mailbox's SMTP/IMAP server, which must then pass the same checks as any user-typed server)."""
+    return _account_env.get() is not None
+
+
 def current_account_id():
     """The customer account whose work is running (1 = the owner/platform)."""
     scoped = _account_env.get()
