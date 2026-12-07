@@ -16,8 +16,9 @@ for dst in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 
 done
 # DNS and replies to connections the container opened still pass
 add DOCKER-USER -s "$SUBNET" -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
-# the server's own addresses (its public IP too) are reached through INPUT, not FORWARD
-add INPUT -i br-adxscraper -p udp --dport 53 -j ACCEPT
-add INPUT -i br-adxscraper -p tcp --dport 53 -j ACCEPT
-iptables -C INPUT -i br-adxscraper -j DROP 2>/dev/null || iptables -A INPUT -i br-adxscraper -j DROP
+# The server's own addresses (its public IP, Docker gateways, anything listening on the host such as Caddy with
+# host networking) are reached through INPUT, not FORWARD: drop everything from this bridge at the TOP of INPUT,
+# before any ACCEPT rule (ufw, published ports). Containers here resolve DNS through Docker's own resolver.
+while iptables -D INPUT -i br-adxscraper -j DROP 2>/dev/null; do :; done
+iptables -I INPUT 1 -i br-adxscraper -j DROP
 echo "scraper network $NET ready ($SUBNET), internal addresses blocked"
