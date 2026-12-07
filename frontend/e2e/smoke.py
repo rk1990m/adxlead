@@ -256,7 +256,7 @@ with sync_playwright() as p:
     expect(page.get_by_role("heading", name="Add this to your website's DNS")).to_be_visible()
     page.get_by_role("heading", name="Add this to your website's DNS").scroll_into_view_if_needed()
     page.screenshot(path=str(OUT / "desktop-link-dns.png"), full_page=True)
-    expect(page.get_by_text("Bulk email").filter(visible=True)).to_have_count(1)   # only the tab, no Integrations card
+    expect(page.locator("main").get_by_text("Bulk email").filter(visible=True)).to_have_count(1)   # only the tab, no Integrations card (sidebar link is outside main)
 
     # bulk email: its own tab, step-by-step, cold emails never go through it
     page.goto(BASE + "/settings?tab=bulk")

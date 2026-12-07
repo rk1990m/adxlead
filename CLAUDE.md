@@ -349,6 +349,7 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
 `install.sh` then skips nginx) · `config.example.yaml` · `.env.example`.
 
 ## Frontend rules
+- App sidebar (`components/shell/app-shell.tsx` NAV_GROUPS): Overview/Today, then groups Outbound (campaigns, hunter, auditor, leads, mailboxes, emails), Inbound (inbound leads, bulk email = /settings?tab=bulk), Sales (inbox, pipeline, calendar, proposals, reports), Account.
 - Public website = route group `app/(site)` (layout with header/footer, `components/site/*`; copy in
   `components/site/content.ts`): home, features, solutions/[slug] (5 targets), pricing (USD + INR toggle, numbers
   from `/public/plans`), agencies, safety, security, help + help/[slug] guides, about, contact (early-access form),

@@ -1,45 +1,54 @@
 "use client";
 import { Logo } from "@/components/logo";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard,
   BarChart3, Bell, CalendarCheck, CalendarDays, ChevronsLeft, ChevronsRight, FileText, Gauge, Inbox, KanbanSquare, LogOut,
-  AtSign, Mail, UserCog, Menu, Plug, Radar, Search, Settings, ShieldCheck, Users, X, Megaphone, LifeBuoy, MailPlus } from "lucide-react";
+  AtSign, Mail, UserCog, Menu, Plug, Radar, Search, Settings, ShieldCheck, Users, X, Megaphone, LifeBuoy, MailPlus, Send } from "lucide-react";
 import { api } from "@/lib/api";
 import { ago, eventLabel, STATUS_LABEL } from "@/lib/format";
 import { useAuth } from "@/components/providers";
 import { Switch, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 
-const NAV: { href: string; label: string; icon: typeof Gauge; badge?: "approvals" | "inbox" }[] = [
-  { href: "/overview", label: "Overview", icon: Gauge },
-  { href: "/today", label: "Today", icon: CalendarCheck, badge: "approvals" },
-  { href: "/campaigns", label: "Campaigns", icon: Megaphone },
-  { href: "/hunter", label: "Lead Hunter", icon: Radar },
-  { href: "/auditor", label: "Website Auditor", icon: ShieldCheck },
-  { href: "/leads", label: "Leads", icon: Users },
-  { href: "/mailboxes", label: "Mailboxes", icon: AtSign },
-  { href: "/emails", label: "Emails", icon: Mail },
-  { href: "/inbox", label: "Inbox", icon: Inbox, badge: "inbox" },
-  { href: "/inbound", label: "Inbound leads", icon: MailPlus },
-  { href: "/pipeline", label: "Sales Pipeline", icon: KanbanSquare },
-  { href: "/calendar", label: "Calendar", icon: CalendarDays },
-  { href: "/proposals", label: "Proposals", icon: FileText },
-  { href: "/reports", label: "Reports", icon: BarChart3 },
-  { href: "/settings?tab=integrations", label: "Integrations", icon: Plug },
-  { href: "/settings", label: "Settings", icon: Settings },
-  { href: "/billing", label: "Plan and billing", icon: CreditCard },
-  { href: "/admin", label: "Admin", icon: UserCog },
-  { href: "/support-inbox", label: "Support inbox", icon: LifeBuoy },
+type NavItem = { href: string; label: string; icon: typeof Gauge; badge?: "approvals" | "inbox" };
+/** Sidebar groups: outbound (we write first) and inbound (they wrote first) are kept apart. */
+const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
+  { title: "", items: [
+    { href: "/overview", label: "Overview", icon: Gauge },
+    { href: "/today", label: "Today", icon: CalendarCheck, badge: "approvals" }] },
+  { title: "Outbound", items: [
+    { href: "/campaigns", label: "Campaigns", icon: Megaphone },
+    { href: "/hunter", label: "Lead Hunter", icon: Radar },
+    { href: "/auditor", label: "Website Auditor", icon: ShieldCheck },
+    { href: "/leads", label: "Leads", icon: Users },
+    { href: "/mailboxes", label: "Mailboxes", icon: AtSign },
+    { href: "/emails", label: "Emails", icon: Mail }] },
+  { title: "Inbound", items: [
+    { href: "/inbound", label: "Inbound leads", icon: MailPlus },
+    { href: "/settings?tab=bulk", label: "Bulk email", icon: Send }] },
+  { title: "Sales", items: [
+    { href: "/inbox", label: "Inbox", icon: Inbox, badge: "inbox" },
+    { href: "/pipeline", label: "Sales Pipeline", icon: KanbanSquare },
+    { href: "/calendar", label: "Calendar", icon: CalendarDays },
+    { href: "/proposals", label: "Proposals", icon: FileText },
+    { href: "/reports", label: "Reports", icon: BarChart3 }] },
+  { title: "Account", items: [
+    { href: "/settings?tab=integrations", label: "Integrations", icon: Plug },
+    { href: "/settings", label: "Settings", icon: Settings },
+    { href: "/billing", label: "Plan and billing", icon: CreditCard },
+    { href: "/admin", label: "Admin", icon: UserCog },
+    { href: "/support-inbox", label: "Support inbox", icon: LifeBuoy }] },
 ];
 
-function isActive(path: string, href: string) {
-  const base = href.split("?")[0];
+function isActive(path: string, href: string, tab: string | null) {
+  const [base, query] = href.split("?");
   if (base === "/") return path === "/";
-  if (href.includes("tab=integrations")) return false;
+  if (query) return path === base && query === `tab=${tab}`;
+  if (base === "/settings" && (tab === "integrations" || tab === "bulk")) return false;
   return path === base || path.startsWith(base + "/");
 }
 
@@ -82,7 +91,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Link>
           <button className="rounded p-1 text-muted hover:bg-sunken lg:hidden" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X className="size-4" /></button>
         </div>
-        <Nav collapsed={collapsed} path={path} />
+        <Suspense fallback={<Nav collapsed={collapsed} path={path} tab={null} />}><NavWithTab collapsed={collapsed} path={path} /></Suspense>
         <div className="border-t border-line p-2">
           <button onClick={toggle} className="hidden w-full items-center gap-2 rounded px-2 py-1.5 text-[13px] text-muted hover:bg-sunken hover:text-ink lg:flex"
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
@@ -111,7 +120,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 
-function Nav({ collapsed, path }: { collapsed: boolean; path: string }) {
+function NavWithTab(props: { collapsed: boolean; path: string }) {
+  const tab = useSearchParams().get("tab");
+  return <Nav {...props} tab={tab} />;
+}
+
+function Nav({ collapsed, path, tab }: { collapsed: boolean; path: string; tab: string | null }) {
   const { me } = useAuth();
   const { data: counts } = useQuery({
     queryKey: ["nav-counts"],
@@ -126,23 +140,35 @@ function Nav({ collapsed, path }: { collapsed: boolean; path: string }) {
   });
   return (
     <nav className="flex-1 overflow-y-auto p-2" aria-label="Main">
-      <ul className="space-y-0.5">
-        {NAV.filter((n) => ((n.href !== "/admin" && n.href !== "/support-inbox") || me?.is_admin) && (n.href !== "/billing" || me?.workspace?.kind === "customer")).map((n) => {
-          const active = isActive(path, n.href);
-          const count = n.badge ? counts?.[n.badge] : 0;
-          return (
-            <li key={n.href}>
-              <Link href={n.href} title={collapsed ? n.label : undefined} aria-current={active ? "page" : undefined}
-                className={cx("group flex items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-[7px] text-[13.5px] transition-colors",
-                  active ? "bg-pine-tint font-medium text-pine-deep" : "text-muted hover:bg-sunken hover:text-ink")}>
-                <n.icon className={cx("size-[17px] shrink-0", active ? "text-pine" : "")} aria-hidden />
-                {!collapsed && <span className="flex-1 truncate">{n.label}</span>}
-                {!collapsed && !!count && <span className="num rounded bg-amber-tint px-1.5 text-[11px] font-semibold text-amber">{count}</span>}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
+      {NAV_GROUPS.map((g) => {
+        const items = g.items.filter((n) => ((n.href !== "/admin" && n.href !== "/support-inbox") || me?.is_admin)
+          && (n.href !== "/billing" || me?.workspace?.kind === "customer"));
+        if (!items.length) return null;
+        return (
+          <div key={g.title || "top"} className={g.title ? "mt-3" : ""}>
+            {g.title && (collapsed
+              ? <div className="mx-2.5 mb-1.5 border-t border-line" aria-hidden />
+              : <p className="px-2.5 pb-1 text-[12px] font-medium text-muted">{g.title}</p>)}
+            <ul className="space-y-0.5" aria-label={g.title || undefined}>
+              {items.map((n) => {
+                const active = isActive(path, n.href, tab);
+                const count = n.badge ? counts?.[n.badge] : 0;
+                return (
+                  <li key={n.href}>
+                    <Link href={n.href} title={collapsed ? n.label : undefined} aria-current={active ? "page" : undefined}
+                      className={cx("group flex items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-[7px] text-[13.5px] transition-colors",
+                        active ? "bg-pine-tint font-medium text-pine-deep" : "text-muted hover:bg-sunken hover:text-ink")}>
+                      <n.icon className={cx("size-[17px] shrink-0", active ? "text-pine" : "")} aria-hidden />
+                      {!collapsed && <span className="flex-1 truncate">{n.label}</span>}
+                      {!collapsed && !!count && <span className="num rounded bg-amber-tint px-1.5 text-[11px] font-semibold text-amber">{count}</span>}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
     </nav>
   );
 }
