@@ -4,7 +4,7 @@
 # Rate limits: stock Caddy has none; the app's own limits still apply (sign-in lockout, sign-ups per IP,
 # free tools per IP). Caddy passes the real visitor IP in X-Forwarded-For, which the app reads (ProxyFix).
 
-adxlead.com, www.adxlead.com {
+adxlead.com, www.adxlead.com, app.adxlead.com {
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		-Server

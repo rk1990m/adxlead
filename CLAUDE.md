@@ -133,6 +133,12 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   news; blocked chats are disconnected; the token never appears in errors. Only api.telegram.org.
 - Campaign results: `GET /campaigns/<id>/results` (sent, replied, following up, no reply, unsubscribed, bounced,
   recovered, waiting) and the page `/campaigns/results?id=`.
+- Website vs app host (`web/app.py::split_hosts/site_or_app`): when the owner's APP_URL (else Settings > Website
+  "Dashboard address", read from the process env, never a customer's) is an https `app.` host, adxlead.com serves only
+  website pages + `BOTH_HOSTS` (public API, auth/me, audit/proposal/pay/u/book/cal, webhooks, privacy, static, .md) and
+  301/308-redirects the rest to the app host; the app host sends website pages back and `/` to `/today`. Link domains are
+  untouched. Caddy block lists app.adxlead.com. Set the address only after app.adxlead.com resolves and has HTTPS
+  (else adxlead.com/login points at a host that doesn't open). Tests: `tests/test_hosts.py`.
 - Link domain: `PUBLIC_BASE_URL` is the user's own link domain (e.g. link.trycloudeskwork.com, A record to the
   server; Settings, Integrations, Website shows the record and checks it via `GET /settings/link-dns`).
   `deploy/add-link-domain.sh <domain>` installs `deploy/nginx-links.conf` (only /audit, /proposal, /pay, /u,

@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+from urllib.parse import urlparse
 from pathlib import Path
 import secrets
 import threading
@@ -161,6 +162,48 @@ def _record_fail(*keys):
 
 def cfg():
     return ss.config_for(conn(), load_config)
+
+
+# Website and app on separate hosts: adxlead.com = the public website, app.adxlead.com = the app. Turned on by the
+# owner's app address (APP_URL, else Settings > Website "Dashboard address") pointing at an "app." host; until then
+# everything stays on one host. Read from the process environment (the owner's), never a customer's settings.
+BOTH_HOSTS = ("/api/v1/public/", "/api/v1/auth/me", "/audit/", "/proposal/", "/pay/", "/u/", "/book/", "/cal/",
+              "/webhooks/", "/static/", "/privacy", "/_next/", "/favicon", "/icon", "/apple-icon", "/og.png",
+              "/robots.txt", "/sitemap", "/llms.txt", "/maps/", "/health")
+
+
+def split_hosts():
+    """(site host, app host, app base URL) when the website and the app live on different hosts, else None."""
+    base = (os.environ.get("APP_URL") or os.environ.get("DASHBOARD_URL") or "").strip().rstrip("/")
+    host = (urlparse(base).hostname or "").lower() if base.startswith("https://") else ""
+    if not host.startswith("app.") or host.count(".") < 2:
+        return None
+    return host[4:], host, base
+
+
+@app.before_request
+def site_or_app():
+    """adxlead.com serves the website (and the public pages every host serves); everything else moves to the app
+    host. The app host sends website pages back to the website."""
+    hosts = split_hosts()
+    if not hosts:
+        return None
+    site, app_host, base = hosts
+    host = (request.host or "").split(":")[0].lower()
+    path = request.path
+    shared = path.startswith(BOTH_HOSTS) or path.endswith(".md")
+    code = 301 if request.method in ("GET", "HEAD") else 308
+    qs = ("?" + request.query_string.decode("latin-1")) if request.query_string else ""
+    if host in (site, "www." + site):
+        if shared or _is_site_page(path):
+            return None
+        return redirect(base + path + qs, code=code)
+    if host == app_host:
+        if path in LANDING_PATHS:
+            return redirect("/today", code=302)
+        if _is_site_page(path) and not shared:
+            return redirect(f"https://{site}{path}{qs}", code=code)
+    return None
 
 
 @app.before_request
