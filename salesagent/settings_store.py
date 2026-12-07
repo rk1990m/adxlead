@@ -77,6 +77,9 @@ ENV_FIELDS = [
     ("PAGESPEED_API_KEY", "PageSpeed API key (optional)", "Adds Google speed scores to audits", True, "Optional"),
     ("REOON_API_KEY", "Reoon email checker key (optional)", "reoon.com -> API. Checks each address before the first cold email; free plan 600 checks a month", True, "Optional"),
     ("ZEROBOUNCE_API_KEY", "ZeroBounce key (optional)", "Used only when no Reoon key is set", True, "Optional"),
+    ("GOOGLE_SERVICE_ACCOUNT_JSON", "Service account key (JSON)", "Google Cloud console: a project with the Google Sheets API on, "
+     "IAM > Service accounts > Keys > Add key > JSON. Paste the whole file. Users share their lead sheet with its email "
+     "(Viewer) - no Google sign-in for them.", True, "Google Sheets"),
 ]
 ENV_NAMES = {f[0] for f in ENV_FIELDS}
 

@@ -5,6 +5,7 @@ CSRF: every non-GET request must send the session's token in the X-CSRF-Token he
 multipart for uploads). Data always comes from the database - nothing here is mocked.
 """
 import csv
+import re
 import io
 import json
 import logging
@@ -17,7 +18,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import abuse, account_data, accounts, bookcal, mailer, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
+from .. import abuse, goals, inbound, account_data, accounts, bookcal, mailer, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from .. import words as _words
 from ..config import env
@@ -830,7 +831,7 @@ def lead_create():
     dup = db.existing_lead(conn(), camp, co["id"] if co else None, email)
     if dup:
         return jsonify(error="duplicate", message=f"Already in this campaign as {dup['company']}.", lead_id=dup["id"]), 409
-    lid = db.add_lead(conn(), source="manual", company=company or domain, website=website, domain=domain, email=email,
+    lid = db.add_lead(conn(), source="manual", origin="uploaded", company=company or domain, website=website, domain=domain, email=email,
                       contact_name=data.get("contact_name"), city=data.get("city"), country=data.get("country"),
                       signal="Added by hand", campaign_id=cid)
     if not lid:
@@ -1012,7 +1013,7 @@ def hunter_import():
         if not company:
             bad += 1
             continue
-        lid = db.add_lead(conn(), source="import", company=company, website=website, domain=domain,
+        lid = db.add_lead(conn(), source="import", origin="uploaded", company=company, website=website, domain=domain,
                           email=(row["email"] or "").lower() or None, phone=row["phone"],
                           contact_name=row["contact_name"], city=row["city"], country=row["country"],
                           signal=f"Imported from {fname}"[:200], campaign_id=cid)
@@ -1288,7 +1289,7 @@ def pipeline():
     names = {}
     if cp:
         camp = campaigns.get(c, cp)
-        names = _words.stage_labels(json.loads(camp["settings"] or "{}").get("words")) if camp else {}
+        names = _words.stage_labels(goals.words_for(json.loads(camp["settings"] or "{}"))) if camp else {}
     return jsonify(columns=[{"id": s, "label": names.get(s, l), "droppable": s in DROP_TARGETS, "items": cols[s]} for s, l, _ in STAGES],
                    lost_reasons=[{"id": k, "label": v} for k, v in _words.REASONS.items() if k not in ("crm", "no_reply")])
 
@@ -1541,7 +1542,20 @@ def _clean_settings(data):
             "auditor": {"checks": [x for x in ((data.get("auditor") or {}).get("checks") or []) if x in auditor.ALL_CHECKS]},
             "interest": booking.clean(data.get("interest")),
             "words": _words.clean(data.get("words")),
-            "formats": formats.clean(data.get("formats"))}
+            "formats": formats.clean(data.get("formats")),
+            "goal": goals.clean(data.get("goal")),
+            "inbound": _clean_inbound(data.get("inbound"))}
+
+
+def _clean_inbound(d):
+    """Inbound reply mode, Direct proposal switch and the links a goal needs (all the user's own)."""
+    d = d if isinstance(d, dict) else {}
+    form_link = str(d.get("form_link") or "").strip()[:500]
+    if form_link and not form_link.startswith("https://"):
+        raise ValueError("The registration / form link must start with https://")
+    return {"reply_mode": d.get("reply_mode") if d.get("reply_mode") in inbound.REPLY_MODES else "first10",
+            "direct_proposal": bool(d.get("direct_proposal")), "form_link": form_link,
+            "address": " ".join(str(d.get("address") or "").split())[:300]}
 
 
 def _clean_payment(data, old):
@@ -2241,7 +2255,8 @@ def mailbox_inbound(mid):
 @api_login_required
 def crm_status():
     from .. import crm
-    return jsonify(**crm.status(conn()), statuses=list(crm.STATUSES))
+    return jsonify(**crm.status(conn()), statuses=list(crm.STATUSES), providers=list(crm.PROVIDERS),
+                   zoho_dcs=[{"id": k, "label": v} for k, v in crm.ZOHO_DCS.items()])
 
 
 @bp.post("/crm/connect")
@@ -2249,12 +2264,15 @@ def crm_status():
 def crm_connect():
     from .. import crm
     try:
-        return jsonify(**crm.connect(conn(), str(body().get("token") or "")))
+        d = body()
+        p = d.get("provider") if d.get("provider") in crm.PROVIDERS[1:] else "hubspot"
+        return jsonify(**crm.connect(conn(), str(d.get("token") or ""), provider_=p,
+                                     **{k: str(d.get(k) or "") for k in ("client_id", "client_secret", "refresh_token", "dc")}))
     except crm.CRMError as exc:
         return jsonify(error="bad_request", message=str(exc)), 400
     except Exception as exc:
-        log.warning("crm connect failed: %s", exc)
-        return jsonify(error="bad_request", message="Couldn't reach HubSpot. Try again in a minute."), 400
+        log.warning("crm connect failed: %s", type(exc).__name__)       # never the request: it may carry a token
+        return jsonify(error="bad_request", message="Couldn't reach the CRM. Try again in a minute."), 400
 
 
 @bp.post("/crm/disconnect")
@@ -2299,8 +2317,193 @@ def campaign_inbound(cid):
     url = f"{base}/in/{src['token']}" if base and src else None
     boxes = [{"id": m["id"], "address": mailboxes.address(m) or "", "on": m["inbound_campaign_id"] == cid}
              for m in mailboxes.all_mailboxes(c)]
+    from .. import crm, sheets
     return jsonify(url=url, needs_domain=not base, stats=inbound.stats(c, cid), mailboxes=boxes,
-                   first_approvals=inbound.FIRST_APPROVALS)
+                   first_approvals=inbound.FIRST_APPROVALS, reply_modes=list(inbound.REPLY_MODES),
+                   google_url=f"{url}/google" if url else None, google_key_set=bool(src and src["google_key"]),
+                   sheet={"id": src["sheet_id"] if src else None, "tab": src["sheet_tab"] if src else None,
+                          "mapping": json.loads(src["sheet_map"] or "{}") if src else {},
+                          "rows_read": src["sheet_row"] if src else None},
+                   sheets_ready=bool(sheets.account_email()), share_with=sheets.account_email(),
+                   hubspot={"connected": crm.provider(c) == "hubspot" and crm.connected(c),
+                            "form_id": src["hubspot_form"] if src else None})
+
+
+def _inbound_src(cid):
+    c = conn()
+    campaigns.get(c, cid) or abort(404)
+    return c, inbound.source_for(c, cid)
+
+
+@bp.post("/campaigns/<int:cid>/inbound/google")
+@api_login_required
+def campaign_inbound_google(cid):
+    """The key typed into the Google Ads lead form (Webhook integration). Saved encrypted; blank removes it."""
+    c, _src = _inbound_src(cid)
+    key = str(body().get("key") or "").strip()
+    if key and len(key) < 8:
+        return jsonify(error="short", message="Use a key of at least 8 characters (the same one you type in Google Ads)."), 400
+    inbound.set_google_key(c, cid, key)
+    return jsonify(ok=True, google_key_set=bool(key))
+
+
+@bp.post("/campaigns/<int:cid>/inbound/sheet/preview")
+@api_login_required
+def campaign_inbound_sheet_preview(cid):
+    """Column headers of the shared sheet and the suggested mapping (the user confirms it)."""
+    from .. import sheets
+    _inbound_src(cid)
+    data = body()
+    try:
+        sid = sheets.sheet_id(data.get("sheet"))
+        heads, rows = sheets.headers(sid, data.get("tab") or "")
+    except sheets.SheetError as exc:
+        return jsonify(error="sheet", message=str(exc)), 400
+    return jsonify(sheet_id=sid, headers=heads, rows=rows, mapping=sheets.suggest(heads), fields=list(sheets.FIELDS))
+
+
+@bp.put("/campaigns/<int:cid>/inbound/sheet")
+@api_login_required
+def campaign_inbound_sheet_save(cid):
+    """Start reading new rows of the sheet (rows already there are skipped unless import_existing)."""
+    from .. import sheets
+    c, src = _inbound_src(cid)
+    data = body()
+    if not data.get("sheet"):
+        c.execute("UPDATE inbound_sources SET sheet_id=NULL, sheet_tab=NULL, sheet_map=NULL, sheet_row=NULL WHERE id=?", (src["id"],))
+        c.commit()
+        return jsonify(ok=True, sheet=None)
+    try:
+        sid = sheets.sheet_id(data.get("sheet"))
+        mapping = sheets.clean_mapping(data.get("mapping"))
+        heads, rows = sheets.headers(sid, data.get("tab") or "")
+    except sheets.SheetError as exc:
+        return jsonify(error="sheet", message=str(exc)), 400
+    start = 1 if data.get("import_existing") else 1 + rows
+    c.execute("UPDATE inbound_sources SET sheet_id=?, sheet_tab=?, sheet_map=?, sheet_row=? WHERE id=?",
+              (sid, str(data.get("tab") or "")[:100], json.dumps(mapping), start, src["id"]))
+    c.commit()
+    return jsonify(ok=True, sheet={"id": sid, "headers": heads, "mapping": mapping, "rows_read": start})
+
+
+@bp.get("/crm/hubspot/forms")
+@api_login_required
+def crm_hubspot_forms():
+    from .. import crm
+    try:
+        return jsonify(forms=crm.hubspot_forms(conn()))
+    except crm.CRMError as exc:
+        return jsonify(error="crm", message=str(exc)), 400
+
+
+@bp.put("/campaigns/<int:cid>/inbound/hubspot")
+@api_login_required
+def campaign_inbound_hubspot(cid):
+    """Pull this HubSpot form's submissions into the campaign (HubSpot must be the connected CRM)."""
+    from .. import crm
+    c, src = _inbound_src(cid)
+    form_id = str(body().get("form_id") or "").strip()[:80]
+    if form_id and not crm.connected(c):
+        return jsonify(error="crm", message="Connect HubSpot first (Settings, CRM)."), 400
+    if form_id and not re.fullmatch(r"[A-Za-z0-9-]{8,80}", form_id):
+        return jsonify(error="form", message="Pick a form from the list."), 400
+    c.execute("UPDATE inbound_sources SET hubspot_form=?, hubspot_after=? WHERE id=?",
+              (form_id or None, str(int(time.time() * 1000)) if form_id else None, src["id"]))
+    c.commit()
+    return jsonify(ok=True, form_id=form_id or None)
+
+
+@bp.get("/calendly")
+@api_login_required
+def calendly_status():
+    from .. import calendly
+    return jsonify(**calendly.status(conn()))
+
+
+@bp.post("/calendly/connect")
+@account_owner_required
+def calendly_connect():
+    from .. import calendly
+    try:
+        return jsonify(**calendly.connect(conn(), str(body().get("token") or "")))
+    except calendly.CalendlyError as exc:
+        return jsonify(error="bad_request", message=str(exc)), 400
+    except Exception as exc:
+        log.warning("calendly connect failed: %s", type(exc).__name__)
+        return jsonify(error="bad_request", message="Couldn't reach Calendly. Try again in a minute."), 400
+
+
+@bp.post("/calendly/disconnect")
+@account_owner_required
+def calendly_disconnect():
+    from .. import calendly
+    if body().get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm: Calendly meetings stop coming in."), 400
+    return jsonify(**calendly.disconnect(conn()))
+
+
+@bp.post("/calendly/sync")
+@api_login_required
+def calendly_sync():
+    from .. import calendly
+    out = calendly.sync(conn(), cfg())
+    return jsonify(result=out, **calendly.status(conn()))
+
+
+@bp.get("/goals")
+@api_login_required
+def goal_options():
+    return jsonify(goals=goals.options())
+
+
+@bp.get("/inbound")
+@api_login_required
+def inbound_list():
+    """The Inbound tab: everyone who contacted the user first, newest first."""
+    a = request.args
+    items = inbound.listing(conn(), campaign_id=_camp_param() or None, origin=a.get("origin"), source=a.get("source"),
+                            status=a.get("status"), q=(a.get("q") or "").strip())
+    return jsonify(items=items, sources=[{"id": k, "label": v} for k, v in inbound.SOURCES.items() if k != "upload"],
+                   origins=list(inbound.ORIGINS))
+
+
+@bp.get("/inbound/report")
+@api_login_required
+def inbound_report():
+    try:
+        days = max(1, min(365, int(request.args.get("days") or 90)))
+    except ValueError:
+        days = 90
+    return jsonify(rows=inbound.report(conn(), days=days, campaign_id=_camp_param() or None), days=days)
+
+
+@bp.post("/inbound/<int:lead_id>/release")
+@api_login_required
+def inbound_release(lead_id):
+    """A held (suspicious) lead is real: answer it now."""
+    if body().get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm that this person is real."), 400
+    c = conn()
+    db.get_lead(c, lead_id) or abort(404)
+    if not inbound.release(c, cfg(), lead_id):
+        return jsonify(error="not_held", message="This lead isn't held."), 400
+    return jsonify(ok=True, lead=dict(db.get_lead(c, lead_id)))
+
+
+@bp.post("/inbound/<int:lead_id>/fake")
+@api_login_required
+def inbound_fake(lead_id):
+    """The owner agrees a held lead is fake: it stays out and the address is never answered."""
+    if body().get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm that this lead is fake."), 400
+    c = conn()
+    lead = db.get_lead(c, lead_id) or abort(404)
+    if lead["origin"] != "suspicious":
+        return jsonify(error="not_held", message="Only held leads can be marked fake."), 400
+    if lead["email"]:
+        db.suppress(c, lead["email"], "fake inbound lead", db.account_of(c, lead))
+    db.set_status(c, lead_id, "disqualified", "fake inbound lead (you checked)")
+    return jsonify(ok=True)
 
 
 @bp.post("/campaigns/<int:cid>/inbound/renew")

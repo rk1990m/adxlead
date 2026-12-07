@@ -7,7 +7,7 @@ import { ArrowLeft, Check, ChevronDown, Circle, Globe, Plus, Sparkles, Trash2, U
 import { api } from "@/lib/api";
 import { fileProblem } from "@/lib/format";
 import { CampaignLogo } from "@/components/campaign-logo";
-import type { BusinessProfile, Campaign, Mailbox, CampaignsResponse, Formats, Interest, PlaybookDraft, PriceItem, ProfileResponse, Words } from "@/lib/campaigns";
+import type { BusinessProfile, Campaign, Mailbox, CampaignsResponse, Formats, GoalOption, InboundSettings, Interest, PlaybookDraft, PriceItem, ProfileResponse, ReplyMode, Words } from "@/lib/campaigns";
 import { Badge, Button, Checkbox, Field, Input, Panel, PasswordInput, Select, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { HealthTag } from "@/components/mailbox-health";
@@ -33,6 +33,8 @@ type Form = {
   pb_type: string; contact_roles: string; angle: string; report: boolean; answers: BusinessProfile;
   interest: Interest;
   words: Partial<Words>;
+  goal: string;
+  inbound: InboundSettings;
   formats: Formats;
 };
 const ANSWER_KEYS = ["customers", "deal_size", "regions", "buyers", "not_fit", "when_needed"] as const;
@@ -60,6 +62,8 @@ function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
     report: c?.playbook ? !!c.playbook.report : false, answers: { ...(c?.profile || {}) },
     interest: emptyInterest(s.interest),
     words: { ...(s.words || {}) },
+    goal: s.goal || "",
+    inbound: { reply_mode: "first10", direct_proposal: false, form_link: "", address: "", ...(s.inbound || {}) },
     formats: emptyFormats(s.formats),
   };
 }
@@ -83,6 +87,8 @@ function toPayload(f: Form) {
       auditor: { checks: f.checks },
       interest: f.interest,
       words: f.words,
+      goal: f.goal || null,
+      inbound: f.inbound,
       formats: f.formats,
     },
     ...(f.pb_type ? { playbook: { type: f.pb_type, contact_roles: byLine(f.contact_roles), angle: f.angle, report: f.report, buyer: f.ideal_customer } } : {}),
@@ -562,6 +568,9 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
           savedApproved={campaign?.formats_approved && f.formats.approved}
           draftPayload={() => { const p = toPayload(f); return { campaign_id: campaign?.id, settings: p.settings, playbook: p.playbook }; }} />}
 
+        {show(2) && <GoalPanel goal={f.goal} inbound={f.inbound} pricing={f.pricing}
+          onChange={(goal, inbound) => setF((x) => ({ ...x, goal, inbound }))} />}
+
         {show(2) && <InterestPanel value={f.interest} onChange={(interest) => setF((x) => ({ ...x, interest }))} effective={campaign?.interest_effective}
           bookingLink={f.booking_link} onBookingLink={(booking_link) => setF((x) => ({ ...x, booking_link }))} />}
 
@@ -732,6 +741,48 @@ const WORD_PRESETS: Record<string, Words> = {
 const WORD_KEYS: [keyof Words, string][] = [["lead", "A lead is called"], ["interested", "Interested"], ["meeting_booked", "Call booked"], ["won", "Won"]];
 
 /** The campaign's own words for its pipeline (only labels change). */
+const REPLY_MODES: [ReplyMode, string, string][] = [
+  ["first10", "First 10 wait for me", "The first 10 replies to people who contact you wait for your approval, then they go on their own."],
+  ["instant", "Answer at once", "Replies go out the moment they pass the safety and quality checks."],
+  ["always", "Always ask me", "Every reply to someone who contacts you waits for your approval."]];
+
+function GoalPanel({ goal, inbound, pricing, onChange }: { goal: string; inbound: InboundSettings; pricing: string;
+  onChange: (goal: string, inbound: InboundSettings) => void }) {
+  const q = useQuery({ queryKey: ["goals"], queryFn: () => api.get<{ goals: GoalOption[] }>("/goals"), staleTime: 3600_000 });
+  const cur = q.data?.goals.find((g) => g.id === goal);
+  const set = (patch: Partial<InboundSettings>) => onChange(goal, { ...inbound, ...patch });
+  return (
+    <Panel title="Goal and replies">
+      <p className="mb-3 max-w-[72ch] text-[13px] text-muted">What a win is for this campaign. Replies offer the next step for it (a proposal, a booking, a reservation, a call back) and the pipeline uses its words unless you set your own below.</p>
+      <Field label="Goal" htmlFor="c-goal">
+        <Select id="c-goal" value={goal} onChange={(e) => onChange(e.target.value, inbound)}>
+          <option value="">Not set (replies suggest a call)</option>
+          {(q.data?.goals || []).map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
+        </Select>
+      </Field>
+      {cur && <p className="mt-2 text-[12.5px] text-muted">A win: {cur.won}.{cur.needs.length > 0 && <> Needs {cur.needs.join(" and ")} - until it&apos;s set up, replies only ask the lead for details and you get a note.</>}</p>}
+      {(goal === "admission" || goal === "event" || goal === "donation") && (
+        <div className="mt-3 max-w-xl"><Field label="Registration / form link" htmlFor="c-formlink" hint="Your own page where people sign up or pay. Starts with https://">
+          <Input id="c-formlink" value={inbound.form_link} onChange={(e) => set({ form_link: e.target.value })} placeholder="https://yourschool.com/apply" /></Field></div>)}
+      {goal === "site_visit" && (
+        <div className="mt-3 max-w-xl"><Field label="Visit address" htmlFor="c-addr">
+          <Input id="c-addr" maxLength={300} value={inbound.address} onChange={(e) => set({ address: e.target.value })} /></Field></div>)}
+      <fieldset className="mt-4">
+        <legend className="text-[13px] font-medium">Replies to people who contact you</legend>
+        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          {REPLY_MODES.map(([id, title, body]) => <Choice key={id} on={inbound.reply_mode === id} onClick={() => set({ reply_mode: id })} title={title} body={body} />)}
+        </div>
+      </fieldset>
+      <div className="mt-4">
+        <Checkbox label="Direct proposal: when someone asks for one item on my price list, send the proposal with the payment link at once"
+          checked={inbound.direct_proposal} disabled={pricing !== "list"} onChange={(e) => set({ direct_proposal: e.target.checked })} />
+        <p className="mt-1 max-w-[72ch] pl-6 text-[12.5px] text-muted">{pricing !== "list" ? "Needs this campaign's own price list (Pricing above)." :
+          "List price only, no extra discount, and only for people who contacted you (never uploaded or suspicious leads). Discount, contract or NDA questions always come to you. Off: the proposal is drafted for you to send."}</p>
+      </div>
+    </Panel>
+  );
+}
+
 function WordsPanel({ value, onChange }: { value: Partial<Words>; onChange: (v: Partial<Words>) => void }) {
   const cur = { ...WORD_PRESETS.Standard, ...value };
   return (

@@ -46,6 +46,8 @@ def fake_mx(monkeypatch):
     from salesagent import auditor
     auditor._mx_cache.clear()
     monkeypatch.setattr(auditor, "has_mx", lambda domain: True)
+    from salesagent import inbound
+    monkeypatch.setattr(inbound, "mail_check", lambda domain: True)
 
 
 @pytest.fixture(autouse=True)

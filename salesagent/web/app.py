@@ -37,7 +37,7 @@ MAX_TRACKED = 10000
 _fails = defaultdict(deque)
 
 PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static", "unsubscribe_page", "payment_webhook", "saas_webhook",
-                    "booking_page", "inbound_capture"}
+                    "booking_page", "inbound_capture", "inbound_google"}
 BOARD = ["in_sequence", "replied", "interested", "meeting_booked", "proposal_sent", "won", "nurture"]
 
 _conn = None
@@ -839,24 +839,45 @@ def inbound_capture(token):
     src = c.execute("SELECT * FROM inbound_sources WHERE token=?", (token,)).fetchone() or abort(404)
     is_json = request.is_json
     data = (request.get_json(silent=True) or {}) if is_json else request.form.to_dict()
+    if not isinstance(data, dict):
+        data = {}
     ip = request.remote_addr or ""               # ProxyFix: the real client address
     if not inbound.allowed(c, src, ip):
         return _cors(jsonify(ok=False, error="Too many messages, try again later.")), 429
     camp = campaigns.get(c, src["campaign_id"])
     if camp is None:
         abort(404)
-    out = run_bg_safe(lambda: inbound.receive(c, cfg(), src["campaign_id"], data, channel="form"))
-    ok = out.get("result") != "invalid"
+    site = (campaigns.for_lead(c, cfg(), {"campaign_id": src["campaign_id"]}).get("offer") or {}).get("website") or ""
+    shape = inbound.from_json(data) if is_json else inbound.from_form(data, request.headers, site)
+    out = run_bg_safe(lambda: inbound.receive(c, cfg(), src["campaign_id"], data, channel="form", lead_shape=shape, ip=ip))
+    ok = out.get("result") not in ("invalid", "error")
     if is_json:
         return _cors(jsonify(ok=ok, error=None if ok else "A valid email and a message are needed.")), 200 if ok else 400
     back = str(data.get("redirect") or "")
-    site = (campaigns.for_lead(c, cfg(), {"campaign_id": src["campaign_id"]}).get("offer") or {}).get("website") or ""
     host = lambda u: (urlparse(u if "://" in u else "https://" + u).hostname or "").removeprefix("www.")
     if ok and back.startswith("https://") and site and host(back) == host(site):
         return redirect(back, code=303)
     return render_template("inbound_thanks.html", title="Thank you" if ok else "Something is missing",
                            message="Thanks - your message is in. We'll get back to you soon." if ok else
                            "Please go back and add a valid email address and a message."), 200 if ok else 400
+
+
+@app.route("/in/<token>/google", methods=["POST"])
+@as_link_account("inbound")
+def inbound_google(token):
+    """Google Ads lead form webhook (Lead form > Webhook integration: this URL + the key saved in the campaign).
+    Google expects 200 for a delivered lead; a wrong key gets 403 and nothing is stored."""
+    from .. import inbound
+    c = conn()
+    src = c.execute("SELECT * FROM inbound_sources WHERE token=?", (token,)).fetchone() or abort(404)
+    if not inbound.allowed(c, src, request.remote_addr or ""):
+        return jsonify(ok=False), 429
+    data = request.get_json(silent=True)
+    shape, err = inbound.from_google(data if isinstance(data, dict) else {}, inbound.google_key(src))
+    if err:
+        return jsonify(ok=False, error="key"), 403
+    out = run_bg_safe(lambda: inbound.receive(c, cfg(), src["campaign_id"], None, channel="google", lead_shape=shape))
+    return jsonify(ok=out.get("result") not in ("error",)), 200
 
 
 def _cors(resp):
