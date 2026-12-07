@@ -150,8 +150,10 @@ them first and people who booked a call.
 - Website sign-ups: Bulk email page, "Your subscribers", "Make my sign-up link" (needs the customer's link domain).
   They paste the ready form on their site, or send email + name to the link from a form plugin, Zapier, Make or n8n.
   Each person gets a confirm email from the customer's domain and joins only after clicking it (not counted in the
-  monthly emails). Ad and website form leads join the subscribers at once when they answered yes to a question like
-  "Send me updates and offers by email"; leads without that tick are only in "Everyone who contacted you first",
+  monthly emails). Leads who answered yes to a question like "Send me updates and offers by email" join the
+  subscribers at once when they came from a Google Ads lead form, a HubSpot form or a connected Google Sheet; a yes
+  on the website form or through Zapier / Make / n8n first gets the same confirm email and joins only after the click
+  (anyone can post an address to that link). Leads without that tick are only in "Everyone who contacted you first",
   which is unticked by default because those people report newsletters as spam more often.
 - Mailchimp or Brevo instead: Settings, Bulk email. AdxLead adds people who replied or paid to the customer's own
   list there. Guide: https://adxlead.com/help/mailchimp-brevo

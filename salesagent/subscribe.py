@@ -10,10 +10,12 @@ confirmed. Confirmation emails are not counted against the monthly bulk emails. 
 hour, 300 per link a day; bots (honeypot, under 2 seconds) get the normal answer but nothing is stored.
 
 Ad / website forms (inbound.py): a form answer whose question is about emails / updates / offers / newsletter
-and whose answer is yes (`consent_question`) puts that person straight on the list (`from_inbound`), source `ad`
-or `form`. Ad platforms and the customer's own form already checked the address, so no extra confirmation.
-People who contacted the customer without that tick stay in the "inbound" audience, which the app leaves
-unticked and warns about.
+and whose answer is yes (`consent_question`) puts that person on the list (`from_inbound`), source `ad` or `form`.
+Only sources the platform itself verified join at once: Google Ads lead forms (key-checked webhook), HubSpot forms
+and Google Sheet rows (`VERIFIED_CHANNELS`). A tick on the public `/in/<token>` link (website form snippet, Zapier,
+Make, n8n) can be posted by anyone with any address, so it goes through the same double opt-in as the sign-up link:
+`pending`, then a confirmation email, active only after the click. People who contacted the customer without that
+tick stay in the "inbound" audience, which the app leaves unticked and warns about.
 """
 import hashlib
 import json
@@ -222,7 +224,7 @@ def _confirm_link(conn, code):
 
 def confirmation_email(cfg, domain, to, name, link_url):
     offer = cfg.get("offer") or {}
-    company = offer.get("company") or domain
+    company = " ".join(str(offer.get("company") or domain).split())     # one line: it goes into From and Subject
     first = (name.split() or [""])[0][:40]
     body = (f"Hi{' ' + first if first else ''},\n\nPlease confirm that you want emails from {company}:\n{link_url}\n\n"
             "If you didn't sign up, ignore this email. You won't hear from us.")
@@ -336,10 +338,18 @@ def consent_question(answers):
     return None
 
 
-def from_inbound(conn, lead, f, label):
-    """A lead from an ad / website form that ticked 'email me': on the newsletter list (unless they opted out)."""
+VERIFIED_CHANNELS = ("google", "hubspot", "sheet")   # inbound.receive channels whose data the platform checked itself
+
+
+def from_inbound(conn, lead, f, label, verified=False):
+    """A lead from an ad / website form that ticked 'email me': on the newsletter list (unless they opted out).
+
+    verified=True (Google Ads key-checked webhook, HubSpot, Google Sheet): active at once. Otherwise (the public
+    /in/<token> link, where anyone can post any address with a 'yes'): pending, so `send_confirmations` emails a
+    confirm link and only the person's own click makes them active - strangers can't be put on the list."""
     q = consent_question(f.get("answers"))
-    email = (lead["email"] or "").lower()
+    # the address of the person who ticked - not the lead's (a colleague's form can attach to the same company lead)
+    email = (f.get("email") or lead["email"] or "").strip().lower()
     if not q or not EMAIL_RE.match(email):
         return False
     acct = _account(conn)
@@ -351,6 +361,16 @@ def from_inbound(conn, lead, f, label):
     row = conn.execute("SELECT * FROM news_contacts WHERE account_id=? AND email=?", (acct, email)).fetchone()
     if row and row["status"] in ("active", "bounced", "unsubscribed"):
         return row["status"] == "active"
+    if not verified:
+        if row:                       # already waiting for a confirmation click: leave it (no second email)
+            return False
+        link(conn)                    # the confirm link lives under the account's sign-up token: make sure it exists
+        conn.execute("INSERT INTO news_contacts (account_id, email, name, company, consent, source, lead_id, status, created_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?)", (acct, email, (f.get("name") or lead["contact_name"] or "")[:80],
+                                                   (f.get("company") or "")[:120], consent[:300], source, lead["id"], "pending",
+                                                   _iso(_now())))
+        conn.commit()
+        return False
     if row:
         conn.execute("UPDATE news_contacts SET status='active', consent=?, source=?, lead_id=?, confirmed_at=? WHERE id=?",
                      (consent[:300], source, lead["id"], _iso(_now()), row["id"]))

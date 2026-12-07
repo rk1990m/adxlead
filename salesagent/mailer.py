@@ -96,18 +96,38 @@ def html_body(text, logo, cid, brand=None):
             f'{body}<div style="margin-top:16px">{img}</div></div></body></html>')
 
 
+_ONE_ADDRESS = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\.[A-Za-z]{2,24}$")
+
+
+def one_line(value):
+    """A header value on one line: folded subjects from incoming mail ('...\r\n more') and CR/LF typed into names
+    become spaces, so no header can be added and EmailMessage doesn't refuse (and strand) the email."""
+    return " ".join(str(value or "").split())
+
+
+def single_recipient(to):
+    """`to` must be exactly one plain address. A list ('a@x, b@y') would slip past the suppression check, which looks
+    at the whole string, and mail people who unsubscribed or asked to be forgotten."""
+    to = str(to or "").strip()
+    if not _ONE_ADDRESS.match(to):
+        raise ValueError("not a single email address")
+    return to
+
+
 def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None, logo=None, reply_to=None, attachments=None,
          brand=None):
+    to = single_recipient(to)
     msg = EmailMessage()
     host, port, user, password = _smtp(mailbox)
     mb = mailbox or {}
     from_addr = mb.get("from_email") or (user if mb.get("own_server") else "") or env("FROM_EMAIL") or env("SMTP_USER")
-    from_name = mb.get("from_name") or env("FROM_NAME")
+    from_name = one_line(mb.get("from_name") or env("FROM_NAME"))
     msg["From"] = formataddr((from_name, from_addr)) if from_name else from_addr
     msg["To"] = to
-    msg["Subject"] = subject
+    msg["Subject"] = one_line(subject)
     msg_id = make_msgid(domain=from_addr.split("@")[-1] or "localhost")
     msg["Message-ID"] = msg_id
+    reply_to, in_reply_to = one_line(reply_to), one_line(in_reply_to)
     if reply_to:
         msg["Reply-To"] = reply_to
     if in_reply_to:
@@ -130,12 +150,12 @@ def send(to, subject, body, in_reply_to=None, mailbox=None, unsubscribe_url=None
         msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
     wrap = net.guarded_mail if _user_typed(mailbox) else (lambda cls: cls)
     if int(port) == 465:          # SSL from the start (Hostinger, Zoho and others recommend 465)
-        with wrap(smtplib.SMTP_SSL)(host, port, timeout=30) as s:
+        with wrap(smtplib.SMTP_SSL)(host, port, timeout=30, context=net.mail_tls()) as s:   # certificate verified
             s.login(user, password)
             s.send_message(msg)
     else:                          # 587 / 25 / 2525: plain connection upgraded with STARTTLS
         with wrap(smtplib.SMTP)(host, port, timeout=30) as s:
-            s.starttls()
+            s.starttls(context=net.mail_tls())     # certificate verified
             s.login(user, password)
             s.send_message(msg)
     return msg_id
@@ -347,7 +367,7 @@ def fetch_inbox(days=14, mailbox=None):
         if customer_scope():      # a customer's main mailbox: typed in by the customer
             net.check_mail_host(host, port, "imap")
     imap = net.guarded_mail(imaplib.IMAP4_SSL) if _user_typed(mailbox) else imaplib.IMAP4_SSL
-    with imap(host, port) as im:
+    with imap(host, port, ssl_context=net.mail_tls()) as im:      # certificate verified
         im.login(user, password)
         im.select("INBOX", readonly=True)
         _, data = im.search(None, f'(SINCE "{since}")')

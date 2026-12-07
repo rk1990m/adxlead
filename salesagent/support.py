@@ -95,7 +95,7 @@ def fetch(days=7):
     host, port = env("PLATFORM_IMAP_HOST"), int(env("PLATFORM_IMAP_PORT") or 993)
     net.check_mail_host(host, port, "imap")
     since = (datetime.now() - timedelta(days=days)).strftime("%d-%b-%Y")
-    with imaplib.IMAP4_SSL(host, port, timeout=30) as im:
+    with imaplib.IMAP4_SSL(host, port, timeout=30, ssl_context=net.mail_tls()) as im:   # certificate verified
         im.login(env("PLATFORM_IMAP_USER"), env("PLATFORM_IMAP_PASSWORD"))
         im.select("INBOX", readonly=True)
         _, data = im.search(None, f'(SINCE "{since}")')

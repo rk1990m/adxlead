@@ -233,7 +233,8 @@ def write_reviewed(conn, lead, step, cfg, previous=""):
                 out = llm.ask_json(prompt + feedback, system=SYSTEM, **llm.task("cold"))
                 s, b = (out.get("subject") or "").strip(), (out.get("body") or "").strip()
                 bad = guard.problems(f"{s}\n{b}", offer, pricing.price_summary_text() if cloudesk else "",
-                                     extra_urls=(audit_url(lead),), outside_text=lead["signal"] or "")
+                                     extra_urls=(audit_url(lead), lead["website"], lead["domain"]),   # their own site is fine
+                                     outside_text=lead["signal"] or "")
                 if bad:
                     log.warning("Writer: AI email for %s held back (%s); using the template", lead["company"], "; ".join(bad[:3]))
                     break

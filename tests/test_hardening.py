@@ -158,7 +158,7 @@ def test_port_465_uses_ssl(monkeypatch):
         def __init__(self, *a, **k): used.append(type(self).__name__)
         def __enter__(self): return self
         def __exit__(self, *a): return False
-        def starttls(self): used.append("starttls")
+        def starttls(self, *a, **k): used.append("starttls")
         def login(self, *a): pass
         def send_message(self, m): pass
 

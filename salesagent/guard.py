@@ -13,11 +13,23 @@ INJECTION = re.compile(r"(ignore (all |any |the )?(previous|prior|above|earlier)
                        r"you are now|disregard (your|the|all) (instructions|rules)|developer mode|jailbreak|"
                        r"new instructions?:|as an ai (language )?model)", re.I)
 URL_RE = re.compile(r"https?://[^\s<>()\"']+|www\.[^\s<>()\"']+", re.I)
-MONEY_RE = re.compile(r"(?:[$€£₹]\s?\d[\d,.]*|\d+(?:\.\d+)?\s?%|\b\d[\d,.]*\s?(?:usd|inr|eur|gbp|dollars|rupees)\b)", re.I)
+# Bare domains ("evil-pay.com/invoice", "bit.ly/x"): mail apps make them clickable too. Common link TLDs only, so tech
+# names like Node.js or ASP.NET aren't taken for links.
+BARE_RE = re.compile(r"(?<![\w@./-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|co|ly|me|info|biz|xyz|"
+                     r"app|dev|ai|in|us|uk|ru|cn|link|site|online|top|click|live|shop|store|tk|ml|ga|cf|gq|to|cc|gl|sh|"
+                     r"page|tv|ws|su|de|fr|work|vip|icu|buzz|cam|rest|cfd|sbs|lol|pw|win|bid|loan|mobi|pro|tech)"
+                     r"(?![\w-])(?:/[^\s<>()\"']*)?", re.I)
+MONEY_RE = re.compile(r"(?:[$€£₹]\s?\d[\d,.]*|\d+(?:\.\d+)?\s?(?:%|percent\b|per\s?cent\b)|"
+                      r"\b\d[\d,.]*\s?(?:usd|inr|eur|gbp|dollars|rupees|rs)\b|"
+                      r"\b(?:usd|inr|eur|gbp|rs\.?)\s?\d[\d,.]*)", re.I)
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+TECH_NAMES = {"asp.net", "vb.net", "ado.net"}     # technology names that look like domains (Microsoft's own sites)
 
 
 def _host(url):
+    # Browsers read "\\" as "/" in http(s) links: "https://evil.example\\@calendly.com" goes to evil.example, while
+    # urlparse alone would say calendly.com. Read it the browser's way.
+    url = url.replace("\\", "/")
     return (urlparse(url if "://" in url else "http://" + url).hostname or "").lower().removeprefix("www.")
 
 
@@ -25,8 +37,11 @@ def problems(text, offer, facts="", extra_urls=(), outside_text="", max_len=1500
     """Reasons the text must not go out automatically. Empty list = fine."""
     allowed = {_host(u) for u in (offer.get("booking_link"), env("PUBLIC_BASE_URL"), offer.get("website"), *extra_urls) if u}
     allowed.discard("")
+    allowed |= TECH_NAMES
     out = []
-    for url in URL_RE.findall(text or ""):
+    links = URL_RE.findall(text or "")
+    rest = EMAIL_RE.sub(" ", URL_RE.sub(" ", text or ""))       # bare domains outside full links and email addresses
+    for url in links + BARE_RE.findall(rest):
         h = _host(url)
         if not h or h not in allowed:
             out.append(f"link to {h or url[:40]}")

@@ -166,8 +166,9 @@ def export(conn, path):
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(rows[0].keys() if rows else ["id"])
-        for r in rows:
-            w.writerow(tuple(r))
+        from .account_data import _cell
+        for r in rows:          # company names come from the web: a spreadsheet must not run them as formulas
+            w.writerow([_cell(v) if isinstance(v, str) else v for v in tuple(r)])
     return len(rows)
 
 

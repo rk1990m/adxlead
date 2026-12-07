@@ -230,7 +230,7 @@ def test_cold_email_has_link_and_one_click_header(conn, cfg, monkeypatch):
         def __init__(self, *a, **k): pass
         def __enter__(self): return self
         def __exit__(self, *a): return False
-        def starttls(self): pass
+        def starttls(self, *a, **k): pass
         def login(self, *a): pass
         def send_message(self, msg): sent["msg"] = msg
 

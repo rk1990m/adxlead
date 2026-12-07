@@ -99,10 +99,12 @@ def _fence(text):
     return guard.fence(text, "conversation", "their_reply")
 
 
-def reply_problems(reply, cfg, their_text=""):
-    """Reasons an automatic reply must wait for the owner (it may have been steered by the prospect's email)."""
+def reply_problems(reply, cfg, their_text="", lead=None):
+    """Reasons an automatic reply must wait for the owner (it may have been steered by the prospect's email).
+    The lead's own website may be named back to them; any other domain waits for the owner."""
     facts = pricing.price_summary_text() if campaigns.uses_cloudesk_pricing(cfg) else ""
-    return guard.problems(reply, cfg.get("offer", {}), facts, outside_text=their_text, max_len=900)
+    own = (lead["website"], lead["domain"]) if lead is not None else ()
+    return guard.problems(reply, cfg.get("offer", {}), facts, extra_urls=own, outside_text=their_text, max_len=900)
 
 
 def analyse(conn, lead, text, cfg):
@@ -226,7 +228,7 @@ def handle_reply(conn, lead, msg, cfg, now):
         db.set_status(conn, lead["id"], "replied")
 
     topics = [t for t in ccfg.get("escalate_topics", []) if t.lower() in msg["body"].lower()]
-    risky = reply_problems(a["reply"], cfg, msg["body"]) if a["reply"] else []
+    risky = reply_problems(a["reply"], cfg, msg["body"], lead) if a["reply"] else []
     review = None
     if a["reply"] and not risky:
         facts = (pricing.price_summary_text() if campaigns.uses_cloudesk_pricing(cfg) else "") + " " + \

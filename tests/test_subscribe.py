@@ -145,11 +145,19 @@ def test_ad_form_tick_joins_the_list_and_no_tick_does_not(a, monkeypatch):
            "Send me updates and offers by email": "Yes", "What do you need?": "A new website"}
     no = {"name": "Ravi Jain", "email": "ravi@autoparts.example", "platform": "facebook", "ad_name": "Winter offer",
           "Send me updates and offers by email": "No", "What do you need?": "A new website"}
+    fake = FakeSes()
+    _domain(c, fake)
     assert a.c.post(f"/in/{token}", json=yes).status_code == 200
     assert a.c.post(f"/in/{token}", json=no).status_code == 200
     row = c.execute("SELECT * FROM news_contacts WHERE email='asha@dentalcare.example'").fetchone()
-    assert row["status"] == "active" and row["source"] == "ad" and "Winter offer" in row["consent"] and row["lead_id"]
+    # the public link can't prove who ticked it: double opt-in, not on the list before the person's own click
+    assert row["status"] == "pending" and row["source"] == "ad" and "Winter offer" in row["consent"] and row["lead_id"]
+    assert newsletter.audience(c, ["list"]) == []
     assert not c.execute("SELECT 1 FROM news_contacts WHERE email='ravi@autoparts.example'").fetchone()
+    assert subscribe.send_confirmations(c, _cfg(), client=fake) == 1
+    _, code = _confirm_code(fake, "asha@dentalcare.example")
+    s_token = subscribe.settings(c)["token"]
+    assert a.c.post(f"/s/{s_token}/confirm/{code}").status_code == 200
     assert {p["email"] for p in newsletter.audience(c, ["list"])} == {"asha@dentalcare.example"}
     assert "ravi@autoparts.example" in {p["email"] for p in newsletter.audience(c, ["inbound"])}   # only by choice
     assert subscribe.consent_question({"Keep me posted?": "agree"}) == "Keep me posted?"
@@ -200,3 +208,47 @@ def test_sign_up_redirect_backslash_trick_stays_on_site(a, monkeypatch):
     assert r.status_code == 200 and "Location" not in r.headers               # a browser would have gone to evil.example
     r = a.c.post(f"/s/{token}", data={"email": "lee@shop.example", "redirect": "https://cloudesk.example/thanks"})
     assert r.status_code == 303 and r.headers["Location"] == "https://cloudesk.example/thanks"
+
+
+def test_public_form_tick_cannot_put_strangers_on_the_list(a, monkeypatch):
+    """Anyone can read the /in/<token> link from the customer's website HTML and post any address with a 'yes'.
+    That must never make the customer newsletter a stranger: pending + one confirmation email, nothing more."""
+    monkeypatch.setattr(notify, "owner", lambda *a, **k: True)
+    monkeypatch.setattr(mailer, "send", lambda *a, **k: "<m@x>")
+    c = _c()
+    cid = campaigns.default_id(c)
+    token = inbound.source_for(c, cid)["token"]
+    a.c.post("/api/v1/auth/logout")
+    tick = {"Send me updates and offers by email": "yes", "message": "Need a website"}
+    # JSON claiming to be a Google Ads lead, and a form post with Google paid UTM tags: both still unverified
+    assert a.c.post(f"/in/{token}", json={"email": "victim1@stranger.example", "platform": "google", **tick}).status_code == 200
+    assert a.c.post(f"/in/{token}", data={"email": "victim2@stranger.example", "utm_medium": "cpc", "utm_source": "google",
+                                          "_t": "9", **tick}).status_code in (200, 302, 303)
+    # victim2 is attached to victim1's lead (same company domain): the tick is victim2's own, never victim1's again
+    rows = {r["email"]: r["status"] for r in c.execute("SELECT email, status FROM news_contacts")}
+    assert rows == {"victim1@stranger.example": "pending", "victim2@stranger.example": "pending"}
+    assert newsletter.audience(c, ["list"]) == []
+    # posting again doesn't re-send or activate
+    a.c.post(f"/in/{token}", json={"email": "victim1@stranger.example", "platform": "google", **tick})
+    assert c.execute("SELECT status FROM news_contacts WHERE email='victim1@stranger.example'").fetchone()[0] == "pending"
+
+
+def test_verified_sources_still_join_at_once(a, monkeypatch):
+    """Google Ads lead form webhook (key-checked), HubSpot and Google Sheet: the platform verified them."""
+    monkeypatch.setattr(notify, "owner", lambda *a, **k: True)
+    monkeypatch.setattr(mailer, "send", lambda *a, **k: "<m@x>")
+    c = _c()
+    cid = campaigns.default_id(c)
+    assert a.post(f"/campaigns/{cid}/inbound/google", json={"key": "zara-google-key-1"}).status_code == 200
+    token = inbound.source_for(c, cid)["token"]
+    lead = {"lead_id": "g-9", "google_key": "zara-google-key-1", "campaign_name": "Spring",
+            "user_column_data": [{"column_id": "FULL_NAME", "string_value": "Meera Shah"},
+                                 {"column_id": "EMAIL", "string_value": "meera@brightclinic.example"},
+                                 {"column_name": "Send me updates by email", "column_id": "Q1", "string_value": "Yes"}]}
+    assert a.c.post(f"/in/{token}/google", json=lead).status_code == 200
+    row = c.execute("SELECT * FROM news_contacts WHERE email='meera@brightclinic.example'").fetchone()
+    assert row["status"] == "active" and row["source"] == "ad"
+    shape = inbound.from_hubspot({"submittedAt": 1, "values": [{"name": "email", "value": "hub@clinic.example"},
+                                                               {"name": "newsletter", "value": "yes"}]})
+    inbound.receive(c, _cfg(), cid, None, channel="hubspot", lead_shape=shape)
+    assert c.execute("SELECT status FROM news_contacts WHERE email='hub@clinic.example'").fetchone()[0] == "active"

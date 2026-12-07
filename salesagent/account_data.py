@@ -61,7 +61,7 @@ def _csv(rows, cols):
 
 def _cell(v):
     s = str(v)
-    return "'" + s if s[:1] in ("=", "+", "-", "@") else s       # spreadsheet apps must not run formulas
+    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s       # spreadsheet apps must not run formulas
 
 
 def export_zip(conn, pc, account_id):

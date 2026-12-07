@@ -53,7 +53,7 @@ def test_email_carries_the_logo_inside_with_escaped_text(monkeypatch):
         def __init__(self, *a, **k): pass
         def __enter__(self): return self
         def __exit__(self, *a): return False
-        def starttls(self): pass
+        def starttls(self, *a, **k): pass
         def login(self, *a): pass
         def send_message(self, msg): sent["msg"] = msg
 
@@ -117,7 +117,7 @@ def test_business_name_links_to_its_site_in_every_email(monkeypatch, conn, cfg):
         def __init__(self, *a, **k): pass
         def __enter__(self): return self
         def __exit__(self, *a): return False
-        def starttls(self): pass
+        def starttls(self, *a, **k): pass
         def login(self, *a): pass
         def send_message(self, msg): sent["msg"] = msg
 

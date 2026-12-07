@@ -2581,11 +2581,11 @@ def mailbox_test(mid):
         port = int(mb["smtp_port"] or 587)
         net.check_mail_host(mb["smtp_host"], port, "smtp")
         if port == 465:           # guarded: the address connected to is checked again (DNS rebinding)
-            with net.guarded_mail(smtplib.SMTP_SSL)(mb["smtp_host"], port, timeout=20) as s:
+            with net.guarded_mail(smtplib.SMTP_SSL)(mb["smtp_host"], port, timeout=20, context=net.mail_tls()) as s:
                 s.login(mb["smtp_user"], mb["smtp_password"])
         else:
             with net.guarded_mail(smtplib.SMTP)(mb["smtp_host"], port, timeout=20) as s:
-                s.starttls()
+                s.starttls(context=net.mail_tls())     # certificate verified
                 s.login(mb["smtp_user"], mb["smtp_password"])
     except Exception as exc:
         return jsonify(ok=False, message=f"Sign-in failed: {str(exc)[:200]}"), 400

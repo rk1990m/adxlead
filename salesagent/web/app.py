@@ -620,7 +620,7 @@ def run_integration_test(what):
             if customer_scope():      # a customer typed this server in: public mail server only, socket checked too
                 net.check_mail_host(host, port, "imap")
                 imap = net.guarded_mail(imaplib.IMAP4_SSL)
-            with imap(host, port) as im:
+            with imap(host, port, ssl_context=net.mail_tls()) as im:      # certificate verified
                 im.login(env("SMTP_USER"), env("SMTP_PASSWORD"))
                 im.select("INBOX", readonly=True)
             msg = "Inbox login works - replies can be read."

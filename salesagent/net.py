@@ -14,6 +14,7 @@ import ipaddress
 import re
 import smtplib
 import socket
+import ssl
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -225,6 +226,12 @@ class _MailGuard:
         if isinstance(self, imaplib.IMAP4_SSL):
             sock = self.ssl_context.wrap_socket(sock, server_hostname=self.host)
         return sock
+
+
+def mail_tls():
+    """TLS context for every SMTP/IMAP connection: the server's certificate and host name are verified (Python's
+    smtplib/imaplib defaults don't verify, so a man-in-the-middle could read the mailbox login)."""
+    return ssl.create_default_context()
 
 
 @functools.lru_cache(maxsize=None)

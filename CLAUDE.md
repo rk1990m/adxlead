@@ -187,7 +187,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   `subscribe.send_confirmations` emails a confirm link from the verified domain (tag adxl_confirm, not counted in the allowance,
   none while paused) -> `GET|POST /s/<token>/confirm/<code>` (GET = button, POST confirms, 7 days) -> active; a newsletter
   opt-out is lifted only by that click. Ad / website form answers saying yes to an "email me / updates / newsletter" question
-  (`subscribe.consent_question`) put the lead on the list at once (source ad/form, `inbound._newsletter_tick`); leads without
+  (`subscribe.consent_question`) put the person who ticked (the form's address, not the lead's) on the list (source ad/form,
+  `inbound._newsletter_tick`): at once only for platform-verified channels (`subscribe.VERIFIED_CHANNELS`: google key-checked
+  webhook, hubspot, sheet); a tick through the public `/in/<token>` link (form, Zapier/Make JSON) goes in as pending and gets
+  the same confirmation email (double opt-in), since anyone can post any address there; leads without
   it stay only in audience "inbound", unticked in the app with a warning. Routes `/newsletter/subscribe-link[/renew {confirm}]`.
   Tests `tests/test_subscribe.py`. Repeats: `news_campaigns.repeat_days` (60/90/180, chosen at create) -> on finish
   `next_run_at`; `tick` -> `newsletter.repeat_due` makes a copy (parent_id, status sending) for today's audience minus anyone

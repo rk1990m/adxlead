@@ -34,7 +34,9 @@ DANGEROUS = {  # run code when opened on Windows/Mac/Linux, or hide something th
     "dmg", "pkg", "sh", "command", "elf", "bin", "run", "chm", "xll", "gadget", "appx", "msix", "one", "svg",
     "html", "htm", "xhtml", "shtml", "mht", "mhtml",
 }
-MACRO = {"docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam", "sldm"}
+MACRO = {"docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam", "sldm", "xlsb"}   # .xlsb can carry macros
+OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"     # old Office files (.doc, .xls, .ppt)
+OLE_VBA = ("_VBA_PROJECT".encode("utf-16-le"), b"_VBA_PROJECT")   # their macro storage (Word and Excel)
 ARCHIVE = {"zip", "rar", "7z", "gz", "tgz", "tar", "bz2", "xz", "cab", "arj", "ace", "lzh", "z"}
 EXEC_MAGIC = (b"MZ", b"\x7fELF", b"\xca\xfe\xba\xbe", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xce")
 EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
@@ -143,6 +145,8 @@ def check_attachment(name, ctype, data, scanner=None):
         info.update(risk="dangerous", reason=f"double extension (.{exts[-2]}.{last}) hides the real file type")
     elif last in MACRO:
         info.update(risk="dangerous", reason="Office file with macros")
+    elif data.startswith(OLE_MAGIC) and any(m in data for m in OLE_VBA):
+        info.update(risk="dangerous", reason="old Office file with macros")
     elif data.startswith(EXEC_MAGIC):
         info.update(risk="dangerous", reason="a program disguised with another name")
     elif last in ARCHIVE or data.startswith(b"PK\x03\x04") and last not in {"docx", "xlsx", "pptx", "odt", "ods"}:

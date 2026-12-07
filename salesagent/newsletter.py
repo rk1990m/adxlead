@@ -53,6 +53,7 @@ PER_PASS = 200                   # most emails one `send` pass sends for one acc
 CREDIT_MONTHS = 12
 LOCAL_RE = r"^[a-z0-9][a-z0-9._-]{0,40}$"
 SENT_STATES = ("sent", "delivered", "bounced", "complained")
+TESTS_PER_DAY = 10               # test copies per account a day (they skip the allowance and carry no unsubscribe link)
 
 
 class NewsError(Exception):
@@ -398,7 +399,7 @@ def create(conn, cfg, subject, body, groups, from_name="", from_local="news", re
         raise NewsError("Nobody in this audience yet.")
     cur = conn.execute("INSERT INTO news_campaigns (account_id, subject, body, from_name, from_local, domain, reply_to, audience, total, "
                        "created_at, repeat_days) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                       (_account(conn), subject, body, (from_name or "").strip()[:80], local, row["domain"], reply_to,
+                       (_account(conn), subject, body, " ".join((from_name or "").split())[:80], local, row["domain"], reply_to,
                         json.dumps(groups), len(people), _iso(_now()), repeat_days or None))
     cid = cur.lastrowid
     conn.executemany("INSERT OR IGNORE INTO news_sends (campaign_id, lead_id, contact_id, email) VALUES (?,?,?,?)",
@@ -489,7 +490,7 @@ def build(cfg, c, person, to):
     first = ((person.get("name") or "").split() or [""])[0][:40]
     body = c["body"].replace("{first_name}", first or "there").replace("{company}", person.get("company") or "") + _footer(cfg, unsub)
     msg = EmailMessage()
-    msg["From"] = formataddr((c["from_name"], from_addr)) if c["from_name"] else from_addr
+    msg["From"] = formataddr((_one_line(c["from_name"]), from_addr)) if c["from_name"] else from_addr   # no CR/LF
     msg["To"] = to
     msg["Subject"] = c["subject"]
     msg["Message-ID"] = make_msgid(domain=c["domain"])
@@ -501,6 +502,11 @@ def build(cfg, c, person, to):
     from .mailer import brand_link
     msg.add_alternative(_html(body, brand_link(cfg.get("offer"))), subtype="html")
     return from_addr, msg.as_bytes()
+
+
+def _one_line(v):
+    from .mailer import one_line
+    return one_line(v)
 
 
 def _html(text, brand=None):
@@ -521,9 +527,27 @@ def send_test(conn, cfg, campaign_id, to, client=None):
     row = domain(conn)
     if not row or row["status"] != "verified":
         raise NewsError("Verify your sending domain first.")
+    # A test copy skips the allowance, the test stages and the unsubscribe link, so it must not become a way to mail
+    # strangers: one plain address, never a suppressed one, not while bulk email is paused, a few a day.
+    import re
+    to = str(to or "").strip().lower()
+    if not re.match(EMAIL_RE, to):
+        raise NewsError("Type one email address (your own) for the test.")
+    if state(conn)["stage"] == "paused":
+        raise NewsError("Bulk email is paused for your account while AdxLead reviews it.")
+    if db.is_suppressed(conn, to, _account(conn)):
+        raise NewsError("That address unsubscribed or bounced. Send the test to your own address.")
+    day = _now().date().isoformat()
+    try:
+        used = json.loads(db.get_setting(conn, "news_tests") or "{}")
+    except ValueError:
+        used = {}
+    n = int(used.get("n", 0)) if used.get("day") == day else 0
+    if n >= TESTS_PER_DAY:
+        raise NewsError(f"That's {TESTS_PER_DAY} test emails today. Try again tomorrow.")
     from_addr = f"{c['from_local']}@{c['domain']}"
     msg = EmailMessage()
-    msg["From"] = formataddr((c["from_name"], from_addr)) if c["from_name"] else from_addr
+    msg["From"] = formataddr((_one_line(c["from_name"]), from_addr)) if c["from_name"] else from_addr   # no CR/LF
     msg["To"] = to
     msg["Subject"] = "[Test] " + c["subject"]
     text = c["body"].replace("{first_name}", "there").replace("{company}", "") + _footer(cfg, "(the unsubscribe link goes here)")
@@ -532,6 +556,8 @@ def send_test(conn, cfg, campaign_id, to, client=None):
     msg.add_alternative(_html(text, brand_link(cfg.get("offer"))), subtype="html")
     (client or ses.Client()).send_raw(msg.as_bytes(), from_addr, to, tags={"adxl_account": _account(conn), "adxl_test": 1},
                                       tenant=row["tenant"])
+    db.set_setting(conn, "news_tests", json.dumps({"day": day, "n": n + 1}))
+    conn.commit()
 
 
 def _person(conn, q, acct):

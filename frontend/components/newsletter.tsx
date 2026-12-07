@@ -265,7 +265,7 @@ function AdTick() {
   return (
     <div className="mb-2 rounded-lg border border-line p-3 text-[13px]">
       <h4 className="font-semibold">Ad and website forms</h4>
-      <p className="mt-1 max-w-[72ch] text-muted">Leads from Google, Facebook and Instagram ad forms and your contact form arrive under Inbound leads. Add a yes / no question to the form such as &quot;Send me updates and offers by email&quot;. Everyone who answers yes joins your subscribers here at once. The others are only contacted about what they asked for.</p>
+      <p className="mt-1 max-w-[72ch] text-muted">Leads from Google, Facebook and Instagram ad forms and your contact form arrive under Inbound leads. Add a yes / no question to the form such as &quot;Send me updates and offers by email&quot;. People who answer yes on a Google Ads lead form, a HubSpot form or your connected Google Sheet join your subscribers here at once. A yes on your website form or through Zapier / Make gets a confirmation email from your domain first and joins only after clicking it, because anyone can post an address there. The others are only contacted about what they asked for.</p>
     </div>
   );
 }
