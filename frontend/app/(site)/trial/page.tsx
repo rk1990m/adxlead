@@ -18,6 +18,7 @@ export default function Trial() {
         ["One per business", <p>One trial per person, business, email domain and payment method. Accounts created to get another trial are closed without notice, and the business may be refused future accounts.</p>],
         ["What it includes", <ul>
           <li>Up to 100 leads, taken from businesses AdxLead has already found and checked</li>
+          <li>Up to 100 cold emails in total, however many leads you add yourself. Replies to people who answer are not counted</li>
           <li>Your first 30 cold emails written by AI and sent automatically; after that, emails use templates and wait for your approval</li>
           <li>Replies sorted for you to answer (no AI replies), one AI-drafted campaign playbook and up to two proposals</li>
           <li>No bulk email connection (Mailchimp or Brevo) during the trial</li>

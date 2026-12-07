@@ -52,6 +52,9 @@ them first and people who booked a call.
   The customer gets an email when the account is approved. Before approval they can log in and set things up,
   but nothing is searched or sent.
 - The free trial starts at approval and lasts 14 days. No card needed. The trial's limits are in the plans list.
+- The trial sends at most 100 cold emails in total, however many leads the customer adds or imports; replies to
+  people who answer are not counted. A plan's mailbox limit works the same way: mailboxes over it send nothing and
+  show "Not in your plan" on the Mailboxes page.
 - After the trial ends, nothing new is found or sent until a plan is chosen in "Account and plan".
 
 ## 6. Plans and billing

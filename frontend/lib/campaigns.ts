@@ -60,7 +60,7 @@ export type Mailbox = {
   smtp_host: string; smtp_port: string; smtp_user: string; imap_host: string; imap_port: string;
   daily_limit: number | null; status: "active" | "paused"; configured: boolean; password_set: boolean; password_unreadable: boolean;
   sent_today: number; cap_today: number; campaigns: { id: number; name: string }[];
-  health: MailboxHealth | null; pause_reason: string;
+  health: MailboxHealth | null; pause_reason: string; in_plan?: boolean;
   bounces: { sent: number; bounced: number }; bounce_limit: { rate: number; min_sent: number; days: number };
 };
 

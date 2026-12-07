@@ -1,0 +1,12 @@
+[Unit]
+Description=AdxLead: isolated Docker network for the Google Maps scraper (re-applies firewall rules after boot)
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/cloudesk-sales-agent/deploy/scraper-network.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

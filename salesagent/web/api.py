@@ -1667,7 +1667,8 @@ def _mailbox_out(row):
             "campaigns": mailboxes.used_by(c, row["id"]), "health": mailboxes.health(row),
             "pause_reason": row["pause_reason"] or "", "bounces": dict(zip(("sent", "bounced"), mailboxes.bounce_stats(c, row))),
             "bounce_limit": {"rate": mailboxes.BOUNCE_MAX_RATE, "min_sent": mailboxes.BOUNCE_MIN_SENT, "days": mailboxes.BOUNCE_DAYS},
-            "inbound_campaign_id": row["inbound_campaign_id"] if "inbound_campaign_id" in row.keys() else None}
+            "inbound_campaign_id": row["inbound_campaign_id"] if "inbound_campaign_id" in row.keys() else None,
+            "in_plan": mailboxes.in_plan(c, row)}
 
 
 def _campaign_out(camp, with_stats=False):

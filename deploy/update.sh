@@ -61,6 +61,13 @@ if ! cmp -s "$APP/deploy/salesagent-dashboard.service" /etc/systemd/system/sales
   cp "$APP/deploy/salesagent-dashboard.service" /etc/systemd/system/
   systemctl daemon-reload
 fi
+# the Maps scraper's own Docker network, with internal addresses blocked (also re-applied at boot)
+bash "$APP/deploy/scraper-network.sh" || echo "Scraper network not set up (see deploy/scraper-network.sh)" >&2
+if ! cmp -s "$APP/deploy/adxlead-scraper-net.service" /etc/systemd/system/adxlead-scraper-net.service; then
+  cp "$APP/deploy/adxlead-scraper-net.service" /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable adxlead-scraper-net >/dev/null 2>&1 || true
+fi
 systemctl restart salesagent-dashboard
 # the dashboard creates its database (and first password) on the first request
 ok=""

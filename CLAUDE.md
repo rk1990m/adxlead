@@ -12,7 +12,7 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 
 | Agent | Module | What it does |
 |---|---|---|
-| Hunter | `salesagent/hunter.py`, `sources/*` | Google Maps (gosom scraper / Places / OSM), LinkedIn+Indeed+Glassdoor+ZipRecruiter (JobSpy), HN/Remotive/RemoteOK, funding RSS, Clutch/G2 CSV |
+| Hunter | `salesagent/hunter.py`, `sources/*` | Google Maps (gosom scraper in Docker on its own network `adx-scraper`, internal/private addresses dropped by `deploy/scraper-network.sh` + boot unit `adxlead-scraper-net.service`; keywords forced to one line / Places / OSM), LinkedIn+Indeed+Glassdoor+ZipRecruiter (JobSpy), HN/Remotive/RemoteOK, funding RSS, Clutch/G2 CSV |
 | Auditor | `auditor.py` | Website checks, email discovery (incl. Cloudflare-protected), MX check, score, audit report token |
 | Qualifier | `qualifier.py` | Rules + Claude: fit yes/no, decision-maker name/role, competitor -> disqualified ("competitor: ..."), FITS score (Firmographics/Intent/Timing/Solution 0-25 each, `leads.fits`/`fits_detail`, tier hot 80+ / follow_up 60+ / nurture 40+ / recycle); below `qualifier.min_fits` (40, 0 = off) -> disqualified; sequencer starts higher FITS first |
 | Writer | `writer.py` | Writes each sequence step (1 first w/ audit link in SPARK order: specific opener, problem, one relevant value, one CTA; 2-3 follow-ups, 4 breakup, 5 nurture) |
@@ -71,6 +71,9 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   emails go from `mailboxes.pick_reply`: the lead keeps the one that first answered it (`leads.reply_mailbox_id`),
   a new hot lead goes to the one with the fewest hot leads; none = the lead's cold mailbox. A campaign's hot leads
   mailboxes never send its cold emails, `replies` mailboxes are never in a cold pool and skip bounce auto-pause.
+  Plan limit: only the plan's number of mailboxes send (`plans.mailbox_ids_in_plan`: main first, then oldest;
+  `mailboxes.in_plan` filters `for_campaign`, `reply_pool` and a lead's own mailbox in `_send_pass`). Mailboxes over the
+  plan (e.g. after a downgrade) send nothing, still have their replies read, and show "Not in your plan" (`in_plan` in the API).
 - Deliverability (`deliverability.py`, `mailboxes.check/auto_pause`, run from `work`): DNS (SPF, DKIM by common
   selectors, DMARC, MX) checked daily per mailbox domain; failing SPF or DMARC (or a free gmail.com-type address)
   holds that mailbox to 10 cold emails/day. Bounces > 5% of >= 20 cold emails in 7 days auto-pause the mailbox
@@ -253,7 +256,8 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   `plans.first_emails_left`, so bulk-approved drafts can't go over); owner account (id 1, table `accounts`) unlimited. Trial (`plans.TRIAL`, docs/PLANS.md):
   14 days, master-database leads only (max 100, never the owner's or busy companies; the Hunter page `POST /hunter/run` obeys
   the same rules: trial refused, expired refused, `find_cap` per press), first 30 cold emails AI +
-  automatic then template + approval, no AI on replies or qualifying, 1 AI draft, 2 proposals, no bulk email,
+  automatic then template + approval, at most 100 cold emails in total however many leads it adds or imports (`TRIAL.rules.emails`,
+  `plans.trial_emails_left`, enforced in the send pass; replies not counted), no AI on replies or qualifying, 1 AI draft, 2 proposals, no bulk email,
   nothing new after it ends. Applied through `plans.rules` -> `campaigns.with_plan` (`cfg["_plan"]`).
 - `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,
   pages fetched with `net.fetch_page`); AI target suggestions; price file parsing. Nothing is saved there.

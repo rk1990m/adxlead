@@ -239,6 +239,6 @@ export const FAQ: [string, string][] = [
   ["Which address do the emails come from?", "Your own mailboxes. You connect them once, and replies land in your inbox as well as in AdxLead."],
   ["Where do the leads and emails come from?", "Public sources: Google Maps, job boards, hiring threads, funding news and the company's own website, plus any list you import. Email addresses are never guessed."],
   ["Do I need AI keys or technical skills?", "No. AI is included in every plan. You need a mailbox and access to your domain's DNS settings, and the help guides walk through both."],
-  ["Is there a free trial?", "Yes. When sign-up opens, every account starts with 14 free days: up to 100 leads and your first 30 emails written and sent for you. After that you approve each email until you choose a plan. Right now AdxLead is in early access."],
+  ["Is there a free trial?", "Yes. When sign-up opens, every account starts with 14 free days: up to 100 leads, 100 cold emails in total, and your first 30 emails written and sent for you. After that you approve each email until you choose a plan. Right now AdxLead is in early access."],
   ["Is this legal?", "AdxLead is built for B2B outreach with an unsubscribe link and your postal address in every email, and it stops when someone opts out. Rules differ by country, so check what applies to you."],
 ];

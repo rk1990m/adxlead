@@ -229,6 +229,7 @@ def _send_pass(conn, cfg, now, sender, sleep, only_id=None):
     legacy = {"room": None, "used": 0}
     logos = {}
     firsts = {"left": False}         # new leads this account may still contact this month (False = not read yet)
+    trial = {"left": False}          # trial: cold emails it may still send in total (None = no cap)
 
     def room(mb):
         if mb["id"] not in rooms:
@@ -263,6 +264,11 @@ def _send_pass(conn, cfg, now, sender, sleep, only_id=None):
         cold = m["kind"] in WINDOWED
         if cold and (lead_cfg.get("_plan") or {}).get("expired"):
             continue          # trial over: queued cold emails wait; replies and proposals still go
+        if cold:
+            if trial["left"] is False:
+                trial["left"] = plans.trial_emails_left(conn, db.account_of(conn, lead), cfg)
+            if trial["left"] is not None and trial["left"] <= 0:
+                continue      # the trial's cold emails are used up, however many leads were added
         if m["kind"] == "first":
             if firsts["left"] is False:
                 firsts["left"] = plans.first_emails_left(conn, db.account_of(conn, lead), cfg)
@@ -284,6 +290,8 @@ def _send_pass(conn, cfg, now, sender, sleep, only_id=None):
             box = warm      # a person answered: the conversation continues from the hot leads mailbox
         elif use_boxes:
             box = mailboxes.get(conn, lead["mailbox_id"]) if lead["mailbox_id"] else None
+            if box is not None and not mailboxes.in_plan(conn, box):
+                box = None      # over the plan's mailbox limit: another mailbox in the plan takes over
             if box is not None and cold and (not mailboxes.is_cold(box) or box["id"] in hot_ids):
                 box = None      # that mailbox became the hot-leads mailbox: cold emails pick another one
             if box is not None:
@@ -331,6 +339,8 @@ def _send_pass(conn, cfg, now, sender, sleep, only_id=None):
             conn.execute("UPDATE leads SET mailbox_id=? WHERE id=?", (box["id"], lead["id"]))
         conn.commit()
         master.email_event(conn, m["to_email"], "delivered")
+        if cold and trial["left"] not in (False, None):
+            trial["left"] -= 1
         if m["kind"] == "first":
             if firsts["left"] not in (False, None):
                 firsts["left"] -= 1

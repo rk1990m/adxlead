@@ -114,3 +114,22 @@ def test_mx_check_drops_dead_domains(conn, cfg, monkeypatch):
     row = conn.execute("SELECT email FROM leads WHERE id=?", (lid,)).fetchone()
     assert row["email"] == "b@shop.com"
     assert db.latest_audit(conn, lid)["facts"]["emails_rejected_no_mx"] == ["a@old.shop.com"]
+
+
+def test_gmaps_scraper_runs_on_its_own_network_and_keywords_stay_one_line(tmp_path, monkeypatch):
+    q, r = tmp_path / "q.txt", tmp_path / "r.jsonl"
+    cmd = gmaps_scraper.build_command({"emails": True}, q, r)
+    assert cmd[cmd.index("--network") + 1] == "adx-scraper"
+    assert "--network" not in gmaps_scraper.build_command({"emails": True, "_network_ready": False}, q, r)
+    assert gmaps_scraper._one_line("dentist\nevil query #!#7") == "dentist evil query 7"
+    gmaps_scraper._net_ok.clear()
+    seen = []
+
+    def runner(cmd, **kw):
+        seen.append(cmd)
+        if cmd[:3] == ["docker", "network", "inspect"]:
+            return subprocess.CompletedProcess(cmd, 1)             # network missing on this machine
+        return subprocess.CompletedProcess(cmd, 0)
+    list(gmaps_scraper.scrape([("dentist\nplumber", "Austin")], {"emails": True}, runner=runner))
+    assert "--network" not in seen[-1]                                # still runs, with a warning in the log
+    gmaps_scraper._net_ok.clear()

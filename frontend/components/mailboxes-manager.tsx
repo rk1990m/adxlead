@@ -40,6 +40,7 @@ export function MailboxesManager({ onEditMain }: { onEditMain?: () => void }) {
           {!m.configured && <Badge tone="bg-amber-tint text-amber">Not set up</Badge>}
           {m.password_unreadable && <Badge tone="bg-danger-tint text-danger">Re-enter password</Badge>}
           {m.status === "paused" && <Badge tone="bg-amber-tint text-amber">Paused</Badge>}
+          {m.in_plan === false && <Badge tone="bg-amber-tint text-amber">Not in your plan: sends nothing</Badge>}
         </div>
         <div className="text-[12.5px] text-muted">{m.address || "No address yet"}
           {m.role === "replies" ? " · answers hot leads for campaigns that don't pick their own"

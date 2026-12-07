@@ -718,7 +718,8 @@ function BoxPicker({ title, hint, items, chosen, onToggle, empty, perDay }: {
                 <span className="flex flex-wrap items-center gap-2 text-[13.5px] font-medium">{b.label}
                   {b.is_main && <Badge tone="bg-sunken text-muted">Main</Badge>}
                   {!b.configured && <Badge tone="bg-amber-tint text-amber">Not set up</Badge>}
-                  {b.status === "paused" && <Badge tone="bg-amber-tint text-amber">Paused</Badge>}</span>
+                  {b.status === "paused" && <Badge tone="bg-amber-tint text-amber">Paused</Badge>}
+                  {b.in_plan === false && <Badge tone="bg-amber-tint text-amber">Not in your plan</Badge>}</span>
                 <span className="block truncate text-[12.5px] text-muted">{b.address || "No address yet"}</span>
                 {perDay && <HealthTag m={b} />}
               </label>

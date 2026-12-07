@@ -15,6 +15,29 @@ from ..config import ROOT
 log = logging.getLogger(__name__)
 
 DOCKER_IMAGE = "gosom/google-maps-scraper"
+# The container visits every business website it finds, so it runs on its own Docker network whose traffic to
+# private, link-local and loopback addresses (the server itself, other containers, 169.254.169.254) is dropped by
+# deploy/scraper-network.sh. If that network is missing the scraper still runs, with a warning to the log.
+NETWORK = "adx-scraper"
+_net_ok = {}
+
+
+def network_ready(name=NETWORK, runner=None):
+    if name not in _net_ok:
+        try:
+            r = (runner or subprocess.run)(["docker", "network", "inspect", name], stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL, timeout=20)
+            _net_ok[name] = r.returncode == 0
+        except Exception:                 # docker missing, or a test runner that only knows the scrape command
+            _net_ok[name] = False
+        if not _net_ok[name]:
+            log.warning("Docker network %s missing: run deploy/scraper-network.sh so the scraper can't reach internal addresses", name)
+    return _net_ok[name]
+
+
+def _one_line(text):
+    """A keyword or city may not add extra lines (searches) to the scraper's query file."""
+    return " ".join(str(text or "").replace("#!#", " ").split())
 
 
 def available(cfg):
@@ -32,7 +55,8 @@ def build_command(cfg, queries_file, results_file):
         flags.append("-email")
     if cfg.get("binary"):
         return [cfg["binary"], "-input", str(queries_file), "-results", str(results_file), *flags]
-    return ["docker", "run", "--rm",
+    net = cfg.get("network", NETWORK)
+    return ["docker", "run", "--rm", *(["--network", net] if net and cfg.get("_network_ready", True) else []),
             "-v", "gmaps-playwright-cache:/opt",
             "-v", f"{queries_file.parent}:/work",
             cfg.get("image", DOCKER_IMAGE),
@@ -72,8 +96,10 @@ def scrape(searches, cfg, runner=None):
     work = ROOT / "data" / "gmaps-work" / uuid.uuid4().hex[:8]
     work.mkdir(parents=True, exist_ok=True)
     qfile, rfile = work / "queries.txt", work / "results.jsonl"
-    qfile.write_text("".join(f"{n} in {c} #!#{i}\n" for i, (n, c) in enumerate(searches)), encoding="utf-8")
+    qfile.write_text("".join(f"{_one_line(n)} in {_one_line(c)} #!#{i}\n" for i, (n, c) in enumerate(searches)), encoding="utf-8")
     runner = runner or subprocess.run
+    if not cfg.get("binary") and cfg.get("network", NETWORK):
+        cfg = {**cfg, "_network_ready": network_ready(cfg.get("network", NETWORK))}
     try:
         log.info("Google Maps scraper: %d searches", len(searches))
         runner(build_command(cfg, qfile, rfile), check=True,

@@ -92,11 +92,23 @@ def reply_mailbox(conn):
     return None
 
 
+def in_plan(conn, row):
+    """False when this mailbox is over the account's plan limit: it then sends nothing (replies still get read)."""
+    from . import plans
+    if row is None:
+        return True
+    allowed = plans.mailbox_ids_in_plan(conn)
+    return allowed is None or row["id"] in allowed
+
+
 def reply_pool(conn, ids=None):
-    """Hot leads mailboxes a campaign answers from: the ones it picked, else every active 'replies' mailbox."""
+    """Hot leads mailboxes a campaign answers from: the ones it picked, else every active 'replies' mailbox.
+    Mailboxes over the plan are left out."""
     if ids:
-        return [r for r in (get(conn, int(i)) for i in ids) if r is not None and r["status"] == "active"]
-    return conn.execute("SELECT * FROM mailboxes WHERE role='replies' AND status='active' ORDER BY is_main DESC, id").fetchall()
+        rows = [r for r in (get(conn, int(i)) for i in ids) if r is not None and r["status"] == "active"]
+    else:
+        rows = conn.execute("SELECT * FROM mailboxes WHERE role='replies' AND status='active' ORDER BY is_main DESC, id").fetchall()
+    return [r for r in rows if in_plan(conn, r)]
 
 
 def pick_reply(conn, lead, ids=None):
@@ -128,7 +140,7 @@ def for_campaign(conn, camp):
             rows = [m]
         else:
             rows = [r for r in all_mailboxes(conn) if r["status"] == "active" and is_cold(r)]
-    return rows
+    return [r for r in rows if in_plan(conn, r)]      # mailboxes over the plan never send
 
 
 def _match(row):

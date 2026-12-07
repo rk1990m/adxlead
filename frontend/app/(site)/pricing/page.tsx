@@ -13,7 +13,7 @@ const FAQ: [string, string][] = [
   ["What counts as a lead contacted?", "A lead that gets its first email that month. Finding, checking and skipping leads is not counted, and follow-ups to the same lead are free."],
   ["Why is there a limit on mailboxes?", "Each mailbox can safely send about 30 to 50 cold emails a day. More mailboxes means more emails, each one still sent at a safe pace. You pay for the mailboxes yourself, with Google or Zoho."],
   ["Is AI included?", "Yes, in every plan. You never add your own AI keys."],
-  ["What happens in the trial?", "14 days, free, no card. Up to 100 leads from AdxLead's database, and your first 30 emails written and sent for you. After that you approve each email yourself until you choose a plan."],
+  ["What happens in the trial?", "14 days, free, no card. Up to 100 leads from AdxLead's database and 100 cold emails in total, and your first 30 emails written and sent for you. After that you approve each email yourself until you choose a plan."],
   ["Can I change or cancel?", "Yes, any month. Your leads and emails stay in your account for 30 days after you cancel."],
   ["Which payment methods?", "Cards through Stripe, or UPI, cards and net banking through Razorpay for businesses in India."],
 ];

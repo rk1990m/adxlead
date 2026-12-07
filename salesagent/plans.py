@@ -39,9 +39,9 @@ PLANS = [
 # Replies are never answered automatically. One AI campaign draft. Bulk email off. Not shown on the pricing page.
 TRIAL = {"id": "trial", "name": "Trial", "price_usd": 0, "price_inr": 0, "public": False, "seats": 1, "for": "14 days to try AdxLead, free",
          "limits": {"business_profiles": 1, "campaigns": 1, "mailboxes": 1, "contacted_per_month": 100},
-         "rules": {"days": 14, "leads": 100, "ai_emails": 30, "auto_send": 30, "ai_drafts": 1, "proposals": 2,
+         "rules": {"days": 14, "leads": 100, "emails": 100, "ai_emails": 30, "auto_send": 30, "ai_drafts": 1, "proposals": 2,
                    "search": False, "ai_qualify": False, "ai_replies": False, "bulk": False, "booking": False, "keep_days": 30},
-         "features": ["14 days, free", "Up to 100 leads from AdxLead's database", "First 30 emails written by AI and sent automatically",
+         "features": ["14 days, free", "Up to 100 leads from AdxLead's database", "Up to 100 cold emails in total", "First 30 emails written by AI and sent automatically",
                       "After that, you approve every email", "1 campaign, 1 sending mailbox", "You answer replies yourself",
                       "Up to 2 proposals"]}
 OWNER = {"id": "owner", "name": "Owner", "price_usd": 0, "for": "", "features": [],
@@ -128,6 +128,30 @@ def first_emails_left(conn, account_id=None, cfg=None):
                         "JOIN campaigns c ON c.id=l.campaign_id WHERE c.account_id=? AND m.kind='first' AND m.status='sent' "
                         "AND m.sent_at>=?", (account_id, _month_start())).fetchone()[0]
     return max(0, limit - sent)
+
+
+def trial_emails_left(conn, account_id=None, cfg=None):
+    """Trial only: cold emails (first, follow-ups, nurture) the trial may still send in total, however many leads it
+    adds or imports (owner, Dec 2026: 100). None = no such cap (paid plans and the owner). Replies never count."""
+    account_id = account_id or db.account_id_of(conn)
+    cap = (for_account(conn, account_id, cfg).get("rules") or {}).get("emails")
+    if not cap:
+        return None
+    sent = conn.execute("SELECT COUNT(*) FROM messages m JOIN leads l ON l.id=m.lead_id JOIN campaigns c ON c.id=l.campaign_id "
+                        "WHERE c.account_id=? AND m.kind IN ('first','followup','nurture') AND m.status='sent'",
+                        (account_id,)).fetchone()[0]
+    return max(0, cap - sent)
+
+
+def mailbox_ids_in_plan(conn, account_id=None, cfg=None):
+    """Which mailboxes may send: the plan's number of them, main first then oldest. None = all (no limit).
+    Mailboxes over the plan (added before a downgrade, or past the limit some other way) never send."""
+    account_id = account_id or db.account_id_of(conn)
+    limit = for_account(conn, account_id, cfg)["limits"].get("mailboxes")
+    if limit is UNLIMITED:
+        return None
+    rows = conn.execute("SELECT id FROM mailboxes ORDER BY is_main DESC, id LIMIT ?", (int(limit),)).fetchall()
+    return {r["id"] for r in rows}
 
 
 def check(conn, what, account_id=None, adding=1, cfg=None):
