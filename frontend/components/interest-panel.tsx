@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import type { AfterCall, BookingHours, Interest, InterestMode, InterestOptions } from "@/lib/campaigns";
 import { Checkbox, Field, Input, Panel, Select, Textarea, cx } from "@/components/ui";
 import { Check } from "lucide-react";
+import Link from "next/link";
 
 function Choice({ on, onClick, title, body }: { on: boolean; onClick: () => void; title: string; body: string }) {
   return (
@@ -32,7 +33,7 @@ export const DEFAULT_AFTER_CALL: AfterCall = { prep: true, no_show: true, revive
 
 export function emptyInterest(i?: Partial<Interest>): Interest {
   return { mode: i?.mode || "", instructions: i?.instructions || "", booking: { ...DEFAULT_HOURS, ...(i?.booking || {}) },
-    after_call: { ...DEFAULT_AFTER_CALL, ...(i?.after_call || {}) } };
+    after_call: { ...DEFAULT_AFTER_CALL, ...(i?.after_call || {}) }, calendar: i?.calendar === "calendly" ? "calendly" : "adxlead" };
 }
 
 /** What the campaign does when someone replies that they're interested. */
@@ -120,6 +121,30 @@ export function InterestPanel({ value, onChange, bookingLink, onBookingLink, eff
         ))}
         <p className="text-[12.5px] text-muted">These emails use only your lead&apos;s real data and pass the same safety and quality checks. Off autopilot they wait for your approval.</p>
       </fieldset>
+
+      <CalendarChoice value={value} onChange={onChange} />
     </Panel>
+  );
+}
+
+type CalendlyState = { connected: boolean; name: string; error: string | null };
+
+/** Where this campaign's calls are booked: the brief, the 1-hour reminder and the no-show follow-up follow it. */
+function CalendarChoice({ value, onChange }: { value: Interest; onChange: (v: Interest) => void }) {
+  const q = useQuery({ queryKey: ["calendly"], queryFn: () => api.get<CalendlyState>("/calendly") });
+  const cal = value.calendar === "calendly" ? "calendly" : "adxlead";
+  return (
+    <fieldset className="mt-4">
+      <legend className="text-[13px] font-medium">Calls are booked on</legend>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <Choice on={cal === "adxlead"} onClick={() => onChange({ ...value, calendar: "adxlead" })} title="AdxLead calendar"
+          body="The booking page and calls on your Calendar page." />
+        <Choice on={cal === "calendly"} onClick={() => onChange({ ...value, calendar: "calendly" })} title="Calendly"
+          body="Meetings booked on your Calendly come in every 15 minutes and get the same call brief and no-show follow-up." />
+      </div>
+      {cal === "calendly" && q.data && !q.data.connected && (
+        <p className="mt-2 text-[12.5px] text-muted">Connect Calendly in <Link href="/settings?tab=integrations" className="text-pine underline underline-offset-2">Settings, Integrations</Link> first.</p>)}
+      {cal === "calendly" && q.data?.error && <p className="mt-2 text-[12.5px] text-danger">{q.data.error}</p>}
+    </fieldset>
   );
 }

@@ -61,6 +61,11 @@ def work(conn, cfg, send=True):
         out["call_reminders"] = booking.tick(conn, cfg)
     except Exception as exc:
         log.warning("Booking reminders failed: %s", exc)
+    try:   # Calendly meetings of campaigns that use Calendly as their calendar: brief, reminder, no-show (calendly.py)
+        from . import calendly
+        out["calendly"] = calendly.sync(conn, cfg)
+    except Exception as exc:
+        log.warning("Calendly sync failed: %s", exc)
     try:   # the user's own CRM: send queued changes, stop leads they closed there (crm.py)
         from . import crm
         out["crm"] = crm.tick(conn)
@@ -74,6 +79,20 @@ def work(conn, cfg, send=True):
     out["queued"] = sequencer.tick(conn, cfg)
     if send:
         out["sent"] = mailer.send_due(conn, cfg)
+    return out
+
+
+def fast_inbound(conn, cfg):
+    """From `send` (every 3 minutes): people who contacted the user first get answered fast - inbound mailboxes,
+    Google Sheet rows, HubSpot form submissions (inbound.py)."""
+    out = {}
+    for name, step in (("inbound_mail", lambda: closer.run(conn, cfg, only_inbound=True)),
+                       ("sheet_rows", lambda: __import__("salesagent.sheets", fromlist=["poll"]).poll(conn, cfg)),
+                       ("hubspot_forms", lambda: __import__("salesagent.crm", fromlist=["pull_forms"]).pull_forms(conn, cfg))):
+        try:
+            out[name] = step()
+        except Exception as exc:
+            log.warning("Fast inbound (%s) failed: %s", name, exc)
     return out
 
 
@@ -248,7 +267,7 @@ def main(argv=None):
         out = {"queued": sequencer.tick(conn, cfg)}
     elif args.cmd == "send":          # cron every 3 minutes: paced cold emails and queued replies, every account
         with lock("send") as ok:
-            out = run_accounts(conn, cfg, lambda c, f: {"sent": mailer.send_due(c, f)},
+            out = run_accounts(conn, cfg, lambda c, f: {**fast_inbound(c, f), "sent": mailer.send_due(c, f)},
                                load_config=lambda: load_config(args.config)) if ok else "already running"
     elif args.cmd == "inbox":
         out = {"processed": closer.run(conn, cfg)}

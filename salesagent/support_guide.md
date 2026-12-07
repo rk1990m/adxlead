@@ -143,14 +143,40 @@ AdxLead does not send bulk newsletters and does not sell email lists.
   from the same link. The lead is reminded 24 hours before; the customer 1 hour before. Upcoming calls show on Today,
   where the customer can cancel one (the lead gets an email).
 - People who contact you (campaign, Sending step, "People who contact you"): a capture link on the customer's own link
-  domain for their website form, Zapier or n8n (fields name, email, company, website, phone, message; a ready form to copy),
-  and inbox mailboxes whose new senders become leads. Sales pitches to them, bots and automatic mail are filtered out;
-  known people join their existing lead. The first 10 replies wait for approval. "New link" stops the old one.
+  domain for their website form, Zapier, Make or n8n (fields name, email, company, website, phone, message; other fields
+  are kept as form answers; the ready form also records the ad / page the visitor came from), a Google Ads lead form
+  webhook (URL + a key the customer types in both places), a Google Sheet shared with the address shown there (Viewer; new
+  rows every 3 minutes), a HubSpot form (when HubSpot is the connected CRM), and inbox mailboxes whose new senders become
+  leads (checked every 3 minutes). Facebook, Instagram and LinkedIn lead ads come in through Zapier or Make (no direct
+  connection). Google Local Services leads: forward them by email to an inbound mailbox or use Zapier. Sales pitches, bots,
+  automatic mail and repeats within 10 minutes are filtered out; known people join their existing lead. "New link" stops
+  the old one.
+- Inbound leads page (left menu): everyone who contacted the customer, with a badge - Verified (Google Ads with the key,
+  HubSpot, a form on their own site), Received (Zapier, Make, sheets, email: can't be proven), Suspicious (throwaway email,
+  a domain that takes no mail, a fake-looking phone, a form filled in under 3 seconds, gibberish, many forms from one
+  address). Suspicious leads get no reply until the customer presses "It's real" (or "Fake"). Uploaded and hand-added
+  leads are never treated as inbound. The page shows what they asked for, the form answers, how fast they were answered,
+  and which sources and ads bring wins.
+- Campaign goal (campaign, "Goal and replies"): sell, quote, appointments, consultations, demos, site visits,
+  reservations, admissions, events, call back, partnerships, hiring, donations, repeat orders. Replies offer that next
+  step; if something the goal needs isn't set up (booking link, payment link, registration link, visit address, price
+  list) replies only ask for details and the customer gets a note. Call back: the customer gets an alert and the lead is
+  told "within 10 minutes" in open hours (Mon-Sat 9:00-19:00), otherwise "first thing tomorrow". Reservations: the day and
+  party size are confirmed and the customer's own payment link is shared when both are given.
+- Replies to people who contact you: First 10 wait (default), Answer at once, or Always ask.
+- Direct proposal (off by default): when someone who contacted the customer asks for one item of the campaign's own price
+  list clearly, the proposal at list price (no extra discount) goes at once with the payment link. Off: it's drafted for
+  the customer to send. Discount, contract, NDA or refund questions always go to the customer.
 - After a call, "Call happened" asks for notes and the next step; with notes AdxLead drafts a short recap email to the
   lead (a promised date always waits for approval).
-- CRM (Settings, CRM): AdxLead's own CRM by default. Or connect HubSpot with a private app token (contacts, companies,
-  deals: read and write). Contacts appear when a conversation starts, deals move with the stages they map, notes follow;
-  closing a deal as won or lost in HubSpot stops AdxLead's emails to that lead. Pipedrive and Zoho are not available yet.
+- CRM (Settings, CRM): AdxLead's own CRM by default. Or connect HubSpot (private app token: contacts, companies, deals
+  read and write; forms for form leads), Pipedrive (personal API token, an admin's) or Zoho CRM (Self Client: client id,
+  secret and a refresh token with ZohoCRM.modules.ALL and ZohoCRM.settings.fields.READ, plus the data centre). Contacts
+  appear when a conversation starts, deals move with the stages they map, notes follow; closing a deal as won or lost in
+  the CRM stops AdxLead's emails to that lead. One CRM at a time.
+- Calendly (Settings, Integrations): connect with a personal access token; a campaign set to "Calls are booked on:
+  Calendly" gets the call brief in the 1-hour reminder and the after-call question / no-show follow-up for Calendly
+  meetings with its leads (checked every 15 minutes). Cancel those calls in Calendly.
 - Job boards: for developer offers, AdxLead reads the company's open roles from the Greenhouse, Lever, Ashby or Workable
   board its own website links to, with posting dates.
 - Address check: when the platform has an email checker set up, each address is checked once before the first email;

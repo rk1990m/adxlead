@@ -8,6 +8,7 @@ import os
 
 import pytest
 
+import json
 from salesagent import campaigns, cli, db, master, optout, settings_store as ss
 from salesagent.config import account_env, env, tenant_config
 from salesagent.web import app as webapp
@@ -267,3 +268,42 @@ def test_inbound_crm_radar_and_win_loss_stay_in_their_account(world, client, mon
     assert all(i["company"] != "Owner Secret Co" for i in client.get("/api/v1/radar").get_json()["items"])
     db.set_status(owner, world["owner_lead"], "lost")
     assert client.get("/api/v1/reports/win-loss").get_json()["lost"] == 0
+
+
+def test_inbound_tab_sources_calendly_and_crm_choice_stay_in_their_account(world, client, monkeypatch):  # noqa: F811
+    from salesagent import calendly, inbound, mailer, notify
+    monkeypatch.setattr(notify, "owner", lambda *a, **k: True)
+    monkeypatch.setattr(mailer, "send", lambda *a, **k: "<m@x>")
+    inbound._ip_hits.clear()
+    owner = webapp.conn()
+    ocid = campaigns.default_id(owner)
+    inbound.set_google_key(owner, ocid, "owner-google-key-1")
+    otoken = inbound.source_for(owner, ocid)["token"]
+    held = inbound.receive(owner, webapp.cfg(), ocid, None, lead_shape=inbound.from_form(
+        {"email": "echo@ownerfake.example", "message": "hi", "_t": "0.5"}))
+    inbound.receive(owner, webapp.cfg(), ocid, None, lead_shape=inbound.from_json(
+        {"email": "meera@brightclinic.example", "message": "Owner's enquiry", "lead_id": "own-1", "platform": "facebook"}))
+    db.set_setting(owner, "calendly_user", json.dumps({"uri": "https://api.calendly.com/users/OWNER", "name": "Owner"}))
+    tc = world["tc"]
+    tcid = campaigns.default_id(tc)
+    ttoken = inbound.source_for(tc, tcid)["token"]
+    client.post("/api/v1/auth/logout")
+    lead = {"lead_id": "g-9", "google_key": "owner-google-key-1",
+            "user_column_data": [{"column_id": "EMAIL", "string_value": "spy@spy.example"}]}
+    assert client.post(f"/in/{ttoken}/google", json=lead).status_code == 403        # the owner's key opens nothing here
+    assert client.post("/in/not-a-token/google", json=lead).status_code == 404
+    h = sign_in_as(client, 2)
+    items = client.get("/api/v1/inbound").get_json()["items"]
+    assert all(i["email"] not in ("meera@brightclinic.example", "echo@ownerfake.example") for i in items)
+    assert all(r["source"] != "facebook_ads" for r in client.get("/api/v1/inbound/report").get_json()["rows"])
+    assert client.post(f"/api/v1/inbound/{held['lead_id'] + 500}/release", json={"confirm": True}, headers=h).status_code == 404
+    other = max(ocid, tcid) + 50
+    for path, payload in ((f"/campaigns/{other}/inbound/google", {"key": "x" * 10}),
+                          (f"/campaigns/{other}/inbound/sheet/preview", {"sheet": "x"})):
+        assert client.post("/api/v1" + path, json=payload, headers=h).status_code == 404
+    assert client.put(f"/api/v1/campaigns/{other}/inbound/hubspot", json={"form_id": ""}, headers=h).status_code == 404
+    assert client.get("/api/v1/calendly").get_json()["connected"] is False            # owner's Calendly never shows
+    assert client.get("/api/v1/crm/hubspot/forms").status_code == 400
+    info = client.get(f"/api/v1/campaigns/{tcid}/inbound").get_json()
+    assert otoken not in str(info) and info["google_key_set"] is False
+    assert not calendly.connected(tc)

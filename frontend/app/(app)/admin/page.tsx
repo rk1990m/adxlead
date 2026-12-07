@@ -185,6 +185,7 @@ export default function AdminPage() {
           </Panel>
           {keys("Offsite backup").length > 0 && <IntegrationGroup group="Offsite backup" fields={keys("Offsite backup")} />}
           {keys("Telegram bot").length > 0 && <IntegrationGroup group="Telegram bot" fields={keys("Telegram bot")} />}
+          {keys("Google Sheets").length > 0 && <IntegrationGroup group="Google Sheets" fields={keys("Google Sheets")} />}
         </section>
 
         <section aria-labelledby="pl-h" className="space-y-3">

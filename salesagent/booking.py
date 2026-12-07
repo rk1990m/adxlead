@@ -41,6 +41,7 @@ MODE_LABELS = {"booking": "AdxLead booking page", "link": "My own booking link",
 DURATIONS = (15, 30, 45, 60)
 DEFAULT_BOOKING = {"duration": 30, "weekdays": [0, 1, 2, 3, 4], "start": "10:00", "end": "18:00", "tz": "Asia/Kolkata",
                    "buffer": 10, "notice_hours": 4, "ahead_days": 14, "daily_max": 6, "meeting_link": ""}
+CALENDARS = ("adxlead", "calendly")          # where this campaign's calls are booked: brief, reminder and no-show follow it
 MAX_CHANGES = 10
 MAX_SLOTS = 400
 LEAD_REMINDER = timedelta(hours=24)
@@ -95,6 +96,7 @@ def clean(data):
     ac = d.get("after_call") if isinstance(d.get("after_call"), dict) else {}
     out = {"mode": mode, "instructions": str(d.get("instructions") or "").strip()[:1000],
            "after_call": {k: bool(ac.get(k, v)) for k, v in AFTER_CALL.items()},
+           "calendar": d.get("calendar") if d.get("calendar") in CALENDARS else "adxlead",
            "booking": {"duration": duration if duration in DURATIONS else 30, "weekdays": days, "start": start, "end": end,
                        "tz": tz, "buffer": _int(b.get("buffer"), 0, 60, 10), "notice_hours": _int(b.get("notice_hours"), 0, 72, 4),
                        "ahead_days": _int(b.get("ahead_days"), 1, 60, 14), "daily_max": _int(b.get("daily_max"), 1, 20, 6),
@@ -124,7 +126,7 @@ def settings_for(cfg):
         mode = "ask_time"
     after = {k: bool((s.get("after_call") or {}).get(k, v)) for k, v in AFTER_CALL.items()}
     return {"mode": mode, "instructions": s.get("instructions") or "", "booking": b, "needs_domain": needs_domain,
-            "after_call": after}
+            "after_call": after, "calendar": s.get("calendar") if s.get("calendar") in CALENDARS else "adxlead"}
 
 
 def prompt_lines(conn, lead, cfg):
@@ -379,6 +381,8 @@ def cancel(conn, row, by, cfg, sender=None, reason=""):
     """Cancel a booked call (by 'lead' on the page or 'owner' in the dashboard) and tell the other side."""
     if row["status"] != "booked":
         raise BookingError("There's no booked call to cancel.")
+    if "source" in row.keys() and row["source"] == "calendly" and by == "owner":
+        raise BookingError("This call was booked on Calendly - cancel it in Calendly (AdxLead picks that up).")
     if by == "lead" and row["changes"] >= MAX_CHANGES:
         raise BookingError("This booking was changed too many times. Reply to the email instead.")
     conn.execute("UPDATE bookings SET status='cancelled', cancelled_by=?, changes=changes+1, sequence=sequence+1, updated_at=? "

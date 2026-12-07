@@ -667,6 +667,26 @@ TENANT_COLUMNS = [
     ("bookings", "noshow_sent_at", "TEXT"), ("bookings", "noshow_followup_at", "TEXT"),
     ("deals", "revivals_sent", "INTEGER NOT NULL DEFAULT 0"), ("deals", "revived_at", "TEXT"),
     ("mailboxes", "inbound_campaign_id", "INTEGER"), ("leads", "lost_reason", "TEXT"), ("deals", "lost_reason", "TEXT"),
+    ("leads", "origin", "TEXT"),
+    ("leads", "inbound_source", "TEXT"),
+    ("leads", "form_answers", "TEXT"),
+    ("leads", "utm", "TEXT"),
+    ("leads", "ad_name", "TEXT"),
+    ("leads", "suspect", "TEXT"),
+    ("inbound_log", "origin", "TEXT"),
+    ("inbound_log", "source", "TEXT"),
+    ("inbound_log", "fingerprint", "TEXT"),
+    ("inbound_log", "ip_hash", "TEXT"),
+    ("inbound_log", "ad_name", "TEXT"),
+    ("inbound_sources", "google_key", "TEXT"),
+    ("inbound_sources", "sheet_id", "TEXT"),
+    ("inbound_sources", "sheet_tab", "TEXT"),
+    ("inbound_sources", "sheet_map", "TEXT"),
+    ("inbound_sources", "sheet_row", "INTEGER"),
+    ("inbound_sources", "hubspot_form", "TEXT"),
+    ("inbound_sources", "hubspot_after", "TEXT"),
+    ("bookings", "source", "TEXT"),
+    ("bookings", "external_id", "TEXT"),
 ]
 
 
@@ -692,6 +712,26 @@ def _migrate(conn):
     _add_column(conn, "mailboxes", "inbound_campaign_id", "INTEGER")   # new senders to this mailbox become leads (inbound.py)
     _add_column(conn, "leads", "lost_reason", "TEXT")            # price | timing | competitor | no_budget | no_reply | not_fit | other
     _add_column(conn, "deals", "lost_reason", "TEXT")
+    _add_column(conn, "leads", "origin", "TEXT")   # verified | received | uploaded | suspicious (inbound.py)
+    _add_column(conn, "leads", "inbound_source", "TEXT")   # website | google_ads | facebook_ads | zapier | google_sheet | hubspot | email
+    _add_column(conn, "leads", "form_answers", "TEXT")   # JSON {question: answer} from the form they filled
+    _add_column(conn, "leads", "utm", "TEXT")   # JSON utm_* / page / referrer from the website form
+    _add_column(conn, "leads", "ad_name", "TEXT")   # ad / campaign name the lead came from
+    _add_column(conn, "leads", "suspect", "TEXT")   # why an inbound lead looks fake (held until the owner decides)
+    _add_column(conn, "inbound_log", "origin", "TEXT")
+    _add_column(conn, "inbound_log", "source", "TEXT")
+    _add_column(conn, "inbound_log", "fingerprint", "TEXT")   # source + platform lead id + email (duplicates)
+    _add_column(conn, "inbound_log", "ip_hash", "TEXT")   # SHA-256 of the sender IP (5 forms an hour check), never the IP
+    _add_column(conn, "inbound_log", "ad_name", "TEXT")
+    _add_column(conn, "inbound_sources", "google_key", "TEXT")   # crypto.encrypt'ed key set in the Google Ads lead form
+    _add_column(conn, "inbound_sources", "sheet_id", "TEXT")   # Google Sheet shared with the platform service account
+    _add_column(conn, "inbound_sources", "sheet_tab", "TEXT")
+    _add_column(conn, "inbound_sources", "sheet_map", "TEXT")   # JSON {column header: field}
+    _add_column(conn, "inbound_sources", "sheet_row", "INTEGER")   # last sheet row read
+    _add_column(conn, "inbound_sources", "hubspot_form", "TEXT")   # HubSpot form id pulled (needs HubSpot connected)
+    _add_column(conn, "inbound_sources", "hubspot_after", "TEXT")   # newest submission time read (ms)
+    _add_column(conn, "bookings", "source", "TEXT")   # adxlead | calendly
+    _add_column(conn, "bookings", "external_id", "TEXT")   # Calendly event URI
     _add_column(conn, "master_emails", "verified", "TEXT")       # valid | risky | invalid | unknown from the address checker
     _add_column(conn, "master_emails", "verified_at", "TEXT")
     _add_column(conn, "master_companies", "socials", "TEXT")
