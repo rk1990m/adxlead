@@ -37,7 +37,7 @@ MAX_TRACKED = 10000
 _fails = defaultdict(deque)
 
 PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static", "unsubscribe_page", "payment_webhook", "saas_webhook",
-                    "booking_page"}
+                    "booking_page", "inbound_capture"}
 BOARD = ["in_sequence", "replied", "interested", "meeting_booked", "proposal_sent", "won", "nurture"]
 
 _conn = None
@@ -167,7 +167,7 @@ def cfg():
 # Website and app on separate hosts: adxlead.com = the public website, app.adxlead.com = the app. Turned on by the
 # owner's app address (APP_URL, else Settings > Website "Dashboard address") pointing at an "app." host; until then
 # everything stays on one host. Read from the process environment (the owner's), never a customer's settings.
-BOTH_HOSTS = ("/api/v1/public/", "/api/v1/auth/me", "/audit/", "/proposal/", "/pay/", "/u/", "/book/", "/cal/",
+BOTH_HOSTS = ("/api/v1/public/", "/api/v1/auth/me", "/audit/", "/proposal/", "/pay/", "/u/", "/book/", "/in/", "/cal/",
               "/webhooks/", "/static/", "/privacy", "/_next/", "/favicon", "/icon", "/apple-icon", "/og.png",
               "/robots.txt", "/sitemap", "/llms.txt", "/maps/", "/health")
 
@@ -664,7 +664,8 @@ def _token_account(token, kind):
     pc = platform_conn()
     owner_sql = {"audit": "SELECT 1 FROM leads WHERE audit_token=?", "proposal": "SELECT 1 FROM deals WHERE token=?",
                  "booking": "SELECT 1 FROM bookings WHERE token=?",
-                 "calendar": "SELECT 1 FROM calendar_settings WHERE feed_hash=?"}[kind]
+                 "calendar": "SELECT 1 FROM calendar_settings WHERE feed_hash=?",
+                 "inbound": "SELECT 1 FROM inbound_sources WHERE token=?"}[kind]
     if pc.execute(owner_sql, (token,)).fetchone():
         return 1
     row = pc.execute("SELECT account_id FROM public_tokens WHERE token=? AND kind=?", (token, kind)).fetchone()
@@ -823,6 +824,54 @@ def calendar_feed(token):
         return Response(bookcal.feed(c, host=(request.host or "adxlead").split(":")[0]), mimetype="text/calendar",
                         headers={"Cache-Control": "private, max-age=300", "X-Robots-Tag": "noindex"})
     return run_as(acct, _feed, token)
+
+
+@app.route("/in/<token>", methods=["POST", "OPTIONS"])
+@as_link_account("inbound")
+def inbound_capture(token):
+    """A campaign's capture link: website forms, Zapier, n8n. No sign-in; the unguessable token is the key.
+    Form posts get a thank-you page (or a redirect back to the user's own site); JSON posts get JSON."""
+    from .. import inbound
+    from urllib.parse import urlparse
+    if request.method == "OPTIONS":
+        return _cors(app.response_class(status=204))
+    c = conn()
+    src = c.execute("SELECT * FROM inbound_sources WHERE token=?", (token,)).fetchone() or abort(404)
+    is_json = request.is_json
+    data = (request.get_json(silent=True) or {}) if is_json else request.form.to_dict()
+    ip = request.remote_addr or ""               # ProxyFix: the real client address
+    if not inbound.allowed(c, src, ip):
+        return _cors(jsonify(ok=False, error="Too many messages, try again later.")), 429
+    camp = campaigns.get(c, src["campaign_id"])
+    if camp is None:
+        abort(404)
+    out = run_bg_safe(lambda: inbound.receive(c, cfg(), src["campaign_id"], data, channel="form"))
+    ok = out.get("result") != "invalid"
+    if is_json:
+        return _cors(jsonify(ok=ok, error=None if ok else "A valid email and a message are needed.")), 200 if ok else 400
+    back = str(data.get("redirect") or "")
+    site = (campaigns.for_lead(c, cfg(), {"campaign_id": src["campaign_id"]}).get("offer") or {}).get("website") or ""
+    host = lambda u: (urlparse(u if "://" in u else "https://" + u).hostname or "").removeprefix("www.")
+    if ok and back.startswith("https://") and site and host(back) == host(site):
+        return redirect(back, code=303)
+    return render_template("inbound_thanks.html", title="Thank you" if ok else "Something is missing",
+                           message="Thanks - your message is in. We'll get back to you soon." if ok else
+                           "Please go back and add a valid email address and a message."), 200 if ok else 400
+
+
+def _cors(resp):
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    return resp
+
+
+def run_bg_safe(fn):
+    try:
+        return fn()
+    except Exception as exc:                       # never show internals to a stranger; the owner sees the log
+        log.warning("inbound capture failed: %s", exc)
+        return {"result": "error"}
 
 
 @app.route("/book/<token>", methods=["GET", "POST"])

@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from . import booking, guard, quality
 from .deliverability import FREE
 from . import campaigns, db, llm, mailboxes, mailer, mailsafety, notify, pricing, master, optout
+from .config import env
 from .schedule import iso
 from .writer import short_signature
 
@@ -207,6 +208,7 @@ def handle_reply(conn, lead, msg, cfg, now):
         optout.unsubscribe(conn, lead, "reply")
         return "unsubscribe"
     if cat == "not_interested":
+        db.update_lead(conn, lead["id"], lost_reason="not_interested")
         db.set_status(conn, lead["id"], "lost", "not interested")
         master.signal(conn, sender, "declined", master.offer_category(cfg), lead["company_id"])
         return cat
@@ -314,7 +316,8 @@ def handle_bounce(conn, msg):
     return n
 
 
-def process(conn, msg, cfg, now=None):
+def process(conn, msg, cfg, now=None, inbound_campaign=None, own=()):
+    """One inbox email. `inbound_campaign`: this mailbox turns new senders into leads of that campaign (inbound.py)."""
     now = now or datetime.now(timezone.utc)
     if msg.get("message_id") and conn.execute("SELECT 1 FROM messages WHERE message_id=?",
                                               (msg["message_id"],)).fetchone():
@@ -330,6 +333,15 @@ def process(conn, msg, cfg, now=None):
         lead = find_lead(conn, msg)
         if lead:
             result = handle_reply(conn, lead, msg, cfg, now)
+        elif inbound_campaign:
+            from . import inbound
+            if not inbound.is_automatic(msg, own):
+                out = inbound.receive(conn, cfg, inbound_campaign, {"email": msg.get("from"), "message": msg.get("body"),
+                                                                    "attachments": msg.get("attachments"),
+                                                                    "risky_links": msg.get("risky_links")},
+                                      channel="email", message_id=msg.get("message_id") or None,
+                                      subject=msg.get("subject"), now=now)
+                result = "inbound" if out["result"] in ("new", "attached") else None
     if msg.get("message_id") and result in ("bounce", "meeting", None):
         db.log_event(conn, None, "inbox_seen", msg["message_id"])
     return result
@@ -338,16 +350,20 @@ def process(conn, msg, cfg, now=None):
 def run(conn, cfg, fetch=mailer.fetch_inbox):
     """Read the main inbox, then every campaign mailbox that has its own login."""
     n = 0
-    boxes = [None] + [mailboxes.creds(r) for r in mailboxes.all_mailboxes(conn) if not r["is_main"] and r["status"] == "active"]
+    rows = mailboxes.all_mailboxes(conn)
+    main = next((r for r in rows if r["is_main"]), None)
+    boxes = [(None, main)] + [(mailboxes.creds(r), r) for r in rows if not r["is_main"] and r["status"] == "active"]
+    own = {(r["smtp_user"] or "").lower() for r in rows if "smtp_user" in r.keys()} | {(env("SMTP_USER") or "").lower()}
     seen = set()
-    for mb in boxes:
+    for mb, row in boxes:
         ident = (mb or {}).get("smtp_user", "main").lower()
         if ident in seen:
             continue
         seen.add(ident)
+        camp = row["inbound_campaign_id"] if row is not None and "inbound_campaign_id" in row.keys() else None
         try:
             for msg in (fetch(mailbox=mb) if mb else fetch()):
-                if process(conn, msg, cfg):
+                if process(conn, msg, cfg, inbound_campaign=camp, own=own):
                     n += 1
         except Exception as exc:
             log.warning("Closer: could not read inbox %s (check IMAP settings): %s", "main" if mb is None else ident, exc)

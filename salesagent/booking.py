@@ -518,8 +518,35 @@ def rebook_link(conn, lead, cfg, row=None):
     return ""
 
 
-def set_outcome(conn, row, outcome, cfg, now=None):
-    """The user says whether a finished call happened. A no-show queues the recovery email. Returns the row."""
+DATE_PROMISE = re.compile(r"\b(by|on|before|until|next)\s+(mon|tue|wed|thu|fri|sat|sun|\d{1,2}(st|nd|rd|th)?\b|jan|feb|mar|"
+                          r"apr|may|jun|jul|aug|sep|oct|nov|dec|tomorrow|week|month)", re.I)
+
+
+def recap(conn, lead, cfg, notes, next_step=""):
+    """Call Recap: the user's notes become a short recap email (queued; a promised date always waits for approval)."""
+    from . import nudge
+    lines = [x.strip(" -*\t") for x in re.split(r"[\n;]+", notes or "") if x.strip(" -*\t")][:8]
+    if not lines:
+        return None
+    text = "Call notes: " + "; ".join(lines) + (f". Next: {next_step}" if next_step else "")
+    conn.execute("INSERT INTO notes (lead_id, body, created_at) VALUES (?,?,?)", (lead["id"], text, db.now()))
+    conn.commit()
+    from . import crm
+    crm.note(conn, lead["id"], text)
+    fallback = (f"{_hi(lead)}\n\nThanks for the call today. Quick recap:\n" + "\n".join(f"- {x}" for x in lines)
+                + (f"\n\nNext step: {next_step.strip()}" if next_step.strip() else ""))
+    body, problems = nudge.write(conn, lead, cfg, "A short thank-you and recap after today's call, from the owner's notes. "
+                                 "Restate only what the notes say, then the next step exactly as given. No new promises.",
+                                 fallback, context="Notes: " + "; ".join(lines) + f"\nNext step: {next_step}")
+    if DATE_PROMISE.search(body) or DATE_PROMISE.search(next_step or ""):
+        problems = list(problems) + ["promises a date: check it first"]
+    return nudge.queue(conn, lead, cfg, "reply", "Thanks for today - quick recap", body, problems,
+                       "Call recap for " + lead["company"])
+
+
+def set_outcome(conn, row, outcome, cfg, now=None, notes="", next_step=""):
+    """The user says whether a finished call happened. A no-show queues the recovery email; a held call with notes
+    queues the Call Recap. Returns the row."""
     from . import campaigns, nudge
     now = now or datetime.now(timezone.utc)
     if outcome not in OUTCOMES:
@@ -533,6 +560,12 @@ def set_outcome(conn, row, outcome, cfg, now=None):
     conn.commit()
     lead = db.get_lead(conn, row["lead_id"])
     db.log_event(conn, lead["id"], "call_held" if outcome == "held" else "call_no_show", row["start_at"])
+    if outcome == "held":
+        from . import crm
+        crm.enqueue(conn, lead["id"], "stage", "meeting_done")
+    if outcome == "held" and (notes or "").strip():
+        from . import campaigns as _c
+        recap(conn, lead, _c.for_lead(conn, cfg, lead), str(notes)[:2000], str(next_step or "")[:300])
     if outcome == "no_show":
         lcfg = campaigns.for_lead(conn, cfg, lead)
         if lead["status"] == "meeting_booked":

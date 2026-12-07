@@ -74,12 +74,22 @@ def detect_tech(html_text):
     return [name for name, pat in TECH if re.search(pat, t, re.I)][:8]
 
 
-def hiring_brief(lead, facts):
-    """What a developer-supply offer needs to know: which roles, which tech, how fresh the signal is."""
+def hiring_brief(lead, facts, fetch=None):
+    """What a developer-supply offer needs to know: which roles, which tech, how fresh the signal is.
+    When the company's site links a Greenhouse / Lever / Ashby / Workable board, its real open roles and dates."""
     text = f"{lead['signal'] or ''} {lead['niche'] or ''}"
     roles = [name for name, pat in ROLE_WORDS if re.search(pat, text, re.I)]
-    return {"roles": roles[:6], "tech": facts.get("tech", []), "signal": (lead["signal"] or "")[:300],
-            "source": lead["source"], "found": lead["created_at"]}
+    out = {"roles": roles[:6], "tech": facts.get("tech", []), "signal": (lead["signal"] or "")[:300],
+           "source": lead["source"], "found": lead["created_at"]}
+    board = facts.get("ats") or {}
+    if board.get("board") and board.get("token"):
+        from . import ats
+        sig = ats.signal(ats.jobs(board["board"], board["token"], fetch))
+        out["ats"] = {"board": board["board"], **sig}
+        for title in sig["dev_roles"]:
+            roles += [name for name, pat in ROLE_WORDS if re.search(pat, title, re.I) and name not in roles]
+        out["roles"] = roles[:6]
+    return out
 
 
 NEED_BASE = {"job_boards": 60, "hiring": 60, "funding": 55, "agency_reviews": 45, "import": 40, "manual": 50, "maps": 30}
@@ -91,6 +101,9 @@ def score_need(lead, facts, emails):
     s = NEED_BASE.get(lead["source"], 35)
     brief = facts.get("hiring") or {}
     s += 10 if brief.get("roles") else 0
+    fresh = (brief.get("ats") or {}).get("newest_days")
+    if (brief.get("ats") or {}).get("dev_roles"):     # real open developer roles on their own job board
+        s += 10 if fresh is not None and fresh <= 30 else 5
     s += 10 if emails else -20
     if emails:
         from .optout import kind
@@ -390,6 +403,17 @@ def audit_lead(conn, lead, cfg):
             else:
                 found, facts_html, soup = analyse_html(r.text, r.url, elapsed, slow_after)
                 facts_html["tech"] = detect_tech(r.text)
+                if "hiring_brief" in wanted:          # their own job board, linked from their own site
+                    from . import ats
+                    board = ats.find_board(r.text)
+                    page = None if board else ats.careers_url(soup, r.url)
+                    if page:
+                        try:
+                            board = ats.find_board(net.fetch_page(page, timeout=timeout).text)
+                        except Exception:
+                            board = None
+                    if board:
+                        facts_html["ats"] = {"board": board[0], "token": board[1]}
                 issues += found
                 facts.update(facts_html)
                 emails += extract_emails(r.text, soup)

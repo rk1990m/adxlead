@@ -30,6 +30,10 @@ def _audit_lines(audit, pb):
             out.append("Roles they hire for: " + ", ".join(hiring["roles"][:5]))
         if hiring.get("tech"):
             out.append("Their tech: " + ", ".join(hiring["tech"][:8]))
+        a = hiring.get("ats") or {}
+        if a.get("dev_roles"):
+            out.append(f"Open on their {a['board'].title()} job board: " + ", ".join(a["dev_roles"][:5])
+                       + (f" (newest {a['newest_days']} days ago)" if a.get("newest_days") is not None else ""))
         return out
     return [i.get("text", "") for i in (audit.get("issues") or [])[:4] if i.get("text")]
 
@@ -139,6 +143,8 @@ def build(conn, lead, cfg, booking_row=None, save=True):
     if save and booking_row is not None:
         conn.execute("UPDATE bookings SET prep=? WHERE id=?", (json.dumps(out), booking_row["id"]))
         conn.commit()
+        from . import crm
+        crm.note(conn, lead["id"], "AdxLead call brief\n\n" + out["text"])
     return out
 
 

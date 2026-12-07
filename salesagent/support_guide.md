@@ -142,6 +142,22 @@ AdxLead does not send bulk newsletters and does not sell email lists.
   domain, picks a time in their own time zone, and gets a confirmation with a calendar invite; they can move or cancel it
   from the same link. The lead is reminded 24 hours before; the customer 1 hour before. Upcoming calls show on Today,
   where the customer can cancel one (the lead gets an email).
+- People who contact you (campaign, Sending step, "People who contact you"): a capture link on the customer's own link
+  domain for their website form, Zapier or n8n (fields name, email, company, website, phone, message; a ready form to copy),
+  and inbox mailboxes whose new senders become leads. Sales pitches to them, bots and automatic mail are filtered out;
+  known people join their existing lead. The first 10 replies wait for approval. "New link" stops the old one.
+- After a call, "Call happened" asks for notes and the next step; with notes AdxLead drafts a short recap email to the
+  lead (a promised date always waits for approval).
+- CRM (Settings, CRM): AdxLead's own CRM by default. Or connect HubSpot with a private app token (contacts, companies,
+  deals: read and write). Contacts appear when a conversation starts, deals move with the stages they map, notes follow;
+  closing a deal as won or lost in HubSpot stops AdxLead's emails to that lead. Pipedrive and Zoho are not available yet.
+- Job boards: for developer offers, AdxLead reads the company's open roles from the Greenhouse, Lever, Ashby or Workable
+  board its own website links to, with posting dates.
+- Address check: when the platform has an email checker set up, each address is checked once before the first email;
+  bad addresses are never emailed. "Only email addresses the email checker confirmed" (campaign) sends to confirmed ones only.
+- Today, "Going cold": leads who wrote and wait for an answer, opened the proposal twice, or went quiet.
+- Pipeline words (campaign): e.g. Patient, Appointment, Booked for a clinic. Moving a lead to Lost asks why; Reports,
+  "Won and lost" shows win rate and reasons.
 - After a call or a proposal (campaign, Sending step, "After a call or a proposal"; each on by default, works for any offer):
   (1) Call brief: the 1-hour reminder (Telegram, else email) carries a short brief from the lead's own data - who they are,
   why they are a lead, what the audit found, what they wrote, their booking note, the customer's notes - plus questions to ask

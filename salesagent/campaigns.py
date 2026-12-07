@@ -149,6 +149,8 @@ def merged(base, camp):
         out.setdefault("sending", {})["from_name"] = snd["from_name"]
     if snd.get("gap_minutes") not in (None, ""):
         out.setdefault("sending", {})["gap_minutes"] = max(1, min(30, int(snd["gap_minutes"])))
+    if snd.get("verify_strict"):              # only addresses the checker confirmed get a cold email (verify.py)
+        out.setdefault("sending", {})["verify_strict"] = True
     if snd.get("window") in WINDOWS:          # when cold emails go, in the lead's own time
         out.setdefault("sending", {}).update(window=snd["window"], window_start="09:00", window_end=WINDOWS[snd["window"]])
     reply_ids = [int(i) for i in (snd.get("reply_mailbox_ids") or []) if str(i).isdigit()]

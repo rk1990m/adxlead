@@ -19,6 +19,7 @@ from flask import Blueprint, Response, abort, jsonify, request, session
 
 from .. import abuse, account_data, accounts, bookcal, mailer, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
+from .. import words as _words
 from ..config import env
 from ..schedule import iso
 
@@ -575,6 +576,24 @@ def _message_rows(where, params=(), limit=100):
         f"WHERE {where} ORDER BY m.id DESC LIMIT ?", (*params, limit)))
 
 
+@bp.get("/reports/win-loss")
+@api_login_required
+def report_win_loss():
+    try:
+        days = max(7, min(365, int(request.args.get("days") or 90)))
+    except ValueError:
+        days = 90
+    return jsonify(**_words.win_loss(conn(), days=days, campaign_id=_camp_param()))
+
+
+@bp.get("/radar")
+@api_login_required
+def radar_list():
+    """Conversations going cold, most urgent first."""
+    from .. import radar
+    return jsonify(items=radar.items(conn()))
+
+
 @bp.get("/today")
 @api_login_required
 def today():
@@ -729,7 +748,7 @@ def lead_update(lead_id):
     if status:
         if status not in db.STATUSES:
             return jsonify(error="bad_status"), 400
-        _set_status(c, lead, status, "changed in app")
+        _set_status(c, lead, status, "changed in app", data.get("lost_reason"))
     return jsonify(lead=dict(db.get_lead(c, lead_id)))
 
 
@@ -754,9 +773,13 @@ def lead_erase(lead_id):
     return jsonify(erased=n, scope="everywhere")
 
 
-def _set_status(c, lead, status, why):
+def _set_status(c, lead, status, why, lost_reason=None):
     if status == lead["status"]:
         return
+    if status == "lost":
+        r = _words.reason(lost_reason) or "other"
+        db.update_lead(c, lead["id"], lost_reason=r)
+        c.execute("UPDATE deals SET lost_reason=? WHERE lead_id=? AND status IN ('draft','sent')", (r, lead["id"]))
     if status in ("meeting_booked", "won", "lost", "unsubscribed", "disqualified"):
         db.cancel_pending(c, lead["id"])
     if status == "unsubscribed":
@@ -1262,7 +1285,12 @@ def pipeline():
         d.update(stage=stage, deal_value=values.get(d["id"]), next_followup=nxt.get(d["id"]), billing_state=billing.get(d["id"]))
         if len(cols[stage]) < 200:
             cols[stage].append(d)
-    return jsonify(columns=[{"id": s, "label": l, "droppable": s in DROP_TARGETS, "items": cols[s]} for s, l, _ in STAGES])
+    names = {}
+    if cp:
+        camp = campaigns.get(c, cp)
+        names = _words.stage_labels(json.loads(camp["settings"] or "{}").get("words")) if camp else {}
+    return jsonify(columns=[{"id": s, "label": names.get(s, l), "droppable": s in DROP_TARGETS, "items": cols[s]} for s, l, _ in STAGES],
+                   lost_reasons=[{"id": k, "label": v} for k, v in _words.REASONS.items() if k not in ("crm", "no_reply")])
 
 
 @bp.post("/pipeline/move")
@@ -1273,7 +1301,7 @@ def pipeline_move():
     stage = data.get("stage")
     if stage not in DROP_TARGETS:
         return jsonify(error="not_allowed", message="Leads can't be moved to this stage by hand."), 400
-    _set_status(conn(), lead, DROP_TARGETS[stage], "moved on pipeline")
+    _set_status(conn(), lead, DROP_TARGETS[stage], "moved on pipeline", data.get("lost_reason"))
     return jsonify(lead=dict(db.get_lead(conn(), lead["id"])))
 
 
@@ -1507,10 +1535,12 @@ def _clean_settings(data):
             "sequence": {"followup_days": days if len(days) == 3 else []},
             "sending": {"daily_limit": _num(snd.get("daily_limit"), 1, 500), "from_name": str(snd.get("from_name") or "").strip()[:100],
                         "gap_minutes": _num(snd.get("gap_minutes"), 1, 30),
+                        "verify_strict": bool(snd.get("verify_strict")),
                         "window": snd.get("window") if snd.get("window") in campaigns.WINDOWS else None,
                         "reply_mailbox_ids": _reply_boxes(snd.get("reply_mailbox_ids"), snd.get("reply_mailbox_id"))},
             "auditor": {"checks": [x for x in ((data.get("auditor") or {}).get("checks") or []) if x in auditor.ALL_CHECKS]},
             "interest": booking.clean(data.get("interest")),
+            "words": _words.clean(data.get("words")),
             "formats": formats.clean(data.get("formats"))}
 
 
@@ -1554,7 +1584,8 @@ def _mailbox_out(row):
             "sent_today": mailboxes.sent_today(c, row), "cap_today": mailboxes.daily_cap(c, row, cfg()),
             "campaigns": mailboxes.used_by(c, row["id"]), "health": mailboxes.health(row),
             "pause_reason": row["pause_reason"] or "", "bounces": dict(zip(("sent", "bounced"), mailboxes.bounce_stats(c, row))),
-            "bounce_limit": {"rate": mailboxes.BOUNCE_MAX_RATE, "min_sent": mailboxes.BOUNCE_MIN_SENT, "days": mailboxes.BOUNCE_DAYS}}
+            "bounce_limit": {"rate": mailboxes.BOUNCE_MAX_RATE, "min_sent": mailboxes.BOUNCE_MIN_SENT, "days": mailboxes.BOUNCE_DAYS},
+            "inbound_campaign_id": row["inbound_campaign_id"] if "inbound_campaign_id" in row.keys() else None}
 
 
 def _campaign_out(camp, with_stats=False):
@@ -2189,6 +2220,101 @@ def mailbox_update(mid):
         _safe_check(c, mid)
     c.commit()
     return jsonify(mailbox=_mailbox_out(mailboxes.get(c, mid)))
+
+
+@bp.post("/mailboxes/<int:mid>/inbound")
+@api_login_required
+def mailbox_inbound(mid):
+    """New senders writing to this mailbox become leads of this campaign (null = off)."""
+    c = conn()
+    mailboxes.get(c, mid) or abort(404)
+    cid = body().get("campaign_id")
+    if cid not in (None, ""):
+        campaigns.get(c, int(cid)) or abort(404)
+    c.execute("UPDATE mailboxes SET inbound_campaign_id=?, updated_at=? WHERE id=?", (int(cid) if cid not in (None, "") else None,
+                                                                                     db.now(), mid))
+    c.commit()
+    return jsonify(mailbox=_mailbox_out(mailboxes.get(c, mid)))
+
+
+@bp.get("/crm")
+@api_login_required
+def crm_status():
+    from .. import crm
+    return jsonify(**crm.status(conn()), statuses=list(crm.STATUSES))
+
+
+@bp.post("/crm/connect")
+@account_owner_required
+def crm_connect():
+    from .. import crm
+    try:
+        return jsonify(**crm.connect(conn(), str(body().get("token") or "")))
+    except crm.CRMError as exc:
+        return jsonify(error="bad_request", message=str(exc)), 400
+    except Exception as exc:
+        log.warning("crm connect failed: %s", exc)
+        return jsonify(error="bad_request", message="Couldn't reach HubSpot. Try again in a minute."), 400
+
+
+@bp.post("/crm/disconnect")
+@account_owner_required
+def crm_disconnect():
+    from .. import crm
+    if body().get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm: AdxLead stops sending changes to your CRM."), 400
+    return jsonify(**crm.disconnect(conn()))
+
+
+@bp.get("/crm/stages")
+@api_login_required
+def crm_stages():
+    """The CRM's own deal stages, to map AdxLead's statuses onto."""
+    from .. import crm
+    hs = crm.client(conn())
+    if hs is None:
+        return jsonify(stages=[], mapping=crm.stage_map(conn()))
+    try:
+        return jsonify(stages=hs.stages(), mapping=crm.stage_map(conn()))
+    except crm.CRMError as exc:
+        return jsonify(error="bad_request", message=str(exc)), 400
+
+
+@bp.put("/crm/stages")
+@account_owner_required
+def crm_stages_save():
+    from .. import crm
+    return jsonify(mapping=crm.save_stages(conn(), body().get("mapping") or {}))
+
+
+@bp.get("/campaigns/<int:cid>/inbound")
+@api_login_required
+def campaign_inbound(cid):
+    """The campaign's capture link (on the user's own link domain), a form snippet and the last 30 days."""
+    from .. import inbound
+    c = conn()
+    campaigns.get(c, cid) or abort(404)
+    base = (env("PUBLIC_BASE_URL") or "").rstrip("/")
+    src = inbound.source_for(c, cid) if base else inbound.source_for(c, cid, create=False)
+    url = f"{base}/in/{src['token']}" if base and src else None
+    boxes = [{"id": m["id"], "address": mailboxes.address(m) or "", "on": m["inbound_campaign_id"] == cid}
+             for m in mailboxes.all_mailboxes(c)]
+    return jsonify(url=url, needs_domain=not base, stats=inbound.stats(c, cid), mailboxes=boxes,
+                   first_approvals=inbound.FIRST_APPROVALS)
+
+
+@bp.post("/campaigns/<int:cid>/inbound/renew")
+@api_login_required
+def campaign_inbound_renew(cid):
+    from .. import inbound
+    if body().get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm: the old link stops working at once."), 400
+    c = conn()
+    campaigns.get(c, cid) or abort(404)
+    if not env("PUBLIC_BASE_URL"):
+        return jsonify(error="needs_domain", message="Set your own link domain first (Settings, Integrations)."), 400
+    src = inbound.renew(c, cid)
+    return jsonify(url=f"{env('PUBLIC_BASE_URL').rstrip('/')}/in/{src['token']}")
 
 
 @bp.delete("/mailboxes/<int:mid>")
@@ -3026,7 +3152,9 @@ def booking_outcome(bid):
     row = c.execute("SELECT * FROM bookings WHERE id=?", (bid,)).fetchone() or abort(404)
     db.get_lead(c, row["lead_id"]) or abort(404)
     try:
-        row = booking.set_outcome(c, row, str(body().get("outcome") or ""), cfg())
+        d = body()
+        row = booking.set_outcome(c, row, str(d.get("outcome") or ""), cfg(), notes=str(d.get("notes") or ""),
+                                  next_step=str(d.get("next_step") or ""))
     except booking.BookingError as exc:
         return jsonify(error="bad_request", message=str(exc)), 400
     return jsonify(ok=True, outcome=row["outcome"])

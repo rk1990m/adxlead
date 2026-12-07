@@ -350,6 +350,39 @@ CREATE TABLE IF NOT EXISTS calendar_settings (  -- one row: the user's secret ca
     feed_token TEXT,                           -- crypto.encrypt'ed token of /cal/<token>.ics
     feed_hash TEXT                             -- SHA-256 of that token (how the feed is found)
 );
+CREATE TABLE IF NOT EXISTS inbound_sources (   -- a campaign's capture link POST /in/<token> (inbound.py)
+    id INTEGER PRIMARY KEY,
+    campaign_id INTEGER NOT NULL UNIQUE,
+    token TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inbound_log (       -- every inbound contact and what was done with it (no message text)
+    id INTEGER PRIMARY KEY,
+    campaign_id INTEGER,
+    channel TEXT NOT NULL,                     -- form | email
+    email TEXT,
+    result TEXT NOT NULL,                      -- new | attached | ignored | dropped | invalid
+    lead_id INTEGER,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS crm_links (         -- a lead's records in the user's own CRM (crm.py)
+    lead_id INTEGER PRIMARY KEY,
+    provider TEXT NOT NULL,
+    contact_id TEXT, company_id TEXT, deal_id TEXT,
+    closed TEXT,                               -- won | lost, when the CRM closed the deal
+    synced_at TEXT
+);
+CREATE TABLE IF NOT EXISTS crm_queue (         -- changes waiting to go to the user's CRM, sent by `work`
+    id INTEGER PRIMARY KEY,
+    lead_id INTEGER NOT NULL,
+    event TEXT NOT NULL,                       -- contact | stage | note | optout
+    detail TEXT,
+    tries INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    done_at TEXT
+);
+CREATE INDEX IF NOT EXISTS crm_queue_open ON crm_queue(done_at, id);
 CREATE TABLE IF NOT EXISTS telegram_links (    -- one-time codes that connect an account to the Telegram bot (telegram.py)
     code_hash TEXT PRIMARY KEY,                -- only a SHA-256 of the code in the t.me/<bot>?start=<code> link
     account_id INTEGER NOT NULL,
@@ -633,6 +666,7 @@ TENANT_COLUMNS = [
     ("bookings", "prep", "TEXT"), ("bookings", "outcome", "TEXT"), ("bookings", "outcome_asked_at", "TEXT"),
     ("bookings", "noshow_sent_at", "TEXT"), ("bookings", "noshow_followup_at", "TEXT"),
     ("deals", "revivals_sent", "INTEGER NOT NULL DEFAULT 0"), ("deals", "revived_at", "TEXT"),
+    ("mailboxes", "inbound_campaign_id", "INTEGER"), ("leads", "lost_reason", "TEXT"), ("deals", "lost_reason", "TEXT"),
 ]
 
 
@@ -655,6 +689,11 @@ def _migrate(conn):
     _add_column(conn, "bookings", "noshow_followup_at", "TEXT")  # second no-show email queued
     _add_column(conn, "deals", "revivals_sent", "INTEGER NOT NULL DEFAULT 0")   # stalled-proposal emails (deals.revive)
     _add_column(conn, "deals", "revived_at", "TEXT")
+    _add_column(conn, "mailboxes", "inbound_campaign_id", "INTEGER")   # new senders to this mailbox become leads (inbound.py)
+    _add_column(conn, "leads", "lost_reason", "TEXT")            # price | timing | competitor | no_budget | no_reply | not_fit | other
+    _add_column(conn, "deals", "lost_reason", "TEXT")
+    _add_column(conn, "master_emails", "verified", "TEXT")       # valid | risky | invalid | unknown from the address checker
+    _add_column(conn, "master_emails", "verified_at", "TEXT")
     _add_column(conn, "master_companies", "socials", "TEXT")
     _add_column(conn, "support_messages", "attachments", "TEXT")
     _add_column(conn, "campaigns", "profile_id", "INTEGER")      # business profile the campaign sells for
@@ -769,6 +808,12 @@ def update_lead(conn, lead_id, **fields):
 def set_status(conn, lead_id, status, detail=None):
     update_lead(conn, lead_id, status=status)
     log_event(conn, lead_id, f"status:{status}", detail)
+    try:              # the user's own CRM, when connected (crm.py): queued, sent by `work`
+        from . import crm
+        crm.on_status(conn, lead_id, status)
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("crm queue failed: %s", exc)
     if status in ("interested", "meeting_booked", "proposal_sent", "won", "lost", "nurture"):
         try:          # conversation started / ended: remembered for every account (master.lead_signal)
             from . import master

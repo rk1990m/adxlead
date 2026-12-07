@@ -14,11 +14,14 @@ export type CampaignSettings = {
   };
   qualifier?: { ideal_customer?: string; min_score?: number | null };
   sequence?: { followup_days?: number[] };
-  sending?: { daily_limit?: number | null; from_name?: string; window?: string; gap_minutes?: number | null; reply_mailbox_id?: number | null; reply_mailbox_ids?: number[] };
+  sending?: { daily_limit?: number | null; from_name?: string; window?: string; gap_minutes?: number | null; verify_strict?: boolean; reply_mailbox_id?: number | null; reply_mailbox_ids?: number[] };
   auditor?: { checks?: string[] };
   interest?: Interest;
   formats?: Formats;
+  words?: Partial<Words>;
 };
+
+export type Words = { lead: string; interested: string; meeting_booked: string; won: string };
 
 export type FormatStep = { subject: string; body: string };
 export type EmailFormat = { id: string; name: string; steps: Record<"1" | "2" | "3" | "4" | "5", FormatStep> };

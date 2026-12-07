@@ -382,7 +382,7 @@ def revive(conn, deal, cfg, now):
         conn.commit()
         return 1
     if r >= len(days) and deal.get("revived_at") and now >= parse(deal["revived_at"]) + timedelta(days=CLOSE_AFTER_DAYS):
-        conn.execute("UPDATE deals SET status='lost' WHERE id=?", (deal["id"],))
+        conn.execute("UPDATE deals SET status='lost', lost_reason='no_reply' WHERE id=?", (deal["id"],))
         conn.commit()
         nurture = int(lcfg.get("sequence", {}).get("nurture_after_days", 90))
         db.update_lead(conn, lead["id"], next_action_at=iso(now + timedelta(days=nurture)), seq_step=4)

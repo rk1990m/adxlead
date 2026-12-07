@@ -135,6 +135,10 @@ def tick(conn, cfg, now=None, write_when_paused=False):
             continue   # another campaign is talking to this company right now; start when it's done
         if held_for_everyone(conn, cfg, lead):
             continue   # what any user learned says not now (spam, a recent "no", another user's conversation)
+        from . import verify
+        if not verify.gate(conn, campaigns.for_lead(conn, cfg, lead), lead, now):
+            continue   # the address check said no (and no other address of the company passed)
+        lead = db.get_lead(conn, lead["id"])
         if queue_step(conn, lead, 1, cfg, now) is False:
             continue          # plan limit for this month reached
         queued += 1
@@ -156,6 +160,7 @@ def tick(conn, cfg, now=None, write_when_paused=False):
             db.update_lead(conn, lead["id"], next_action_at=iso(sent + timedelta(days=nurture_days)))
             db.set_status(conn, lead["id"], "nurture", "no reply after 4 emails")
         elif step == 5 and now >= sent + timedelta(days=14):
+            db.update_lead(conn, lead["id"], lost_reason="no_reply")
             db.set_status(conn, lead["id"], "lost", "no reply after nurture check-in")
 
     for lead in conn.execute("SELECT * FROM leads WHERE status='nurture' AND next_action_at IS NOT NULL").fetchall():
