@@ -29,7 +29,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     { href: "/emails", label: "Emails", icon: Mail }] },
   { title: "Inbound", items: [
     { href: "/inbound", label: "Inbound leads", icon: MailPlus },
-    { href: "/settings?tab=bulk", label: "Bulk email", icon: Send }] },
+    { href: "/bulk", label: "Bulk email", icon: Send }] },
   { title: "Sales", items: [
     { href: "/inbox", label: "Inbox", icon: Inbox, badge: "inbox" },
     { href: "/pipeline", label: "Sales Pipeline", icon: KanbanSquare },

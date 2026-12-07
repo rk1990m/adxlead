@@ -37,6 +37,7 @@ MAX_TRACKED = 10000
 _fails = defaultdict(deque)
 
 PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static", "unsubscribe_page", "payment_webhook", "saas_webhook",
+                    "ses_webhook",
                     "booking_page", "inbound_capture", "inbound_google"}
 BOARD = ["in_sequence", "replied", "interested", "meeting_booked", "proposal_sent", "won", "nurture"]
 
@@ -711,6 +712,26 @@ def saas_webhook(provider):
     finally:
         _local.account = acct
     return {"ok": status == 200, "result": msg}, status
+
+
+@app.route("/webhooks/ses", methods=["POST"])
+def ses_webhook():
+    """AdxLead Bulk: Amazon SES bounces / complaints / deliveries via SNS (signature + topic checked)."""
+    from .. import webhooks_ses
+    body = request.get_data(cache=False)[:webhooks_ses.MAX_BODY + 1]
+    plat = platform_conn()
+
+    def run_for(account_id, fn):
+        if account_id != 1:
+            row = plat.execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
+            if not row or row["status"] == "closed":
+                return False
+        return run_as(account_id, lambda: fn(conn()))
+    try:
+        result = webhooks_ses.handle(body, plat, run_for)
+    except webhooks_ses.SnsRejected as exc:
+        return {"ok": False, "result": str(exc)}, 403
+    return {"ok": True, "result": result}, 200
 
 
 @app.route("/webhooks/<provider>/<int:campaign_id>", methods=["POST"])

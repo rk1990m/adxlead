@@ -96,6 +96,16 @@ def fast_inbound(conn, cfg):
     return out
 
 
+def newsletter_pass(conn, cfg):
+    """AdxLead Bulk: queued newsletter emails through Amazon SES (never breaks the rest of `send`)."""
+    try:
+        from . import newsletter
+        return newsletter.tick(conn, cfg)
+    except Exception as exc:
+        log.warning("Newsletter sending failed: %s", exc)
+        return 0
+
+
 def run_accounts(platform_conn, owner_cfg, fn, load_config=load_config):
     """Run fn(conn, cfg) for the owner and then for each active customer account, each with its own database
     and its own settings. One account failing never stops the others."""
@@ -267,7 +277,8 @@ def main(argv=None):
         out = {"queued": sequencer.tick(conn, cfg)}
     elif args.cmd == "send":          # cron every 3 minutes: paced cold emails and queued replies, every account
         with lock("send") as ok:
-            out = run_accounts(conn, cfg, lambda c, f: {**fast_inbound(c, f), "sent": mailer.send_due(c, f)},
+            out = run_accounts(conn, cfg, lambda c, f: {**fast_inbound(c, f), "sent": mailer.send_due(c, f),
+                                                        "newsletter": newsletter_pass(c, f)},
                                load_config=lambda: load_config(args.config)) if ok else "already running"
     elif args.cmd == "inbox":
         out = {"processed": closer.run(conn, cfg)}

@@ -1,0 +1,544 @@
+"""AdxLead Bulk: newsletters to people who already know the customer, sent through the platform's Amazon SES.
+
+Who may get one (`AUDIENCES`), never anyone else:
+- clients: leads whose deal was won or paid
+- replied: leads who wrote back (an inbound message)
+- inbound: people who contacted the customer first (origin verified / received; never suspicious or uploaded)
+- booked: people who booked a call
+Leads we only found and cold-emailed never qualify. Unsubscribed, bounced (master invalid), erased and suspicious
+addresses are always left out (`db.is_suppressed`).
+
+How much (`allowance`): the plan's monthly emails (plans.bulk_per_month: Starter 1,000, Growth 3,000, Agency
+10,000; trial 0; owner no limit), then unexpired credits from packs (`news_credits`, oldest first). Nothing carries
+over to the next month.
+
+Safety (`state`, kept in settings `news_state`): a new account sends 100 emails (test 1), then 200 (test 2), each
+judged 24 hours after its last email: bounce under 3% and no complaint. Then full sending. At any time, the last 7
+days at bounce >= 3% or complaint >= 0.1% pause sending until the platform owner resumes it (Admin). SES bounce and
+complaint events arrive at /webhooks/ses (webhooks_ses.py) and suppress the address for the whole account.
+
+Mail goes From the customer's verified domain (news_domains), with their postal address, an unsubscribe link on
+their own link domain (RFC 8058 one-click headers) and a Reply-To on their mailbox. `send` cron calls `tick`.
+"""
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from email.utils import formataddr, make_msgid
+
+from . import db, optout, plans, ses
+from .config import env
+
+log = logging.getLogger(__name__)
+
+AUDIENCES = {"clients": "Clients (deal won or paid)", "replied": "People who replied to you",
+             "inbound": "People who contacted you first (forms, ads, email)", "booked": "People who booked a call"}
+_AUD_SQL = {
+    "clients": "(l.status='won' OR EXISTS (SELECT 1 FROM deals d WHERE d.lead_id=l.id AND d.status IN ('paid','won')))",
+    "replied": "EXISTS (SELECT 1 FROM messages m WHERE m.lead_id=l.id AND m.kind='inbound')",
+    "inbound": "COALESCE(l.origin,'') IN ('verified','received')",
+    "booked": "EXISTS (SELECT 1 FROM bookings b WHERE b.lead_id=l.id)",
+}
+TEST_SIZES = (100, 200)          # test 1, test 2
+JUDGE_AFTER = timedelta(hours=24)
+BOUNCE_LIMIT = 0.03
+COMPLAINT_LIMIT = 0.001
+WINDOW = timedelta(days=7)
+PER_PASS = 200                   # most emails one `send` pass sends for one account (SES rate is per second)
+CREDIT_MONTHS = 12
+LOCAL_RE = r"^[a-z0-9][a-z0-9._-]{0,40}$"
+SENT_STATES = ("sent", "delivered", "bounced", "complained")
+
+
+class NewsError(Exception):
+    """A clear, user-facing reason."""
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _iso(dt):
+    return dt.isoformat(timespec="seconds")
+
+
+def _account(conn):
+    return db.account_id_of(conn)
+
+
+# ---------------------------------------------------------------- quota
+def _month_start(now=None):
+    n = now or _now()
+    return n.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def sent_this_month(conn, now=None):
+    q = ",".join("?" * len(SENT_STATES))
+    return conn.execute(f"SELECT COUNT(*) FROM news_sends WHERE status IN ({q}) AND sent_at>=?",
+                        (*SENT_STATES, _iso(_month_start(now)))).fetchone()[0]
+
+
+def credits_left(conn, now=None):
+    return conn.execute("SELECT COALESCE(SUM(amount-used),0) FROM news_credits WHERE expires_at>? AND used<amount",
+                        (_iso(now or _now()),)).fetchone()[0]
+
+
+def allowance(conn, cfg=None, now=None):
+    """{'monthly', 'used', 'monthly_left', 'credits', 'left'} - left None = no limit (owner)."""
+    acct = _account(conn)
+    plan = plans.for_account(conn, acct, cfg)
+    if plans.rules(conn, acct, cfg).get("bulk") is False or plans.rules(conn, acct, cfg).get("expired"):
+        monthly = 0
+    else:
+        monthly = plans.bulk_per_month(plan)
+    used = sent_this_month(conn, now)
+    credits = credits_left(conn, now)
+    if monthly is None:
+        return {"monthly": None, "used": used, "monthly_left": None, "credits": credits, "left": None}
+    mleft = max(0, monthly - used)
+    return {"monthly": monthly, "used": used, "monthly_left": mleft, "credits": credits, "left": mleft + credits}
+
+
+def _use_credits(conn, n, now=None):
+    """Count n emails sent beyond the monthly allowance against the oldest unexpired credits."""
+    for row in conn.execute("SELECT id, amount, used FROM news_credits WHERE expires_at>? AND used<amount ORDER BY expires_at, id",
+                            (_iso(now or _now()),)).fetchall():
+        if n <= 0:
+            break
+        take = min(n, row["amount"] - row["used"])
+        conn.execute("UPDATE news_credits SET used=used+? WHERE id=?", (take, row["id"]))
+        n -= take
+
+
+def add_credits(conn, amount, source="admin", months=CREDIT_MONTHS, now=None):
+    amount = int(amount)
+    if not 1 <= amount <= 10_000_000:
+        raise NewsError("Credits must be between 1 and 10,000,000.")
+    n = now or _now()
+    conn.execute("INSERT INTO news_credits (account_id, amount, source, expires_at, created_at) VALUES (?,?,?,?,?)",
+                 (_account(conn), amount, source, _iso(n + timedelta(days=30 * int(months))), _iso(n)))
+    conn.commit()
+
+
+# ---------------------------------------------------------------- safety state
+def state(conn):
+    try:
+        s = json.loads(db.get_setting(conn, "news_state") or "{}")
+    except ValueError:
+        s = {}
+    s.setdefault("stage", "test1")
+    return s
+
+
+def _save_state(conn, s):
+    db.set_setting(conn, "news_state", json.dumps(s))
+
+
+def _stage_cap(conn, s):
+    """How many more emails the current stage allows (None = no stage limit)."""
+    if s["stage"] in ("test1", "test2"):
+        size = TEST_SIZES[0] if s["stage"] == "test1" else TEST_SIZES[1]
+        return max(0, size - int(s.get("stage_sent", 0)))
+    return None
+
+
+def rates(conn, since):
+    q = ",".join("?" * len(SENT_STATES))
+    sent = conn.execute(f"SELECT COUNT(*) FROM news_sends WHERE status IN ({q}) AND sent_at>=?", (*SENT_STATES, _iso(since))).fetchone()[0]
+    bounced = conn.execute("SELECT COUNT(*) FROM news_sends WHERE status='bounced' AND sent_at>=?", (_iso(since),)).fetchone()[0]
+    complained = conn.execute("SELECT COUNT(*) FROM news_sends WHERE status='complained' AND sent_at>=?", (_iso(since),)).fetchone()[0]
+    return {"sent": sent, "bounced": bounced, "complained": complained,
+            "bounce_rate": bounced / sent if sent else 0.0, "complaint_rate": complained / sent if sent else 0.0}
+
+
+def check_health(conn, notify_owner=None, now=None):
+    """Move test stages forward and pause on bad numbers. Returns the state."""
+    n = now or _now()
+    s = state(conn)
+    if s["stage"] == "paused":
+        return s
+    if s["stage"] in ("test1", "test2") and _stage_cap(conn, s) == 0 and s.get("stage_last"):
+        if n - datetime.fromisoformat(s["stage_last"]) >= JUDGE_AFTER:
+            r = rates(conn, datetime.fromisoformat(s["stage_started"]))
+            if r["bounce_rate"] < BOUNCE_LIMIT and r["complained"] == 0:
+                s.update(stage="test2" if s["stage"] == "test1" else "full", stage_sent=0, stage_last=None,
+                         stage_started=_iso(n))
+                _save_state(conn, s)
+            else:
+                return _pause(conn, s, f"Test send failed: {r['bounced']} bounced and {r['complained']} spam complaints "
+                                       f"out of {r['sent']}.", notify_owner)
+    r = rates(conn, n - WINDOW)
+    if r["sent"] and (r["bounce_rate"] >= BOUNCE_LIMIT or r["complaint_rate"] >= COMPLAINT_LIMIT):
+        if r["sent"] >= 20 or r["complained"]:
+            return _pause(conn, s, f"Last 7 days: {r['bounce_rate']:.1%} bounced, {r['complaint_rate']:.2%} spam complaints "
+                                   f"({r['sent']} emails).", notify_owner)
+    return s
+
+
+def _pause(conn, s, reason, notify_owner=None):
+    s.update(stage="paused", paused_reason=reason, paused_at=_iso(_now()))
+    _save_state(conn, s)
+    conn.execute("UPDATE news_campaigns SET status='waiting', note=? WHERE status='sending'",
+                 ("Paused: " + reason + " AdxLead will review it.",))
+    conn.commit()
+    try:
+        if notify_owner:
+            notify_owner(f"Bulk email paused for account #{_account(conn)}", reason)
+        else:
+            from . import notify
+            notify.owner("Bulk email paused", reason + "\n\nYour newsletters are on hold while AdxLead reviews it.")
+    except Exception as exc:          # alerts never break sending logic
+        log.warning("bulk pause alert failed: %s", exc)
+    return s
+
+
+def resume(conn, stage="full"):
+    """Platform owner only (Admin): allow sending again."""
+    if stage not in ("test1", "test2", "full"):
+        raise NewsError("Unknown stage.")
+    s = state(conn)
+    s.update(stage=stage, stage_sent=0, stage_last=None, stage_started=_iso(_now()), resumed_at=_iso(_now()))
+    s.pop("paused_reason", None)
+    _save_state(conn, s)
+    conn.execute("UPDATE news_campaigns SET status='sending', note=NULL WHERE status='waiting'")
+    conn.commit()
+    return s
+
+
+# ---------------------------------------------------------------- domains
+def _owners_table(conn):
+    """Which account uses which sending domain lives in the platform database (one domain, one account)."""
+    return "platform.news_domain_owners" if db.is_tenant(conn) else "news_domain_owners"
+
+
+def domain(conn):
+    return conn.execute("SELECT * FROM news_domains WHERE account_id=? ORDER BY id DESC LIMIT 1", (_account(conn),)).fetchone()
+
+
+def _domain_out(row):
+    if not row:
+        return None
+    info = {"tokens": json.loads(row["dkim_tokens"] or "[]"), "mail_from": row["mail_from"]}
+    return {"domain": row["domain"], "status": row["status"], "mail_from": row["mail_from"],
+            "mail_from_status": row["mail_from_status"], "error": row["error"], "checked_at": row["checked_at"],
+            "records": ses.dns_records(row["domain"], info)}
+
+
+def add_domain(conn, value, client=None):
+    d = ses.clean_domain(value)
+    acct = _account(conn)
+    owners = _owners_table(conn)
+    other = conn.execute(f"SELECT account_id FROM {owners} WHERE domain=?", (d,)).fetchone()
+    if other and other[0] != acct:
+        raise NewsError("This domain is already used by another AdxLead account.")
+    c = client or ses.Client()
+    info = c.create_domain(d)
+    tenant = c.ensure_tenant(acct, d)
+    conn.execute(f"DELETE FROM {owners} WHERE account_id=? AND domain!=?", (acct, d))
+    conn.execute(f"INSERT OR IGNORE INTO {owners} (domain, account_id, created_at) VALUES (?,?,?)", (d, acct, _iso(_now())))
+    conn.execute("DELETE FROM news_domains WHERE account_id=? AND domain!=?", (acct, d))
+    conn.execute("INSERT INTO news_domains (account_id, domain, status, dkim_tokens, mail_from, mail_from_status, tenant, created_at, checked_at) "
+                 "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET dkim_tokens=excluded.dkim_tokens, "
+                 "mail_from=excluded.mail_from, mail_from_status=excluded.mail_from_status, tenant=excluded.tenant, "
+                 "checked_at=excluded.checked_at, status=excluded.status",
+                 (acct, d, "verified" if info.get("verified") else "pending", json.dumps(info.get("tokens", [])),
+                  info.get("mail_from"), info.get("mail_from_status"), tenant, _iso(_now()), _iso(_now())))
+    conn.commit()
+    return _domain_out(domain(conn))
+
+
+def check_domain(conn, client=None):
+    row = domain(conn)
+    if not row:
+        raise NewsError("Add your sending domain first.")
+    info = (client or ses.Client()).get_domain(row["domain"])
+    if not info.get("exists"):
+        status, err = "failed", "Amazon SES doesn't know this domain any more. Add it again."
+    else:
+        status = "verified" if info.get("verified") else ("failed" if info.get("dkim_status") == "FAILED" else "pending")
+        err = None if status != "failed" else "Amazon couldn't find the DKIM records. Check them and add the domain again."
+    conn.execute("UPDATE news_domains SET status=?, mail_from_status=?, dkim_tokens=COALESCE(?, dkim_tokens), error=?, checked_at=? WHERE id=?",
+                 (status, info.get("mail_from_status"), json.dumps(info["tokens"]) if info.get("tokens") else None,
+                  err, _iso(_now()), row["id"]))
+    conn.commit()
+    return _domain_out(domain(conn))
+
+
+# ---------------------------------------------------------------- audience
+def _audience_sql(groups):
+    groups = [g for g in groups if g in _AUD_SQL]
+    if not groups:
+        raise NewsError("Pick who gets it.")
+    return ("SELECT l.* FROM leads l JOIN campaigns c ON c.id=l.campaign_id WHERE c.account_id=? "
+            "AND l.email IS NOT NULL AND l.email LIKE '%_@_%' AND COALESCE(l.origin,'')!='suspicious' "
+            "AND l.status NOT IN ('unsubscribed','bounced') AND (" + " OR ".join(_AUD_SQL[g] for g in groups) + ") ORDER BY l.id")
+
+
+def audience(conn, groups):
+    """Leads that may get this newsletter, one per address."""
+    acct = _account(conn)
+    seen, out = set(), []
+    for lead in conn.execute(_audience_sql(groups), (acct,)).fetchall():
+        e = lead["email"].strip().lower()
+        if e in seen or db.is_suppressed(conn, e, acct):
+            continue
+        seen.add(e)
+        out.append(lead)
+    return out
+
+
+def audience_counts(conn):
+    acct = _account(conn)
+    out = {}
+    for g in AUDIENCES:
+        rows = conn.execute(_audience_sql([g]), (acct,)).fetchall()
+        out[g] = len({r["email"].strip().lower() for r in rows if not db.is_suppressed(conn, r["email"], acct)})
+    return out
+
+
+# ---------------------------------------------------------------- campaigns
+def _clean_text(v, limit):
+    v = (v or "").replace("\r\n", "\n").strip()
+    if not v:
+        raise NewsError("Fill in the subject and the email.")
+    return v[:limit]
+
+
+def create(conn, cfg, subject, body, groups, from_name="", from_local="news", reply_to=""):
+    import re
+    row = domain(conn)
+    if not row or row["status"] != "verified":
+        raise NewsError("Verify your sending domain first.")
+    local = (from_local or "news").strip().lower()
+    if not re.match(LOCAL_RE, local):
+        raise NewsError("The part before @ may use letters, numbers, dots and dashes only.")
+    reply_to = (reply_to or "").strip()
+    if reply_to and not re.match(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$", reply_to):
+        raise NewsError("The reply-to address doesn't look right.")
+    subject, body = _clean_text(subject, 200), _clean_text(body, 20000)
+    if "\n" in subject:
+        raise NewsError("The subject must be one line.")
+    groups = [g for g in groups if g in AUDIENCES]
+    people = audience(conn, groups)
+    if not people:
+        raise NewsError("Nobody in this audience yet.")
+    cur = conn.execute("INSERT INTO news_campaigns (account_id, subject, body, from_name, from_local, domain, reply_to, audience, total, created_at) "
+                       "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (_account(conn), subject, body, (from_name or "").strip()[:80], local, row["domain"], reply_to,
+                        json.dumps(groups), len(people), _iso(_now())))
+    cid = cur.lastrowid
+    conn.executemany("INSERT OR IGNORE INTO news_sends (campaign_id, lead_id, email) VALUES (?,?,?)",
+                     [(cid, p["id"], p["email"].strip().lower()) for p in people])
+    conn.commit()
+    return cid
+
+
+def start(conn, cfg, campaign_id):
+    """The user's explicit send (confirmed in the app)."""
+    c = conn.execute("SELECT * FROM news_campaigns WHERE id=? AND account_id=?", (campaign_id, _account(conn))).fetchone()
+    if not c:
+        raise NewsError("Newsletter not found.")
+    if c["status"] not in ("draft", "waiting"):
+        raise NewsError("This newsletter is already sending or sent.")
+    if not env("PUBLIC_BASE_URL"):
+        raise NewsError("Set your link domain first (Settings, Integrations, Website): every newsletter needs an unsubscribe link on your own domain.")
+    if not (cfg.get("offer") or {}).get("postal_address"):
+        raise NewsError("Add your postal address first (Settings, Your business). Every newsletter must show it.")
+    if state(conn)["stage"] == "paused":
+        raise NewsError("Bulk email is paused for your account while AdxLead reviews it.")
+    conn.execute("UPDATE news_campaigns SET status='sending', note=NULL, started_at=COALESCE(started_at, ?) WHERE id=?",
+                 (_iso(_now()), campaign_id))
+    conn.commit()
+
+
+def stop(conn, campaign_id):
+    conn.execute("UPDATE news_campaigns SET status='stopped', finished_at=? WHERE id=? AND account_id=? AND status IN ('draft','sending','waiting')",
+                 (_iso(_now()), campaign_id, _account(conn)))
+    conn.execute("UPDATE news_sends SET status='skipped' WHERE campaign_id=? AND status='queued'", (campaign_id,))
+    conn.commit()
+
+
+def _footer(cfg, unsubscribe_url):
+    addr = (cfg.get("offer") or {}).get("postal_address", "").strip()
+    return f"\n\n--\n{addr}\nDon't want these emails? Unsubscribe: {unsubscribe_url}"
+
+
+def build(cfg, c, lead, to):
+    """The MIME message for one recipient (plain text + the same text as simple HTML)."""
+    unsub = optout.url(lead)
+    if not unsub:
+        raise NewsError("No unsubscribe link (link domain or master key missing).")
+    from_addr = f"{c['from_local']}@{c['domain']}"
+    first = ((lead["contact_name"] or "").split() or [""])[0][:40] if "contact_name" in lead.keys() else ""
+    body = c["body"].replace("{first_name}", first or "there").replace("{company}", lead["company"] or "") + _footer(cfg, unsub)
+    msg = EmailMessage()
+    msg["From"] = formataddr((c["from_name"], from_addr)) if c["from_name"] else from_addr
+    msg["To"] = to
+    msg["Subject"] = c["subject"]
+    msg["Message-ID"] = make_msgid(domain=c["domain"])
+    if c["reply_to"]:
+        msg["Reply-To"] = c["reply_to"]
+    msg["List-Unsubscribe"] = f"<{unsub}>"
+    msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    msg.set_content(body)
+    msg.add_alternative(_html(body), subtype="html")
+    return from_addr, msg.as_bytes()
+
+
+def _html(text):
+    """The same text as simple HTML (escaped, links clickable). No tracking pixel, no remote images."""
+    import html
+    import re
+    out, last = [], 0
+    for m in re.finditer(r"https?://[^\s<>\"']+", text):
+        url = m.group(0).rstrip(".,;:)")
+        out.append(html.escape(text[last:m.start()]))
+        out.append(f'<a href="{html.escape(url, quote=True)}">{html.escape(url)}</a>')
+        last = m.start() + len(url)
+    out.append(html.escape(text[last:]))
+    body = "".join(out).replace("\n", "<br>\n")
+    return ('<!doctype html><html><body style="margin:0;padding:16px">'
+            '<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#222;max-width:620px">'
+            f'{body}</div></body></html>')
+
+
+def send_test(conn, cfg, campaign_id, to, client=None):
+    """One copy to the user's own address, marked [Test]. Not counted against the allowance or the test stages."""
+    c = conn.execute("SELECT * FROM news_campaigns WHERE id=? AND account_id=?", (campaign_id, _account(conn))).fetchone()
+    if not c:
+        raise NewsError("Newsletter not found.")
+    row = domain(conn)
+    if not row or row["status"] != "verified":
+        raise NewsError("Verify your sending domain first.")
+    from_addr = f"{c['from_local']}@{c['domain']}"
+    msg = EmailMessage()
+    msg["From"] = formataddr((c["from_name"], from_addr)) if c["from_name"] else from_addr
+    msg["To"] = to
+    msg["Subject"] = "[Test] " + c["subject"]
+    text = c["body"].replace("{first_name}", "there").replace("{company}", "") + _footer(cfg, "(the unsubscribe link goes here)")
+    msg.set_content(text)
+    msg.add_alternative(_html(text), subtype="html")
+    (client or ses.Client()).send_raw(msg.as_bytes(), from_addr, to, tags={"adxl_account": _account(conn), "adxl_test": 1},
+                                      tenant=row["tenant"])
+
+
+def tick(conn, cfg, client=None, now=None, notify_owner=None):
+    """One `send` pass: send queued newsletter emails within the stage, the allowance and PER_PASS."""
+    n = now or _now()
+    s = check_health(conn, notify_owner, n)
+    camps = conn.execute("SELECT * FROM news_campaigns WHERE status='sending' AND account_id=? ORDER BY id", (_account(conn),)).fetchall()
+    if not camps:
+        return 0
+    if s["stage"] == "paused":
+        return 0
+    if not ses.configured():
+        return 0
+    row = domain(conn)
+    if not row or row["status"] != "verified":
+        conn.execute("UPDATE news_campaigns SET status='waiting', note=? WHERE status='sending'",
+                     ("Your sending domain isn't verified any more. Check it on the Bulk email page.",))
+        conn.commit()
+        return 0
+    budget = PER_PASS
+    a = allowance(conn, cfg, n)
+    if a["left"] is not None:
+        budget = min(budget, a["left"])
+    cap = _stage_cap(conn, s)
+    if cap is not None:
+        budget = min(budget, cap)
+    if budget <= 0:
+        why = ("Test send done. AdxLead checks the results for 24 hours before sending more." if cap == 0 else
+               "Your bulk emails for this month are used up. Buy a pack or wait for next month.")
+        conn.execute("UPDATE news_campaigns SET note=? WHERE status='sending'", (why,))
+        conn.commit()
+        return 0
+    c_ses = client or ses.Client()
+    sent = 0
+    acct = _account(conn)
+    for c in camps:
+        queued = conn.execute("SELECT * FROM news_sends WHERE campaign_id=? AND status='queued' ORDER BY id LIMIT ?",
+                              (c["id"], budget - sent)).fetchall()
+        for q in queued:
+            lead = conn.execute("SELECT * FROM leads WHERE id=?", (q["lead_id"],)).fetchone()
+            if not lead or db.is_suppressed(conn, q["email"], acct):
+                conn.execute("UPDATE news_sends SET status='skipped', error='unsubscribed or bounced' WHERE id=?", (q["id"],))
+                continue
+            try:
+                from_addr, raw = build(cfg, c, lead, q["email"])
+                mid = c_ses.send_raw(raw, from_addr, q["email"], tenant=row["tenant"],
+                                     tags={"adxl_account": acct, "adxl_send": q["id"]})
+            except (ses.SesError, NewsError) as exc:
+                conn.execute("UPDATE news_sends SET status='failed', error=? WHERE id=?", (str(exc)[:200], q["id"]))
+                if "429" in str(exc) or "Throttl" in str(exc) or "could not be reached" in str(exc):
+                    conn.execute("UPDATE news_sends SET status='queued' WHERE id=?", (q["id"],))
+                    conn.commit()
+                    return sent
+                continue
+            conn.execute("UPDATE news_sends SET status='sent', ses_id=?, sent_at=? WHERE id=?", (mid, _iso(n), q["id"]))
+            sent += 1
+        if not conn.execute("SELECT 1 FROM news_sends WHERE campaign_id=? AND status='queued'", (c["id"],)).fetchone():
+            conn.execute("UPDATE news_campaigns SET status='sent', note=NULL, finished_at=? WHERE id=?", (_iso(n), c["id"]))
+        if sent >= budget:
+            break
+    if a["monthly_left"] is not None and sent > a["monthly_left"]:
+        _use_credits(conn, sent - a["monthly_left"], n)
+    if cap is not None and sent:
+        s["stage_sent"] = int(s.get("stage_sent", 0)) + sent
+        s["stage_last"] = _iso(n)
+        s.setdefault("stage_started", _iso(n))
+        _save_state(conn, s)
+    conn.commit()
+    return sent
+
+
+# ---------------------------------------------------------------- SES events (from webhooks_ses)
+def record_event(conn, send_id, kind, permanent=True, now=None):
+    """kind: delivered | bounced | complained. Bounces (permanent only) and complaints suppress the address."""
+    row = conn.execute("SELECT s.*, c.account_id FROM news_sends s JOIN news_campaigns c ON c.id=s.campaign_id WHERE s.id=?",
+                       (int(send_id),)).fetchone()
+    if not row:
+        return False
+    n = _iso(now or _now())
+    if kind == "delivered":
+        conn.execute("UPDATE news_sends SET status='delivered', event_at=? WHERE id=? AND status='sent'", (n, row["id"]))
+    elif kind == "bounced":
+        if not permanent:
+            return True
+        conn.execute("UPDATE news_sends SET status='bounced', event_at=? WHERE id=?", (n, row["id"]))
+        db.suppress(conn, row["email"], "bulk bounce", row["account_id"])
+        try:
+            from . import master
+            master.email_event(conn, row["email"], "bounced")
+        except Exception as exc:
+            log.warning("master bounce not recorded: %s", exc)
+    elif kind == "complained":
+        conn.execute("UPDATE news_sends SET status='complained', event_at=? WHERE id=?", (n, row["id"]))
+        db.suppress(conn, row["email"], "bulk spam complaint", row["account_id"])
+        try:
+            from . import master
+            master.signal(conn, row["email"], "spam", account_id=row["account_id"])
+        except Exception as exc:
+            log.warning("master spam signal not recorded: %s", exc)
+    conn.commit()
+    if kind in ("bounced", "complained"):
+        check_health(conn)
+    return True
+
+
+# ---------------------------------------------------------------- what the page shows
+def overview(conn, cfg):
+    s = state(conn)
+    camps = conn.execute("SELECT * FROM news_campaigns WHERE account_id=? ORDER BY id DESC LIMIT 50", (_account(conn),)).fetchall()
+    out = []
+    for c in camps:
+        counts = dict(conn.execute("SELECT status, COUNT(*) FROM news_sends WHERE campaign_id=? GROUP BY status", (c["id"],)).fetchall())
+        out.append({"id": c["id"], "subject": c["subject"], "status": c["status"], "note": c["note"], "total": c["total"],
+                    "audience": json.loads(c["audience"] or "[]"), "created_at": c["created_at"], "finished_at": c["finished_at"],
+                    "counts": {k: counts.get(k, 0) for k in ("queued", "sent", "delivered", "bounced", "complained", "skipped", "failed")}})
+    stage_text = {"test1": f"Test 1: your first {TEST_SIZES[0]} emails", "test2": f"Test 2: the next {TEST_SIZES[1]} emails",
+                  "full": "Full sending", "paused": "Paused"}[s["stage"]]
+    return {"ready": ses.configured(), "domain": _domain_out(domain(conn)), "allowance": allowance(conn, cfg),
+            "stage": s["stage"], "stage_text": stage_text, "paused_reason": s.get("paused_reason"),
+            "stage_left": _stage_cap(conn, s), "audiences": [{"id": k, "label": v} for k, v in AUDIENCES.items()],
+            "audience_counts": audience_counts(conn), "campaigns": out,
+            "link_domain": bool(env("PUBLIC_BASE_URL")), "postal_address": bool((cfg.get("offer") or {}).get("postal_address"))}

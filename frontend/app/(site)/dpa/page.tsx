@@ -12,6 +12,7 @@ const SUBPROCESSORS: [string, string, string][] = [
   ["Hostinger", "Hosting and storage", "India"],
   ["Anthropic, OpenAI, Google (Gemini), OpenRouter", "AI that writes and sorts emails, as enabled for the service", "United States"],
   ["Google (PageSpeed Insights)", "Website speed checks of public sites", "United States"],
+  ["Amazon Web Services (Amazon SES)", "Sending your newsletters, when you use AdxLead Bulk", "India"],
   ["Stripe, Razorpay", "Payments, when you take payments through AdxLead", "United States, India"],
   ["Mailchimp, Brevo", "Only if you connect them, to add contacts to your list", "United States, EU"],
   ["Telegram", "Only if you connect it, to send you your booking notifications", "United Arab Emirates, EU"],

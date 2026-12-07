@@ -161,6 +161,25 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   {confirm:true}`). Only leads who replied (inbound message) or paid (`bulk.replied`) - never leads we only found;
   unsubscribed, bounced and erased addresses are never added; unsubscribing here
   unsubscribes there, erase deletes there. Table `bulk_contacts`.
+- AdxLead Bulk (`newsletter.py`, `ses.py`, `webhooks_ses.py`, page `/bulk` under Inbound, `components/newsletter.tsx`):
+  newsletters sent by AdxLead through the platform's own Amazon SES (Admin group "Bulk email (Amazon SES)": SES_REGION,
+  SES_ACCESS_KEY_ID/SECRET (IAM user, SES only), SES_AWS_ACCOUNT_ID, SES_CONFIGURATION_SET, SES_SNS_TOPIC_ARN, SES_TENANTS).
+  Only https://email.<region>.amazonaws.com (SigV4 by hand) and sns.<region>.amazonaws.com (certs, subscribe) are called.
+  Audience (`newsletter.AUDIENCES`): clients (won/paid), replied (inbound message), inbound (origin verified/received),
+  booked; never cold-only leads, suspicious, unsubscribed, bounced (`db.is_suppressed`). The customer verifies their own
+  domain in our SES (`news_domains`; one domain = one account via platform `news_domain_owners`; never adxlead.com):
+  Easy DKIM + MAIL FROM `bounce.<domain>`, records from `ses.dns_records`. Allowance: `plans.bulk_per_month` (Starter
+  1,000 / Growth 3,000 / Agency 10,000 a month, trial 0, owner none) then `news_credits` (packs `plans.BULK_PACKS`
+  5k ₹500 / 10k ₹900 / 100k ₹7,000, 12 months; for now granted by `POST /admin/accounts/<id>/bulk-credits`).
+  Safety (`news_state` setting): test1 100 emails, test2 200, each judged 24 h after its last email (bounce < 3%, no
+  complaint), then full; last 7 days bounce >= 3% or complaint >= 0.1% -> paused until `POST /admin/accounts/<id>/bulk-resume`.
+  `send` cron -> `cli.newsletter_pass` -> `newsletter.tick` (PER_PASS 200/account). Each email: From the customer's
+  domain, plain text + escaped HTML (no tracking, no remote images), postal address, `/u/<token>` unsubscribe on the
+  customer's link domain with RFC 8058 headers, SES tags adxl_account/adxl_send. `/webhooks/ses` (public POST): SNS topic
+  must equal SES_SNS_TOPIC_ARN, signature verified with the cert from https://sns.<region>.amazonaws.com/*.pem, each
+  MessageId once (platform `news_events`); permanent bounce / complaint -> suppressed for the account + master invalid /
+  spam. Routes `/newsletter`, `/newsletter/domain[/check]`, `/newsletter/campaigns`, `.../<id>/test|send {confirm}|stop`,
+  admin `/admin/ses`. Pack payments and customer CSV lists are not built yet. Tests: `tests/test_newsletter.py`.
 - Backups: `python -m salesagent backup` (no migrations; also copies every `data/accounts/<id>.db`; then `offsite.upload`
   sends each copy gzipped + Fernet-encrypted with the master key to the owner's S3-compatible bucket - Admin group "Offsite
   backup" BACKUP_S3_*, SigV4 signed by hand, https public endpoint only, 30 days kept, status in settings `last_run:offsite`;
@@ -349,7 +368,7 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
 `install.sh` then skips nginx) · `config.example.yaml` · `.env.example`.
 
 ## Frontend rules
-- App sidebar (`components/shell/app-shell.tsx` NAV_GROUPS): Overview/Today, then groups Outbound (campaigns, hunter, auditor, leads, mailboxes, emails), Inbound (inbound leads, bulk email = /settings?tab=bulk), Sales (inbox, pipeline, calendar, proposals, reports), Account.
+- App sidebar (`components/shell/app-shell.tsx` NAV_GROUPS): Overview/Today, then groups Outbound (campaigns, hunter, auditor, leads, mailboxes, emails), Inbound (inbound leads, bulk email = /bulk: AdxLead Bulk + link to the Mailchimp/Brevo tab), Sales (inbox, pipeline, calendar, proposals, reports), Account.
 - Public website = route group `app/(site)` (layout with header/footer, `components/site/*`; copy in
   `components/site/content.ts`): home, features, solutions/[slug] (5 targets), pricing (USD + INR toggle, numbers
   from `/public/plans`), agencies, safety, security, help + help/[slug] guides, about, contact (early-access form),

@@ -18,7 +18,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import abuse, goals, inbound, account_data, accounts, bookcal, mailer, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
+from .. import abuse, newsletter, ses, goals, inbound, account_data, accounts, bookcal, mailer, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from .. import words as _words
 from ..config import env
@@ -2662,6 +2662,130 @@ def _ips(host):
 @api_login_required
 def bulk_status():
     return jsonify(bulk.status(conn()))
+
+
+# ---------------------------------------------------------------- AdxLead Bulk (newsletters through Amazon SES)
+def _news_error(exc):
+    return jsonify(error="newsletter", message=str(exc)), 400
+
+
+@bp.get("/newsletter")
+@api_login_required
+def newsletter_overview():
+    return jsonify(newsletter.overview(conn(), cfg()))
+
+
+@bp.post("/newsletter/domain")
+@account_owner_required
+def newsletter_domain_add():
+    if plans.rules(conn(), db.account_id_of(conn()), cfg()).get("bulk") is False:
+        return _news_error(newsletter.NewsError("Bulk email isn't part of the trial."))
+    try:
+        return jsonify(domain=newsletter.add_domain(conn(), str(body().get("domain") or "")))
+    except (newsletter.NewsError, ses.SesError) as exc:
+        return _news_error(exc)
+
+
+@bp.post("/newsletter/domain/check")
+@api_login_required
+def newsletter_domain_check():
+    try:
+        return jsonify(domain=newsletter.check_domain(conn()))
+    except (newsletter.NewsError, ses.SesError) as exc:
+        return _news_error(exc)
+
+
+@bp.post("/newsletter/campaigns")
+@api_login_required
+def newsletter_create():
+    d = body()
+    groups = d.get("audience") if isinstance(d.get("audience"), list) else []
+    try:
+        cid = newsletter.create(conn(), cfg(), str(d.get("subject") or ""), str(d.get("body") or ""),
+                                [str(g) for g in groups][:4], str(d.get("from_name") or ""),
+                                str(d.get("from_local") or "news"), str(d.get("reply_to") or ""))
+    except newsletter.NewsError as exc:
+        return _news_error(exc)
+    return jsonify(id=cid, overview=newsletter.overview(conn(), cfg()))
+
+
+@bp.post("/newsletter/campaigns/<int:cid>/test")
+@api_login_required
+def newsletter_test(cid):
+    to = str(body().get("to") or "").strip()
+    if not to or "@" not in to or len(to) > 200:
+        return _news_error(newsletter.NewsError("Type your own email address for the test."))
+    try:
+        newsletter.send_test(conn(), cfg(), cid, to)
+    except (newsletter.NewsError, ses.SesError) as exc:
+        return _news_error(exc)
+    return jsonify(ok=True, message=f"Test sent to {to}.")
+
+
+@bp.post("/newsletter/campaigns/<int:cid>/send")
+@api_login_required
+def newsletter_send(cid):
+    if body().get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm to send."), 400
+    try:
+        newsletter.start(conn(), cfg(), cid)
+    except newsletter.NewsError as exc:
+        return _news_error(exc)
+    return jsonify(ok=True, overview=newsletter.overview(conn(), cfg()))
+
+
+@bp.post("/newsletter/campaigns/<int:cid>/stop")
+@api_login_required
+def newsletter_stop(cid):
+    newsletter.stop(conn(), cid)
+    return jsonify(ok=True, overview=newsletter.overview(conn(), cfg()))
+
+
+def _as_account(account_id, fn):
+    if account_id != 1:
+        row = _app().platform_conn().execute("SELECT status FROM accounts WHERE id=?", (account_id,)).fetchone()
+        if not row or row["status"] == "closed":
+            raise newsletter.NewsError("No such account.")
+    return _app().run_as(account_id, lambda: fn(conn()))
+
+
+@bp.post("/admin/accounts/<int:account_id>/bulk-credits")
+@admin_required
+def admin_bulk_credits(account_id):
+    d = body()
+    try:
+        amount, months = int(d.get("amount") or 0), int(d.get("months") or newsletter.CREDIT_MONTHS)
+    except (TypeError, ValueError):
+        return jsonify(error="bad_request", message="Amount must be a number."), 400
+    try:
+        _as_account(account_id, lambda c: newsletter.add_credits(c, amount, "admin", months))
+    except newsletter.NewsError as exc:
+        return _news_error(exc)
+    db.log_event(_app().platform_conn(), None, "bulk_credits", f"#{account_id} +{amount}")
+    return jsonify(ok=True)
+
+
+@bp.post("/admin/accounts/<int:account_id>/bulk-resume")
+@admin_required
+def admin_bulk_resume(account_id):
+    stage = str(body().get("stage") or "full")
+    try:
+        s = _as_account(account_id, lambda c: newsletter.resume(c, stage))
+    except newsletter.NewsError as exc:
+        return _news_error(exc)
+    db.log_event(_app().platform_conn(), None, "bulk_resume", f"#{account_id} -> {stage}")
+    return jsonify(ok=True, state=s)
+
+
+@bp.get("/admin/ses")
+@admin_required
+def admin_ses():
+    if not ses.configured():
+        return jsonify(configured=False)
+    try:
+        return jsonify(configured=True, **ses.Client().quota())
+    except ses.SesError as exc:
+        return jsonify(configured=True, error=str(exc))
 
 
 @bp.post("/bulk/lists")

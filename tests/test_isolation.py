@@ -307,3 +307,24 @@ def test_inbound_tab_sources_calendly_and_crm_choice_stay_in_their_account(world
     info = client.get(f"/api/v1/campaigns/{tcid}/inbound").get_json()
     assert otoken not in str(info) and info["google_key_set"] is False
     assert not calendly.connected(tc)
+
+
+def test_newsletters_domains_and_bulk_admin_stay_in_their_account(world, client, monkeypatch):  # noqa: F811
+    from salesagent import newsletter, ses
+    from test_newsletter import FakeSes
+    fake = FakeSes()
+    monkeypatch.setattr(ses, "Client", lambda *x, **k: fake)
+    monkeypatch.setenv("SES_ACCESS_KEY_ID", "AKID")
+    monkeypatch.setenv("SES_SECRET_ACCESS_KEY", "secret")
+    owner = webapp.conn()
+    newsletter.add_domain(owner, "news.ownersecret.example", client=fake)
+    h = sign_in_as(client, 2)
+    ov = client.get("/api/v1/newsletter").get_json()
+    assert ov["domain"] is None and ov["campaigns"] == []                     # the owner's domain is not shown
+    r = client.post("/api/v1/newsletter/domain", json={"domain": "news.ownersecret.example"}, headers=h)
+    assert r.status_code == 400 and "another AdxLead account" in r.get_json()["message"]
+    assert client.post("/api/v1/newsletter/domain", json={"domain": "news.customer.example"}, headers=h).status_code == 200
+    assert newsletter.domain(owner)["domain"] == "news.ownersecret.example"
+    assert client.post("/api/v1/admin/accounts/2/bulk-credits", json={"amount": 999}, headers=h).status_code in (401, 403)
+    assert client.post("/api/v1/admin/accounts/2/bulk-resume", json={}, headers=h).status_code in (401, 403)
+    assert client.post("/api/v1/newsletter/campaigns/1/send", json={"confirm": True}, headers=h).status_code == 400

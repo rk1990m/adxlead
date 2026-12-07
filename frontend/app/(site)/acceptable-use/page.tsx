@@ -18,7 +18,7 @@ export default function AcceptableUse() {
           <li>Writing to businesses about a product or service that is relevant to them</li>
           <li>Using business contact details the company published itself (its website, Google Maps listing, job posts)</li>
           <li>A few follow-ups, stopping as soon as someone says no or asks you to stop</li>
-          <li>Newsletters through your own Mailchimp or Brevo, only to people who agreed to receive them</li>
+          <li>Newsletters through AdxLead Bulk or your own Mailchimp or Brevo, only to people who agreed to receive them (your clients, people who replied to you or contacted you first). Never to bought, rented or scraped lists. AdxLead Bulk pauses an account when bounces reach 3% or spam reports 0.1%</li>
         </ul>],
         ["Never allowed", <ul key="2">
           <li>Spam: bulk or mass marketing from cold mailboxes, or sending more than the plan and warm-up limits allow by any workaround</li>

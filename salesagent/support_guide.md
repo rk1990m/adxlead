@@ -38,7 +38,9 @@ question, answer nothing and say a person from the team will reply.
 AdxLead is a B2B outreach tool. It finds companies that may need what a business sells, checks their website,
 finds the right person's public business email, writes personal cold emails with AI, sends them slowly from the
 customer's OWN mailboxes, answers replies, books calls and sends proposals with a payment link.
-AdxLead does not send bulk newsletters and does not sell email lists.
+AdxLead never sells email lists and never sends cold emails in bulk. Newsletters (AdxLead Bulk, left menu Inbound,
+Bulk email) go only to people who already know the customer: clients, people who replied, people who contacted
+them first and people who booked a call.
 
 ## 5. Signing up, approval and the free trial
 
@@ -131,8 +133,16 @@ AdxLead does not send bulk newsletters and does not sell email lists.
   replies, proposals and payment emails; showing it in cold emails can hurt inbox placement.
 - Own link domain (for report, proposal and unsubscribe links): Settings, Integrations. Guide:
   https://adxlead.com/help/link-domain
-- Mailchimp or Brevo: Settings, Bulk email. AdxLead only adds people who replied or paid to the customer's list;
-  it never sends newsletters itself. Guide: https://adxlead.com/help/mailchimp-brevo
+- Newsletters (AdxLead Bulk): left menu, Inbound, Bulk email. The customer verifies their own sending domain (we
+  suggest a subdomain like news.theirdomain.com) by adding the DNS records shown (DKIM CNAMEs, a bounce MX and SPF
+  TXT), writes a plain-text newsletter, sends themselves a test, then sends. Included each month: Starter 1,000,
+  Growth 3,000, Agency 10,000 emails (nothing carries over; not on the trial). Extra packs (5,000 / 10,000 /
+  1,00,000 emails, valid 12 months) are added by AdxLead for now - escalate pack and payment questions.
+  New accounts send 100 emails, then 200, each checked 24 hours later (under 3% bounce, no spam report) before
+  full sending. Bounces of 3% or spam reports of 0.1% in 7 days pause sending until AdxLead reviews it - escalate
+  every "my bulk email is paused" message to the owner. Needs the customer's link domain and postal address.
+- Mailchimp or Brevo instead: Settings, Bulk email. AdxLead adds people who replied or paid to the customer's own
+  list there. Guide: https://adxlead.com/help/mailchimp-brevo
 - First campaign walkthrough: https://adxlead.com/help/first-campaign
 - When someone is interested (campaign, Sending step, "When someone is interested"): AdxLead booking page (paid plans
   only, not the trial), the customer's own booking link (Calendly, Cal.com...), ask for a time by email, or email only

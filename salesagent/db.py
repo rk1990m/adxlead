@@ -169,6 +169,61 @@ CREATE TABLE IF NOT EXISTS bulk_contacts (   -- people handed to the user's Mail
     UNIQUE(account_id, email, provider, list_id)
 );
 
+CREATE TABLE IF NOT EXISTS news_domains (    -- AdxLead Bulk: a customer's own sending domain in our Amazon SES (newsletter.py)
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL DEFAULT 1,
+    domain TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending | verified | failed
+    dkim_tokens TEXT,                        -- JSON list from SES
+    mail_from TEXT,
+    mail_from_status TEXT,
+    tenant TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL, checked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS news_domain_owners (  -- platform: one sending domain belongs to one account
+    domain TEXT PRIMARY KEY,
+    account_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS news_events (    -- platform: each SNS message handled once (webhooks_ses.py)
+    message_id TEXT PRIMARY KEY,
+    account_id INTEGER, kind TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS news_campaigns (  -- one newsletter: subject + text, an audience, sent through SES
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL DEFAULT 1,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    from_name TEXT, from_local TEXT, domain TEXT, reply_to TEXT,
+    audience TEXT,                           -- JSON list: clients | replied | inbound | booked
+    status TEXT NOT NULL DEFAULT 'draft',    -- draft | sending | waiting | sent | stopped
+    note TEXT,                               -- why it is waiting (test send, quota, paused)
+    total INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS news_sends (      -- one recipient of one newsletter
+    id INTEGER PRIMARY KEY,
+    campaign_id INTEGER NOT NULL REFERENCES news_campaigns(id),
+    lead_id INTEGER,
+    email TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',   -- queued | sent | delivered | bounced | complained | skipped | failed
+    ses_id TEXT, error TEXT,
+    sent_at TEXT, event_at TEXT,
+    UNIQUE(campaign_id, email)
+);
+CREATE INDEX IF NOT EXISTS ix_news_sends_status ON news_sends(status, sent_at);
+CREATE TABLE IF NOT EXISTS news_credits (    -- extra bulk emails bought as packs (or given by the owner), used after the plan's monthly emails
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL DEFAULT 1,
+    amount INTEGER NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0,
+    source TEXT,                             -- pack | admin
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS mailboxes (   -- every sending address; #1 is the main mailbox from Settings
     id INTEGER PRIMARY KEY,
     is_main INTEGER NOT NULL DEFAULT 0,      -- main = credentials come from Settings / .env
@@ -472,7 +527,8 @@ def connect(path=None):
 # unqualified names like master_companies resolve there while leads, messages, settings... stay the account's own.
 PLATFORM_TABLES = {"master_companies", "master_keywords", "master_sources", "master_emails", "master_audits",
                    "master_searches", "master_signals", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log",
-                   "saas_events", "invites", "support_messages", "telegram_links", "telegram_chats"}
+                   "saas_events", "invites", "support_messages", "telegram_links", "telegram_chats",
+                   "news_domain_owners", "news_events"}
 
 
 def tenant_schema():
