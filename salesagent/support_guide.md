@@ -52,14 +52,14 @@ them first and people who booked a call.
   The customer gets an email when the account is approved. Before approval they can log in and set things up,
   but nothing is searched or sent.
 - The free trial starts at approval and lasts 14 days. No card needed. The trial's limits are in the plans list.
-- After the trial ends, nothing new is found or sent until a plan is chosen in "Plan and billing".
+- After the trial ends, nothing new is found or sent until a plan is chosen in "Account and plan".
 
 ## 6. Plans and billing
 
 - Plans, prices, limits and team seats are in the plans list given with this guide. Use only those numbers.
-- Choose or change a plan: left menu, "Plan and billing". Payment in US dollars (card, through Stripe) or Indian
+- Choose or change a plan: left menu, "Account and plan". Payment in US dollars (card, through Stripe) or Indian
   rupees (through Razorpay). Plans renew monthly until cancelled.
-- Cancel: "Plan and billing", "Cancel plan". The plan stays active until the end of the paid month.
+- Cancel: "Account and plan", "Cancel plan". The plan stays active until the end of the paid month.
 - Only the account owner (the person who signed up) can change the plan or cancel.
 - Questions about refunds, charges or invoices go to a person (section 3).
 
@@ -137,10 +137,14 @@ them first and people who booked a call.
   suggest a subdomain like news.theirdomain.com) by adding the DNS records shown (DKIM CNAMEs, a bounce MX and SPF
   TXT), writes a plain-text newsletter, sends themselves a test, then sends. Included each month: Starter 1,000,
   Growth 3,000, Agency 10,000 emails (nothing carries over; not on the trial). Extra packs (5,000 / 10,000 /
-  1,00,000 emails, valid 12 months) are added by AdxLead for now - escalate pack and payment questions.
+  1,00,000 emails for ₹500 / ₹900 / ₹7,000, valid 12 months) are bought in "Account and plan"
+  (left menu, or click the business name at the top right) with Razorpay, only on a paid plan. Escalate payment problems.
   New accounts send 100 emails, then 200, each checked 24 hours later (under 3% bounce, no spam report) before
   full sending. Bounces of 3% or spam reports of 0.1% in 7 days pause sending until AdxLead reviews it - escalate
   every "my bulk email is paused" message to the owner. Needs the customer's link domain and postal address.
+- Own list on the Bulk email page: CSV with email (needed), name, company, up to 20,000 rows, plus how these people
+  agreed (required) and a tick that everyone agreed. Bought, rented or copied lists are not allowed (acceptable use).
+  Each person gets their own unsubscribe link; unsubscribed and bounced people are never added again.
 - Mailchimp or Brevo instead: Settings, Bulk email. AdxLead adds people who replied or paid to the customer's own
   list there. Guide: https://adxlead.com/help/mailchimp-brevo
 - First campaign walkthrough: https://adxlead.com/help/first-campaign

@@ -301,3 +301,44 @@ def test_ses_client_signs_and_reads_quota(monkeypatch):
     auth = responses.calls[0].request.headers["authorization"]
     assert auth.startswith("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/") and "/ap-south-1/ses/aws4_request" in auth
     assert "secret" not in auth
+
+
+# ---------------------------------------------------------------- the customer's own list
+def test_uploaded_list_needs_consent_and_gets_its_own_unsubscribe(a):
+    import io
+    c, fake = _c(), FakeSes()
+    csv = b"Email,Name,Company\nanna@shop.example,Anna Lee,Shop Co\nANNA@shop.example,dup,\nnot-an-email,x,\ngone@shop.example,G,\n"
+    db.suppress(c, "gone@shop.example", "unsubscribed")
+    r = a.c.post("/api/v1/newsletter/contacts", data={"file": (io.BytesIO(csv), "list.csv"), "consent": "Signed up on our site"},
+                 headers=a.h(), content_type="multipart/form-data")
+    assert r.status_code == 400 and "Confirm" in r.get_json()["message"]                 # the consent box is required
+    r = a.c.post("/api/v1/newsletter/contacts", data={"file": (io.BytesIO(csv), "list.csv"), "consent": "short", "confirm": "yes"},
+                 headers=a.h(), content_type="multipart/form-data")
+    assert r.status_code == 400                                                          # and how they agreed
+    r = a.c.post("/api/v1/newsletter/contacts", data={"file": (io.BytesIO(csv), "list.csv"), "consent": "Signed up on our site",
+                                                      "confirm": "yes"}, headers=a.h(), content_type="multipart/form-data")
+    assert r.get_json() == {"added": 1, "duplicates": 1, "skipped": 1, "unsubscribed_or_bounced": 1,
+                            "list": {"active": 1, "unsubscribed": 0, "bounced": 0}}
+    _domain(c, fake)
+    cid = newsletter.create(c, _cfg(), "Hi", "Hello {first_name} at {company}", ["list"])
+    newsletter.start(c, _cfg(), cid)
+    assert newsletter.tick(c, _cfg(), client=fake) == 1
+    msg = message_from_bytes(fake.sent[0]["raw"], policy=policy.default)
+    assert "Hello Anna at Shop Co" in msg.get_body(("plain",)).get_content()
+    unsub = msg["List-Unsubscribe"].strip("<>")
+    token = unsub.rsplit("/u/", 1)[1]
+    assert token.startswith("c1-")
+    assert a.c.get(f"/u/{token}").status_code == 200                                     # asks first (mail scanners)
+    assert c.execute("SELECT status FROM news_contacts").fetchone()[0] == "active"
+    a.c.post(f"/u/{token}", data={"List-Unsubscribe": "One-Click"})
+    assert c.execute("SELECT status FROM news_contacts").fetchone()[0] == "unsubscribed"
+    assert db.is_suppressed(c, "anna@shop.example")
+    assert a.c.get("/u/c1-999.badsignature").status_code == 404
+
+
+def test_admin_overview_shows_bulk_state(a):
+    c, fake = _c(), FakeSes()
+    _newsletter(c, fake, 2)
+    newsletter.tick(c, _cfg(), client=fake)
+    acct = next(x for x in a.get("/admin/overview").get_json()["accounts"] if x["id"] == 1)
+    assert acct["bulk"]["stage"] == "test1" and acct["bulk"]["sent_month"] == 2 and acct["bulk"]["monthly"] is None

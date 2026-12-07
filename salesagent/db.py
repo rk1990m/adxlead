@@ -214,6 +214,17 @@ CREATE TABLE IF NOT EXISTS news_sends (      -- one recipient of one newsletter
     UNIQUE(campaign_id, email)
 );
 CREATE INDEX IF NOT EXISTS ix_news_sends_status ON news_sends(status, sent_at);
+CREATE TABLE IF NOT EXISTS news_contacts (   -- the customer's own opt-in list, uploaded as CSV with how they agreed (newsletter.py)
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL DEFAULT 1,
+    email TEXT NOT NULL,
+    name TEXT, company TEXT,
+    consent TEXT NOT NULL,                   -- where/how these people agreed, as the customer wrote it
+    source_file TEXT,
+    status TEXT NOT NULL DEFAULT 'active',   -- active | unsubscribed | bounced
+    created_at TEXT NOT NULL,
+    UNIQUE(account_id, email)
+);
 CREATE TABLE IF NOT EXISTS news_credits (    -- extra bulk emails bought as packs (or given by the owner), used after the plan's monthly emails
     id INTEGER PRIMARY KEY,
     account_id INTEGER NOT NULL DEFAULT 1,
@@ -709,6 +720,7 @@ def _rebuild_suppression(conn):
 
 
 TENANT_COLUMNS = [
+    ("news_sends", "contact_id", "INTEGER"),
     ("campaigns", "account_id", "INTEGER NOT NULL DEFAULT 1"), ("suppression", "allowed", "INTEGER NOT NULL DEFAULT 0"),
     ("messages", "quality", "INTEGER"), ("campaigns", "profile_id", "INTEGER"), ("campaigns", "playbook", "TEXT"),
     ("leads", "campaign_id", "INTEGER REFERENCES campaigns(id)"), ("leads", "mailbox_id", "INTEGER"),
@@ -755,6 +767,7 @@ def _migrate(conn):
     _add_column(conn, "messages", "attachments", "TEXT")         # JSON list from mailsafety.attachments (inbound)
     _add_column(conn, "messages", "format_id", "TEXT")           # the approved email format used (formats.py)
     _add_column(conn, "master_signals", "account_id", "INTEGER")
+    _add_column(conn, "news_sends", "contact_id", "INTEGER")     # a recipient from the uploaded list (news_contacts)
     _add_column(conn, "leads", "socials", "TEXT")                # JSON {network: url} from the business's own site
     _add_column(conn, "leads", "fits", "INTEGER")                # 0-100 FITS score from qualifier.py
     _add_column(conn, "leads", "fits_detail", "TEXT")            # JSON {firmographics, intent, timing, solution, tier}

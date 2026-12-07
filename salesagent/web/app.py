@@ -680,6 +680,7 @@ def as_link_account(kind):
         def wrapper(token, *a, **kw):
             if kind == "unsubscribe":
                 acct, _lid = optout.parse(token)
+                acct = acct or optout.parse_contact(token)[0]
             else:
                 acct = _token_account(token, kind)
             if not acct:
@@ -793,6 +794,17 @@ def unsubscribe_page(token):
     """Opt-out link from cold emails. GET shows a confirm button (mail scanners open links; they must not
     unsubscribe anyone); POST unsubscribes - also the RFC 8058 one-click POST from Gmail/Yahoo."""
     c = conn()
+    acct_c, cid = optout.parse_contact(token)
+    if cid:              # someone on the customer's uploaded newsletter list (AdxLead Bulk)
+        from .. import newsletter
+        contact = c.execute("SELECT * FROM news_contacts WHERE id=?", (cid,)).fetchone()
+        if contact is None:
+            return render_template("unsubscribe.html", state="invalid", sender=None), 404
+        sender = cfg()["offer"].get("company") or "us"
+        if request.method == "POST":
+            newsletter.unsubscribe_contact(c, contact)
+            return render_template("unsubscribe.html", state="done", sender=sender, token=token)
+        return render_template("unsubscribe.html", state="ask", sender=sender, token=token, done=contact["status"] == "unsubscribed")
     _acct, lid = optout.parse(token)
     lead = db.get_lead(c, lid) if lid else None
     if lead is None:

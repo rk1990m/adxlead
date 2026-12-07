@@ -167,3 +167,32 @@ def test_saas_webhook_route_is_reachable_without_a_form_token(client, monkeypatc
     ok = anon.post("/webhooks/saas/stripe", data=good, headers={**stripe_headers(good), "Content-Type": "application/json"})
     assert ok.status_code == 200, ok.get_data(as_text=True)[:200]
     assert pc.execute("SELECT plan FROM accounts WHERE id=2").fetchone()[0] == "growth"
+
+
+def test_bulk_packs_need_a_paid_plan_and_add_emails_after_a_signed_payment(platform):
+    calls = []
+    post = fake_post(calls, {"/payment_links": {"short_url": "https://rzp.io/l/pack"}})
+    with pytest.raises(billing.BillingError, match="paid plan"):                       # trial: no packs
+        billing.pack_checkout(platform, 2, "bulk10k", "a@studio.example", "https://app.example", http_post=post)
+    platform.execute("UPDATE accounts SET plan='starter', billing_status='active' WHERE id=2")
+    platform.commit()
+    with pytest.raises(billing.BillingError):
+        billing.pack_checkout(platform, 2, "bulk999", "a@studio.example", "https://app.example", http_post=post)
+    assert billing.pack_checkout(platform, 2, "bulk10k", "a@studio.example", "https://app.example", http_post=post) == "https://rzp.io/l/pack"
+    sent = calls[-1][1]["json"]
+    assert sent["amount"] == 90000 and sent["currency"] == "INR" and sent["notes"] == {"kind": "bulk_pack", "account_id": "2", "pack": "bulk10k"}
+    assert sent["callback_url"] == "https://app.example/billing?pack=1"
+
+    def send(eid, amount, pack="bulk10k"):
+        body = json.dumps({"event": "payment_link.paid", "payload": {
+            "payment_link": {"entity": {"notes": {"kind": "bulk_pack", "account_id": "2", "pack": pack}, "currency": "INR"}},
+            "payment": {"entity": {"amount": amount, "currency": "INR"}}}}).encode()
+        sig = hmac.new(b"rzp_whsec", body, hashlib.sha256).hexdigest()
+        return billing.receive(platform, "razorpay", body, {"X-Razorpay-Signature": sig, "X-Razorpay-Event-Id": eid})
+    assert send("p1", 100)[1].startswith("amount mismatch")
+    assert send("p2", 90000) == (200, "pack bulk10k added")
+    assert send("p2", 90000) == (200, "already handled")                                 # retries don't add twice
+    tc = db.connect_tenant(2, platform.execute("PRAGMA database_list").fetchone()[2])
+    assert [tuple(r) for r in tc.execute("SELECT amount, source FROM news_credits")] == [(10000, "pack")]
+    bad = json.dumps({"event": "payment_link.paid", "payload": {}}).encode()
+    assert billing.receive(platform, "razorpay", bad, {"X-Razorpay-Signature": "nope", "X-Razorpay-Event-Id": "p3"})[0] == 400

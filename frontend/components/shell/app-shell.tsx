@@ -39,7 +39,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
   { title: "Account", items: [
     { href: "/settings?tab=integrations", label: "Integrations", icon: Plug },
     { href: "/settings", label: "Settings", icon: Settings },
-    { href: "/billing", label: "Plan and billing", icon: CreditCard },
+    { href: "/billing", label: "Account and plan", icon: CreditCard },
     { href: "/admin", label: "Admin", icon: UserCog },
     { href: "/support-inbox", label: "Support inbox", icon: LifeBuoy }] },
 ];
@@ -184,14 +184,15 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
         <AutopilotSwitch />
         <Notifications />
         <div className="hidden items-center gap-2 border-l border-line pl-3 sm:flex">
-          <div className="text-right leading-tight">
+          <Link href={me?.workspace?.kind === "customer" ? "/billing" : "/settings"} title="Your account and plan"
+            className="rounded px-1 text-right leading-tight hover:bg-sunken">
             <div className="text-[13px] font-medium">{me?.workspace?.name}</div>
             <div className={cx("text-[11px]", me?.plan?.expired ? "text-danger" : "text-muted")}>
               {!me?.plan ? "" : me.plan.id === "owner" ? "Owner plan, no limits"
                 : me.plan.id === "trial" ? (me.plan.expired ? "Trial ended. Upgrade to keep going" : `Trial, ${me.plan.trial_days_left} day${me.plan.trial_days_left === 1 ? "" : "s"} left`)
                 : `${me.plan.name} plan`}
             </div>
-          </div>
+          </Link>
         </div>
         <button aria-label="Log out" title="Log out"
           onClick={async () => { if (await confirm({ title: "Log out?", body: "You'll need your password to come back in.", confirm: "Log out" })) logout(); }}

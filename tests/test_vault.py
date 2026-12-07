@@ -101,3 +101,11 @@ def test_upload_routes_go_through_the_vault(client, monkeypatch):  # noqa: F811
     assert r.status_code == 400 and r.get_json()["error"] == "file_refused"
     r = a.c.post("/api/v1/campaigns/parse-price-list", data={"file": (io.BytesIO(xlsx({"xl/vbaProject.bin": b"x"})), "p.xlsx")}, headers=a.h())
     assert r.status_code == 400 and "macros" in r.get_json()["message"]
+
+
+def test_newsletter_list_purpose_is_csv_only(conn):
+    data, _ = vault.receive(conn, up(b"email,name\nanna@shop.example,Anna\n", "list.csv"), "newsletter_csv")
+    assert data.startswith(b"email")
+    for bad in (up(b"a,b\n1,2\n", "list.xlsx"), up(b"MZ\x90\x00 fake exe", "list.csv")):
+        with pytest.raises(vault.Rejected):
+            vault.receive(conn, bad, "newsletter_csv")

@@ -170,7 +170,9 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   domain in our SES (`news_domains`; one domain = one account via platform `news_domain_owners`; never adxlead.com):
   Easy DKIM + MAIL FROM `bounce.<domain>`, records from `ses.dns_records`. Allowance: `plans.bulk_per_month` (Starter
   1,000 / Growth 3,000 / Agency 10,000 a month, trial 0, owner none) then `news_credits` (packs `plans.BULK_PACKS`
-  5k ₹500 / 10k ₹900 / 100k ₹7,000, 12 months; for now granted by `POST /admin/accounts/<id>/bulk-credits`).
+  5k ₹500 / 10k ₹900 / 100k ₹7,000, 12 months; bought on /billing via `POST /billing/bulk-pack` -> `billing.pack_checkout`
+  (Razorpay payment link, paid plans only, notes kind bulk_pack) -> SaaS webhook `payment_link.paid` (amount must match) ->
+  `billing.credit_pack`; or granted by `POST /admin/accounts/<id>/bulk-credits`). /billing ("Account and plan", also the business name at the top right) shows the account profile (`api._account_profile`), plan and packs.
   Safety (`news_state` setting): test1 100 emails, test2 200, each judged 24 h after its last email (bounce < 3%, no
   complaint), then full; last 7 days bounce >= 3% or complaint >= 0.1% -> paused until `POST /admin/accounts/<id>/bulk-resume`.
   `send` cron -> `cli.newsletter_pass` -> `newsletter.tick` (PER_PASS 200/account). Each email: From the customer's
@@ -179,7 +181,12 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   must equal SES_SNS_TOPIC_ARN, signature verified with the cert from https://sns.<region>.amazonaws.com/*.pem, each
   MessageId once (platform `news_events`); permanent bounce / complaint -> suppressed for the account + master invalid /
   spam. Routes `/newsletter`, `/newsletter/domain[/check]`, `/newsletter/campaigns`, `.../<id>/test|send {confirm}|stop`,
-  admin `/admin/ses`. Pack payments and customer CSV lists are not built yet. Tests: `tests/test_newsletter.py`.
+  admin `/admin/ses`. Own list: `news_contacts` (CSV via vault purpose `newsletter_csv`, `POST /newsletter/contacts`
+  multipart file + `consent` text (>= 10 chars) + `confirm=yes`, 20,000 rows; `/newsletter/contacts/clear {confirm}`),
+  audience group `list`, sends carry `news_sends.contact_id`; unsubscribe token `c<acct>-<contact>.<sig>`
+  (`optout.contact_token/parse_contact`) on the same `/u/` route -> `newsletter.unsubscribe_contact` (suppressed).
+  Admin Accounts table column "Bulk email" (`admin_overview` -> `bulk`): stage, month's sends, credits, buttons
+  Allow again (resume at test2) and Add emails. Tests: `tests/test_newsletter.py`.
 - Backups: `python -m salesagent backup` (no migrations; also copies every `data/accounts/<id>.db`; then `offsite.upload`
   sends each copy gzipped + Fernet-encrypted with the master key to the owner's S3-compatible bucket - Admin group "Offsite
   backup" BACKUP_S3_*, SigV4 signed by hand, https public endpoint only, 30 days kept, status in settings `last_run:offsite`;

@@ -17,7 +17,8 @@ type Overview = {
   accounts: { id: number; name: string; plan: string; plan_id: string; created_at: string; is_you: boolean; leads: number; mailboxes: number;
     status: "pending" | "active" | "suspended" | "banned" | "closed"; status_reason: string | null; domain: string | null;
     usage: Partial<Record<keyof Limits, number>>; limits: Limits;
-    health: { sent: number; bounce_rate: number; unsub_rate: number } | null }[];
+    health: { sent: number; bounce_rate: number; unsub_rate: number } | null;
+    bulk: { stage: "test1" | "test2" | "full" | "paused"; paused_reason: string | null; sent_month: number; credits: number; monthly: number | null } | null }[];
   plans: { id: string; name: string; price_usd: number; for: string; limits: Limits; features?: string[] }[];
   ai: { order: string[]; ready: boolean; writer: string | null; reviewer: string | null };
   platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string; customers_paused: boolean; platform_mail: boolean; platform_mail_via: "resend" | "smtp" | "fallback";
@@ -115,6 +116,38 @@ function AccountActions({ id, name, status }: { id: number; name: string; status
       {status !== "active" && status !== "banned" && <button className={cx(btn, "text-pine")} disabled={m.isPending} onClick={() => act("active", "Approve", "")}>{status === "pending" ? "Approve" : "Resume"}</button>}
       {status === "active" && <button className={cx(btn, "text-amber")} disabled={m.isPending} onClick={() => act("suspended", "Pause", "Sending stops and everyone in the account is signed out until you resume it.")}>Pause</button>}
       {status !== "banned" && <button className={cx(btn, "text-danger")} disabled={m.isPending} onClick={() => act("banned", "Ban", "The account is closed for good, nothing is refunded, and its domain can't sign up again.")}>Ban</button>}
+    </div>
+  );
+}
+
+const STAGE: Record<string, string> = { test1: "Test 1 (100)", test2: "Test 2 (200)", full: "Full sending", paused: "Paused" };
+
+/** AdxLead Bulk for one account: stage, this month's emails, pack credits; resume a paused account or add credits. */
+function BulkCell({ id, name, b, isYou }: { id: number; name: string; b: Overview["accounts"][number]["bulk"]; isYou: boolean }) {
+  const qc = useQueryClient();
+  const confirm = useConfirm();
+  const toast = useToast();
+  const done = (msg: string) => { qc.invalidateQueries({ queryKey: ["admin"] }); toast.success(msg); };
+  const resume = useMutation({ mutationFn: (stage: string) => api.post(`/admin/accounts/${id}/bulk-resume`, { stage }),
+    onSuccess: () => done("Bulk email allowed again"), onError: (e: Error) => toast.error(e) });
+  const credit = useMutation({ mutationFn: (amount: number) => api.post(`/admin/accounts/${id}/bulk-credits`, { amount }),
+    onSuccess: () => done("Credits added"), onError: (e: Error) => toast.error(e) });
+  if (!b) return <span className="text-muted">Not used yet</span>;
+  const btn = "rounded-md px-2 py-1 text-[12.5px] font-medium hover:bg-sunken disabled:opacity-50";
+  return (
+    <div className="min-w-[170px] space-y-0.5">
+      <div className={cx(b.stage === "paused" ? "text-danger" : "")}>{STAGE[b.stage] || b.stage}</div>
+      {b.paused_reason && <div className="text-[12px] text-muted">{b.paused_reason}</div>}
+      <div className="num text-[12px] text-muted">{b.sent_month.toLocaleString()} sent this month{b.monthly != null && ` of ${b.monthly.toLocaleString()}`}{b.credits > 0 && `, ${b.credits.toLocaleString()} credits`}</div>
+      {!isYou && <div className="flex flex-wrap gap-1">
+        {b.stage === "paused" && <button className={cx(btn, "text-pine")} disabled={resume.isPending} onClick={async () => {
+          if (await confirm({ title: `Allow bulk email for ${name} again?`, body: "They start again with a 200-email test, judged after 24 hours.", confirm: "Allow again" })) resume.mutate("test2");
+        }}>Allow again</button>}
+        <button className={btn} disabled={credit.isPending} onClick={() => {
+          const n = Number((window.prompt(`Extra bulk emails for ${name} (valid 12 months):`, "5000") || "").replace(/[^0-9]/g, ""));
+          if (n > 0) credit.mutate(n);
+        }}>Add emails</button>
+      </div>}
     </div>
   );
 }
@@ -217,7 +250,7 @@ export default function AdminPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-[13px]">
                 <thead className="text-left text-muted"><tr className="border-b border-line">
-                  {["Account", "Status", "Plan", "Sending health", "Leads contacted this month", "Campaigns", "Leads", "Since", ""].map((h) => <th key={h} className="px-4 py-2.5 font-medium">{h}</th>)}
+                  {["Account", "Status", "Plan", "Sending health", "Leads contacted this month", "Bulk email", "Campaigns", "Leads", "Since", ""].map((h) => <th key={h} className="px-4 py-2.5 font-medium">{h}</th>)}
                 </tr></thead>
                 <tbody className="divide-y divide-line">
                   {d.accounts.map((a) => (
@@ -227,6 +260,7 @@ export default function AdminPage() {
                       <td className="px-4 py-2.5">{a.is_you ? a.plan : <PlanPicker id={a.id} value={a.plan_id} plans={d.plans.map((p) => ({ id: p.id, name: p.name }))} />}</td>
                       <td className="num px-4 py-2.5"><Health h={a.health} l={d.limits} /></td>
                       <td className="num px-4 py-2.5">{(a.usage.contacted_per_month ?? 0).toLocaleString()} of {lim(a.limits.contacted_per_month)}</td>
+                      <td className="px-4 py-2.5"><BulkCell id={a.id} name={a.name} b={a.bulk} isYou={a.is_you} /></td>
                       <td className="num px-4 py-2.5">{a.usage.campaigns ?? 0} of {lim(a.limits.campaigns)}</td>
                       <td className="num px-4 py-2.5">{a.leads.toLocaleString()}</td>
                       <td className="px-4 py-2.5 text-muted">{a.created_at ? ago(a.created_at) : ""}</td>

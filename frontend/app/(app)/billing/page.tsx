@@ -7,8 +7,13 @@ import { Button, ErrorState, PageHeader, Panel, SkeletonRows, cx } from "@/compo
 import { useConfirm, useToast } from "@/components/ui/feedback";
 
 type Plan = { id: string; name: string; price_usd: number; price_inr: number | null; for: string; features: string[]; featured: boolean };
+type Pack = { id: string; emails: number; price_inr: number };
+type Bulk = { monthly: number | null; used: number; monthly_left: number | null; credits: number; left: number | null };
+type Profile = { business: string | null; domain: string | null; status: string | null; since: string | null;
+  you: { name: string | null; email: string; role: string } | null; members: number };
 type Billing = { owner?: boolean; plan: { id: string; name: string }; status: string | null; provider: string | null; period_end: string | null;
-  currency: string | null; has_subscription: boolean; expired: boolean; grace_days: number; configured: { stripe: boolean; razorpay: boolean }; plans: Plan[] };
+  currency: string | null; has_subscription: boolean; expired: boolean; grace_days: number; configured: { stripe: boolean; razorpay: boolean }; plans: Plan[];
+  bulk_packs: Pack[]; bulk_per_month: number | null; bulk: Bulk; account: Profile };
 
 const STATUS: Record<string, string> = { active: "Paid and active", past_due: "Payment failed", cancelling: "Ends at the end of this period", cancelled: "Cancelled" };
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "");
@@ -22,7 +27,16 @@ export default function BillingPage() {
   const q = useQuery({ queryKey: ["billing"], queryFn: () => api.get<Billing>("/billing") });
   const [currency, setCurrency] = useState<"USD" | "INR">("USD");
   useEffect(() => { if ((Intl.DateTimeFormat().resolvedOptions().timeZone || "").match(/Asia\/(Kolkata|Calcutta)/)) setCurrency("INR"); }, []);
-  useEffect(() => { if (new URLSearchParams(window.location.search).get("paid")) toast.success("Thanks. Your plan switches on as soon as the payment is confirmed (usually within a minute)."); }, [toast]);
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    if (p.get("paid")) toast.success("Thanks. Your plan switches on as soon as the payment is confirmed (usually within a minute).");
+    if (p.get("pack")) toast.success("Thanks. The emails are added as soon as the payment is confirmed (usually within a minute).");
+  }, [toast]);
+  const buyPack = useMutation({
+    mutationFn: (pack: string) => api.post<{ url: string }>("/billing/bulk-pack", { pack }),
+    onSuccess: (r) => { window.location.href = r.url; },
+    onError: (e: Error) => toast.error(e),
+  });
   const pay = useMutation({
     mutationFn: (plan: string) => api.post<{ url: string }>("/billing/checkout", { plan, currency }),
     onSuccess: (r) => { window.location.href = r.url; },
@@ -36,16 +50,27 @@ export default function BillingPage() {
   if (q.isLoading) return <SkeletonRows />;
   if (q.error) return <ErrorState error={q.error} retry={q.refetch} />;
   const b = q.data!;
-  if (b.owner) return <PageHeader title="Plan and billing" description="The owner account isn't billed." />;
+  if (b.owner) return <PageHeader title="Account and plan" description="The owner account isn't billed." />;
   const price = (p: Plan) => (currency === "INR" && p.price_inr ? `₹${p.price_inr.toLocaleString("en-IN")}` : `$${p.price_usd.toLocaleString("en-US")}`);
   const pending = me?.account_status === "pending";
   const ready = currency === "INR" ? b.configured.razorpay : b.configured.stripe;
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Plan and billing" description="Plans renew every month until you cancel. Taxes are added where they apply." />
-      {me?.role === "member" && <p className="rounded-[var(--radius-control)] bg-sunken px-3 py-2.5 text-[13px] text-muted">Only the account owner can change or cancel the plan.</p>}
-      <Panel>
+      <PageHeader title="Account and plan" description="Your account, your plan and your bulk emails. Plans renew every month until you cancel. Taxes are added where they apply." />
+      {me?.role === "member" && <p className="rounded-[var(--radius-control)] bg-sunken px-3 py-2.5 text-[13px] text-muted">Only the account owner can change or cancel the plan or buy packs.</p>}
+      <Panel title="Your account">
+        <dl className="grid gap-4 text-[14px] sm:grid-cols-3">
+          <div><dt className="text-muted">Business</dt><dd className="mt-0.5 font-semibold">{b.account.business || "Not set"}</dd>
+            {b.account.domain && <dd className="text-[13px] text-muted">{b.account.domain}</dd>}</div>
+          <div><dt className="text-muted">You</dt><dd className="mt-0.5">{b.account.you?.name || b.account.you?.email || me?.user}</dd>
+            {b.account.you && <dd className="text-[13px] text-muted">{b.account.you.email}, {b.account.you.role === "owner" ? "account owner" : "team member"}</dd>}</div>
+          <div><dt className="text-muted">Team</dt><dd className="mt-0.5">{b.account.members} {b.account.members === 1 ? "person" : "people"}</dd>
+            {b.account.since && <dd className="text-[13px] text-muted">Customer since {date(b.account.since)}</dd>}</div>
+        </dl>
+        <p className="mt-3 text-[13px] text-muted">Team, your data and closing the account are in <a href="/settings?tab=team" className="text-pine hover:underline">Settings</a>.</p>
+      </Panel>
+      <Panel title="Current plan">
         <dl className="grid gap-4 text-[14px] sm:grid-cols-3">
           <div><dt className="text-muted">Current plan</dt><dd className="mt-0.5 font-semibold">{b.plan.name}</dd></div>
           <div><dt className="text-muted">Status</dt><dd className={cx("mt-0.5", b.status === "past_due" || b.expired ? "text-danger" : "")}>
@@ -60,6 +85,28 @@ export default function BillingPage() {
             Cancel plan
           </button>
         )}
+      </Panel>
+
+      <Panel title="Bulk email">
+        <p className="text-[13.5px]">
+          {b.bulk.left === null ? "No limit."
+            : <>This month: {b.bulk.used.toLocaleString("en-IN")} sent. {(b.bulk.monthly_left ?? 0).toLocaleString("en-IN")} of {(b.bulk.monthly ?? 0).toLocaleString("en-IN")} included emails left
+              {b.bulk.credits > 0 && <>, plus {b.bulk.credits.toLocaleString("en-IN")} from packs</>}.</>}
+        </p>
+        <p className="mt-1 text-[13px] text-muted">Each plan includes newsletter emails every month (they don&apos;t carry over). Need more? A pack adds emails for 12 months, used after the monthly ones. <a href="/bulk" className="text-pine hover:underline">Send a newsletter</a></p>
+        {b.plan.id === "trial" || b.expired
+          ? <p className="mt-3 text-[13px] text-muted">Packs are available with a paid plan.</p>
+          : <div className="mt-3 grid gap-2 sm:grid-cols-3">
+            {b.bulk_packs.map((p) => (
+              <div key={p.id} className="rounded-lg border border-line p-3">
+                <p className="text-[14px] font-semibold">{p.emails.toLocaleString("en-IN")} emails</p>
+                <p className="num text-[13px] text-muted">₹{p.price_inr.toLocaleString("en-IN")}, valid 12 months</p>
+                <Button size="sm" className="mt-2 w-full" loading={buyPack.isPending && buyPack.variables === p.id}
+                  disabled={!b.configured.razorpay || me?.role === "member"} onClick={() => buyPack.mutate(p.id)}>Buy</Button>
+              </div>
+            ))}
+          </div>}
+        {!b.configured.razorpay && b.plan.id !== "trial" && <p className="mt-2 text-[12.5px] text-muted">Pack payments aren&apos;t open yet. Write to us and we&apos;ll add the emails for you.</p>}
       </Panel>
 
       <div className="flex items-center justify-between">

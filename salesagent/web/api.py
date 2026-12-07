@@ -372,7 +372,38 @@ def billing_get():
     acct = int(session.get("account_id") or 1)
     if acct == 1:
         return jsonify(owner=True, plan={"id": "owner", "name": "Owner"})
-    return jsonify(billing.summary(_app().platform_conn(), acct, cfg()))
+    out = billing.summary(_app().platform_conn(), acct, cfg())
+    out["bulk"] = newsletter.allowance(conn(), cfg())
+    out["account"] = _account_profile(acct)
+    return jsonify(out)
+
+
+def _account_profile(acct):
+    pc = _app().platform_conn()
+    row = pc.execute("SELECT * FROM accounts WHERE id=?", (acct,)).fetchone()
+    user = pc.execute("SELECT name, email, role, created_at FROM users WHERE id=?", (session.get("uid"),)).fetchone() \
+        if session.get("uid") else None
+    members = pc.execute("SELECT COUNT(*) FROM users WHERE account_id=?", (acct,)).fetchone()[0]
+    keys = row.keys() if row else []
+    return {"business": row["name"] if row else None, "domain": row["domain"] if row and "domain" in keys else None,
+            "status": row["status"] if row else None, "since": row["created_at"] if row else None,
+            "you": {"name": user["name"], "email": user["email"], "role": user["role"]} if user else None,
+            "members": members}
+
+
+@bp.post("/billing/bulk-pack")
+@account_owner_required
+def billing_bulk_pack():
+    acct = int(session.get("account_id") or 1)
+    try:
+        url = billing.pack_checkout(_app().platform_conn(), acct, str(body().get("pack") or ""), session.get("user"),
+                                    _app_url(""), cfg())
+    except billing.BillingError as exc:
+        return jsonify(error="billing", message=str(exc)), 400
+    except Exception as exc:
+        log.warning("pack checkout failed for account %s: %s", acct, exc)
+        return jsonify(error="provider", message="The payment page couldn't be opened. Try again in a minute."), 502
+    return jsonify(url=url)
 
 
 @bp.post("/billing/checkout")
@@ -2695,6 +2726,38 @@ def newsletter_domain_check():
         return _news_error(exc)
 
 
+@bp.post("/newsletter/contacts")
+@api_login_required
+def newsletter_contacts_upload():
+    """The customer's own opt-in list (CSV: email, name, company) with how these people agreed."""
+    if plans.rules(conn(), db.account_id_of(conn()), cfg()).get("bulk") is False:
+        return _news_error(newsletter.NewsError("Bulk email isn't part of the trial."))
+    if request.form.get("confirm") != "yes":
+        return _news_error(newsletter.NewsError("Confirm that everyone on the list agreed to get your emails."))
+    f = request.files.get("file")
+    if not f:
+        return _news_error(newsletter.NewsError("Choose a CSV file."))
+    try:                                    # quarantine + scan first; nothing is read before that
+        data, fname = vault.receive(conn(), f, "newsletter_csv", session.get("user"), notify.owner)
+    except vault.Rejected as exc:
+        return jsonify(error="file_refused", message=exc.message), 400
+    try:
+        out = newsletter.import_contacts(conn(), data.decode("utf-8-sig", "replace"), request.form.get("consent", ""), fname)
+    except newsletter.NewsError as exc:
+        return _news_error(exc)
+    db.log_event(conn(), None, "newsletter_list", f"{out['added']} added from {fname}")
+    return jsonify(**out, list=newsletter.list_summary(conn()))
+
+
+@bp.post("/newsletter/contacts/clear")
+@api_login_required
+def newsletter_contacts_clear():
+    if body().get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm to delete the list."), 400
+    newsletter.clear_list(conn())
+    return jsonify(ok=True, list=newsletter.list_summary(conn()))
+
+
 @bp.post("/newsletter/campaigns")
 @api_login_required
 def newsletter_create():
@@ -2702,7 +2765,7 @@ def newsletter_create():
     groups = d.get("audience") if isinstance(d.get("audience"), list) else []
     try:
         cid = newsletter.create(conn(), cfg(), str(d.get("subject") or ""), str(d.get("body") or ""),
-                                [str(g) for g in groups][:4], str(d.get("from_name") or ""),
+                                [str(g) for g in groups][:5], str(d.get("from_name") or ""),
                                 str(d.get("from_local") or "news"), str(d.get("reply_to") or ""))
     except newsletter.NewsError as exc:
         return _news_error(exc)
@@ -2845,12 +2908,20 @@ def admin_overview():
             leads = ac.execute("SELECT COUNT(*) FROM leads").fetchone()[0] if ac else 0
             health = abuse.health(ac) if ac and a["id"] != 1 else None
             boxes = ac.execute("SELECT COUNT(*) FROM mailboxes").fetchone()[0] if ac else 0
+            if ac:
+                st = newsletter.state(ac)
+                news = {"stage": st["stage"], "paused_reason": st.get("paused_reason"),
+                        "sent_month": newsletter.sent_this_month(ac), "credits": newsletter.credits_left(ac),
+                        "monthly": plans.bulk_per_month(plan)}
+            else:
+                news = None
         finally:
             if ac is not None and ac is not c:
                 ac.close()
         keys = a.keys()
         accounts.append({"id": a["id"], "name": a["name"], "plan": plan["name"], "plan_id": plan["id"], "created_at": a["created_at"],
                          "usage": use, "limits": plan["limits"], "is_you": a["id"] == 1, "leads": leads, "mailboxes": boxes, "health": health,
+                         "bulk": news,
                          "status": a["status"] if "status" in keys else "active",
                          "status_reason": a["status_reason"] if "status_reason" in keys else None,
                          "domain": a["domain"] if "domain" in keys else None})

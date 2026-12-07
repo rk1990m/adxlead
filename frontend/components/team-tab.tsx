@@ -56,7 +56,7 @@ export function TeamTab() {
             <div className="min-w-60 flex-1"><Field label="Their email" htmlFor="inv-email"><Input id="inv-email" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} disabled={full} /></Field></div>
             <Button type="submit" variant="primary" icon={<UserPlus className="size-4" />} loading={invite.isPending} disabled={full || !email.includes("@")}>Send invite</Button>
           </form>
-          <p className="mt-2 text-[12.5px] text-muted">{full ? "Every seat on your plan is in use. Upgrade in Plan and billing, or cancel a waiting invite." : "They get an email with a link to set their password. Team members can do everything except team, billing, data export and closing the account."}</p>
+          <p className="mt-2 text-[12.5px] text-muted">{full ? "Every seat on your plan is in use. Upgrade in Account and plan, or cancel a waiting invite." : "They get an email with a link to set their password. Team members can do everything except team, billing, data export and closing the account."}</p>
         </Panel>
       ) : <p className="text-[13px] text-muted">Only the account owner can invite or remove people.</p>}
     </div>

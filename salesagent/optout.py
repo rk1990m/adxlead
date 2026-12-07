@@ -97,6 +97,34 @@ def parse(tok):
     return (acct, lid) if good and hmac.compare_digest(good, str(tok)) else (None, None)
 
 
+def contact_token(contact_id, account_id):
+    """Unsubscribe token for someone on a customer's uploaded newsletter list: "c<acct>-<contact>.<sig>"."""
+    key = _key()
+    if not key or not contact_id:
+        return None
+    ident = f"c{int(account_id)}-{int(contact_id)}"
+    return f"{ident}.{hmac.new(key, PURPOSE + ident.encode(), hashlib.sha256).hexdigest()[:20]}"
+
+
+def parse_contact(tok):
+    """(account_id, contact_id) inside a valid list-contact token, else (None, None)."""
+    ident = str(tok).split(".", 1)[0]
+    if not ident.startswith("c") or "-" not in ident:
+        return None, None
+    try:
+        acct, cid = (int(x) for x in ident[1:].split("-", 1))
+    except (ValueError, TypeError):
+        return None, None
+    good = contact_token(cid, acct)
+    return (acct, cid) if good and hmac.compare_digest(good, str(tok)) else (None, None)
+
+
+def contact_url(contact, account_id):
+    base = env("PUBLIC_BASE_URL").rstrip("/")
+    t = contact_token(contact["id"], account_id)
+    return f"{base}/u/{t}" if base and t else None
+
+
 def lead_id_from(tok):
     """The lead id inside a valid owner token, else None (kept for older callers)."""
     acct, lid = parse(tok)

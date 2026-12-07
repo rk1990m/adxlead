@@ -17,7 +17,7 @@ type Overview = {
   ready: boolean; domain: Domain | null; stage: string; stage_text: string; paused_reason: string | null; stage_left: number | null;
   allowance: { monthly: number | null; used: number; monthly_left: number | null; credits: number; left: number | null };
   audiences: { id: string; label: string }[]; audience_counts: Record<string, number>; campaigns: NewsCampaign[];
-  link_domain: boolean; postal_address: boolean;
+  link_domain: boolean; postal_address: boolean; list: { active: number; unsubscribed: number; bounced: number };
 };
 
 const STATUS: Record<string, string> = { draft: "Draft", sending: "Sending", waiting: "Waiting", sent: "Sent", stopped: "Stopped" };
@@ -56,6 +56,7 @@ export function NewsletterPanel() {
       </Panel>
 
       <DomainStep o={o} onChange={set} />
+      <ListStep o={o} onChange={set} inv={inv} />
       {verified && <Compose o={o} onCreated={set} />}
       {verified && <History o={o} onChange={set} inv={inv} />}
     </div>
@@ -143,6 +144,47 @@ function CopyText({ text, onCopy }: { text: string; onCopy: (t: string) => void 
   );
 }
 
+function ListStep({ o, onChange, inv }: { o: Overview; onChange: (o: Overview) => void; inv: () => void }) {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [file, setFile] = useState<File | null>(null);
+  const [consent, setConsent] = useState("");
+  const [agreed, setAgreed] = useState(false);
+  const up = useMutation({
+    mutationFn: () => { const fd = new FormData(); fd.append("file", file as File); fd.append("consent", consent); fd.append("confirm", agreed ? "yes" : "");
+      return api.upload<{ added: number; duplicates: number; skipped: number; unsubscribed_or_bounced: number; list: Overview["list"] }>("/newsletter/contacts", fd); },
+    onSuccess: (r) => { onChange({ ...o, list: r.list }); setFile(null); inv();
+      toast.success(`${fmt(r.added)} added${r.duplicates ? `, ${fmt(r.duplicates)} already on the list` : ""}${r.skipped ? `, ${fmt(r.skipped)} without a valid email` : ""}${r.unsubscribed_or_bounced ? `, ${fmt(r.unsubscribed_or_bounced)} left out (unsubscribed or bounced)` : ""}.`); },
+    onError: toast.error,
+  });
+  const clear = useMutation({
+    mutationFn: () => api.post<{ list: Overview["list"] }>("/newsletter/contacts/clear", { confirm: true }),
+    onSuccess: (r) => { onChange({ ...o, list: r.list }); inv(); toast.success("List deleted."); }, onError: toast.error,
+  });
+  return (
+    <StepCard n={2} title="Your own list (optional)" done={o.list.active > 0}
+      help="Add people who agreed to hear from you outside AdxLead, such as newsletter sign-ups on your website. Never bought, rented or copied lists: those bounce and get reported, and sending stops for your account.">
+      <p className="mb-3 text-[13px]">{fmt(o.list.active)} people on your list{o.list.unsubscribed ? `, ${fmt(o.list.unsubscribed)} unsubscribed` : ""}{o.list.bounced ? `, ${fmt(o.list.bounced)} bounced` : ""}.</p>
+      <form className="grid max-w-2xl gap-3" onSubmit={(e) => { e.preventDefault(); up.mutate(); }}>
+        <Field label="CSV file" htmlFor="nl-csv" hint="Columns: email (needed), name, company. Up to 20,000 rows, 5 MB.">
+          <Input id="nl-csv" type="file" accept=".csv,text/csv" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+        </Field>
+        <Field label="How did these people agree?" htmlFor="nl-consent" hint="Kept with each contact, e.g. 'Signed up for our newsletter on our website, 2025-2026'">
+          <Input id="nl-consent" value={consent} maxLength={300} onChange={(e) => setConsent(e.target.value)} />
+        </Field>
+        <Checkbox checked={agreed} onChange={(e) => setAgreed(e.target.checked)}
+          label="Everyone on this list agreed to get emails from my business, and I can show how." />
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="primary" loading={up.isPending} disabled={!file || consent.trim().length < 10 || !agreed}>Upload list</Button>
+          {o.list.active > 0 && <Button type="button" variant="ghost" className="text-danger" loading={clear.isPending} onClick={async () => {
+            if (await confirm({ title: "Delete your uploaded list?", body: "People who unsubscribed stay blocked. Clients and people who replied aren't affected.", confirm: "Delete list", danger: true })) clear.mutate();
+          }}>Delete list</Button>}
+        </div>
+      </form>
+    </StepCard>
+  );
+}
+
 function Compose({ o, onCreated }: { o: Overview; onCreated: (o: Overview) => void }) {
   const toast = useToast();
   const [subject, setSubject] = useState("");
@@ -160,7 +202,7 @@ function Compose({ o, onCreated }: { o: Overview; onCreated: (o: Overview) => vo
   });
   const missing = [!o.link_domain && "your link domain (Settings, Integrations, Website)", !o.postal_address && "your postal address (Settings, Your business)"].filter(Boolean);
   return (
-    <StepCard n={2} title="Write a newsletter" done={false} help="Plain text works best for inbox placement. {first_name} and {company} are filled in for each person. Your postal address and an unsubscribe link are added at the bottom.">
+    <StepCard n={3} title="Write a newsletter" done={false} help="Plain text works best for inbox placement. {first_name} and {company} are filled in for each person. Your postal address and an unsubscribe link are added at the bottom.">
       {missing.length > 0 && <p className="mb-3 text-[13px] text-amber">Before sending you need {missing.join(" and ")}.</p>}
       <form className="grid max-w-2xl gap-3" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
         <fieldset>

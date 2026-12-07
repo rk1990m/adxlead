@@ -101,6 +101,72 @@ def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http
     return sub["short_url"]
 
 
+# ------------------------------------------------------------------ AdxLead Bulk packs (one-time, rupees)
+def bulk_pack(pack_id):
+    p = next((p for p in plans.BULK_PACKS if p["id"] == pack_id), None)
+    if not p:
+        raise BillingError("Pick one of the bulk email packs.")
+    return p
+
+
+def pack_checkout(conn, account_id, pack_id, email, app_url, cfg=None, http_post=None, now=None):
+    """A Razorpay payment link for one bulk email pack. Only accounts on a paid plan (not the trial, not stopped)."""
+    post = http_post or net.post
+    account_id = int(account_id)
+    if account_id == 1:
+        raise BillingError("The owner account has no limit.")
+    acct = conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+    if not acct or acct["status"] != "active":
+        raise BillingError("This account can't buy packs right now.")
+    plan = plans.for_account(conn, account_id, cfg)
+    if plan["id"] in ("trial", "owner") or expired(acct):
+        raise BillingError("Bulk email packs come with a paid plan. Choose a plan first.")
+    pack = bulk_pack(pack_id)
+    kid, ksecret = env("SAAS_RAZORPAY_KEY_ID"), env("SAAS_RAZORPAY_KEY_SECRET")
+    if not (kid and ksecret):
+        raise BillingError("Pack payments aren't open yet. Write to us and we'll add the emails for you.")
+    ref = f"pack-{account_id}-{int((now or _now()).timestamp())}"
+    r = post(f"{RAZORPAY_API}/payment_links", auth=(kid, ksecret), timeout=30, json={
+        "amount": int(pack["price_inr"]) * 100, "currency": "INR", "accept_partial": False, "reference_id": ref,
+        "description": f"AdxLead Bulk: {pack['emails']:,} emails (valid 12 months)",
+        "customer": {"email": email or ""}, "notify": {"email": bool(email), "sms": False},
+        "callback_url": f"{app_url}/billing?pack=1", "callback_method": "get",
+        "notes": {"kind": "bulk_pack", "account_id": str(account_id), "pack": pack["id"]}})
+    r.raise_for_status()
+    return r.json()["short_url"]
+
+
+def credit_pack(conn, account_id, pack, open_tenant=None):
+    """Add the pack's emails to the account's own database."""
+    from . import newsletter
+    if account_id == 1:
+        tc = conn
+    elif open_tenant:
+        tc = open_tenant(account_id)
+    else:       # the customer's database next to this platform database
+        main = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), None)
+        tc = db.connect_tenant(account_id, main or None)
+    newsletter.add_credits(tc, pack["emails"], "pack")
+
+
+def _razorpay_pack(conn, event, open_tenant=None):
+    payload = event.get("payload") or {}
+    link = (payload.get("payment_link") or {}).get("entity") or {}
+    pay = (payload.get("payment") or {}).get("entity") or {}
+    notes = link.get("notes") or {}
+    if notes.get("kind") != "bulk_pack":
+        return None, "ignored"
+    acct = int(notes.get("account_id") or 0)
+    if acct <= 1 or not conn.execute("SELECT 1 FROM accounts WHERE id=? AND status!='closed'", (acct,)).fetchone():
+        return None, "unknown account"
+    pack = bulk_pack(notes.get("pack"))
+    paid = int(pay.get("amount") or link.get("amount_paid") or 0)
+    if paid != int(pack["price_inr"]) * 100 or (pay.get("currency") or link.get("currency")) != "INR":
+        return acct, "amount mismatch: pack not added"
+    credit_pack(conn, acct, pack, open_tenant)
+    return acct, f"pack {pack['id']} added"
+
+
 def _razorpay_plan(conn, plan, amount, auth, post):
     key = f"saas_rzp_plan:{plan['id']}:{amount}"
     cached = db.get_setting(conn, key)
@@ -214,8 +280,10 @@ def handle_stripe(conn, event, cfg=None):
     return None, "ignored"
 
 
-def handle_razorpay(conn, event, cfg=None):
+def handle_razorpay(conn, event, cfg=None, open_tenant=None):
     typ = event.get("event", "")
+    if typ == "payment_link.paid":
+        return _razorpay_pack(conn, event, open_tenant)
     payload = event.get("payload") or {}
     sub = (payload.get("subscription") or {}).get("entity") or {}
     notes = sub.get("notes") or {}
@@ -292,4 +360,5 @@ def summary(conn, account_id, cfg=None):
             "currency": acct["billing_currency"] if acct else None, "has_subscription": bool(acct and acct["billing_subscription"]),
             "expired": expired(acct) if acct and plan["id"] not in ("trial", "owner") else False,
             "grace_days": GRACE_DAYS, "configured": configured(),
-            "plans": [p for p in plans.public_list(cfg)]}
+            "plans": [p for p in plans.public_list(cfg)], "bulk_packs": plans.BULK_PACKS,
+            "bulk_per_month": plans.bulk_per_month(plan)}

@@ -328,3 +328,26 @@ def test_newsletters_domains_and_bulk_admin_stay_in_their_account(world, client,
     assert client.post("/api/v1/admin/accounts/2/bulk-credits", json={"amount": 999}, headers=h).status_code in (401, 403)
     assert client.post("/api/v1/admin/accounts/2/bulk-resume", json={}, headers=h).status_code in (401, 403)
     assert client.post("/api/v1/newsletter/campaigns/1/send", json={"confirm": True}, headers=h).status_code == 400
+
+
+def test_account_page_shows_only_its_own_account_and_packs(world, client, monkeypatch):  # noqa: F811
+    h = sign_in_as(client, 2)
+    b = client.get("/api/v1/billing").get_json()
+    assert b["account"]["business"] == "Customer" and b["account"]["you"]["email"] == "user2@customer2.example"
+    assert b["bulk"]["monthly"] == 1000 and [p["emails"] for p in b["bulk_packs"]] == [5000, 10000, 100000]
+    r = client.post("/api/v1/billing/bulk-pack", json={"pack": "bulk5k"}, headers=h)
+    assert r.status_code == 400 and "aren't open yet" in r.get_json()["message"]          # no Razorpay keys in tests
+
+
+def test_newsletter_lists_stay_in_their_account(world, client):  # noqa: F811
+    import io
+    from salesagent import newsletter
+    owner = webapp.conn()
+    newsletter.import_contacts(owner, "email\nsecret@ownerlist.example\n", "Owner's own website sign-ups")
+    h = sign_in_as(client, 2)
+    assert client.get("/api/v1/newsletter").get_json()["list"]["active"] == 0
+    r = client.post("/api/v1/newsletter/contacts", data={"file": (io.BytesIO(b"email\nbuyer@custlist.example\n"), "l.csv"),
+                    "consent": "Customer's checkout opt-in", "confirm": "yes"}, headers=h, content_type="multipart/form-data")
+    assert r.status_code == 200 and r.get_json()["added"] == 1
+    assert client.post("/api/v1/newsletter/contacts/clear", json={"confirm": True}, headers=h).status_code == 200
+    assert owner.execute("SELECT COUNT(*) FROM news_contacts").fetchone()[0] == 1          # the owner's list untouched

@@ -32,7 +32,8 @@ from .config import env
 log = logging.getLogger(__name__)
 
 AUDIENCES = {"clients": "Clients (deal won or paid)", "replied": "People who replied to you",
-             "inbound": "People who contacted you first (forms, ads, email)", "booked": "People who booked a call"}
+             "inbound": "People who contacted you first (forms, ads, email)", "booked": "People who booked a call",
+             "list": "Your uploaded list (people who agreed to hear from you)"}
 _AUD_SQL = {
     "clients": "(l.status='won' OR EXISTS (SELECT 1 FROM deals d WHERE d.lead_id=l.id AND d.status IN ('paid','won')))",
     "replied": "EXISTS (SELECT 1 FROM messages m WHERE m.lead_id=l.id AND m.kind='inbound')",
@@ -268,32 +269,95 @@ def check_domain(conn, client=None):
 def _audience_sql(groups):
     groups = [g for g in groups if g in _AUD_SQL]
     if not groups:
-        raise NewsError("Pick who gets it.")
+        return None
     return ("SELECT l.* FROM leads l JOIN campaigns c ON c.id=l.campaign_id WHERE c.account_id=? "
             "AND l.email IS NOT NULL AND l.email LIKE '%_@_%' AND COALESCE(l.origin,'')!='suspicious' "
             "AND l.status NOT IN ('unsubscribed','bounced') AND (" + " OR ".join(_AUD_SQL[g] for g in groups) + ") ORDER BY l.id")
 
 
 def audience(conn, groups):
-    """Leads that may get this newsletter, one per address."""
+    """Who may get this newsletter, one entry per address: {email, lead_id, contact_id, name, company}."""
     acct = _account(conn)
+    groups = [g for g in groups if g in AUDIENCES]
+    if not groups:
+        raise NewsError("Pick who gets it.")
     seen, out = set(), []
-    for lead in conn.execute(_audience_sql(groups), (acct,)).fetchall():
+    sql = _audience_sql(groups)
+    for lead in (conn.execute(sql, (acct,)).fetchall() if sql else []):
         e = lead["email"].strip().lower()
         if e in seen or db.is_suppressed(conn, e, acct):
             continue
         seen.add(e)
-        out.append(lead)
+        out.append({"email": e, "lead_id": lead["id"], "contact_id": None, "name": lead["contact_name"] or "", "company": lead["company"] or ""})
+    if "list" in groups:
+        for ct in conn.execute("SELECT * FROM news_contacts WHERE account_id=? AND status='active' ORDER BY id", (acct,)).fetchall():
+            e = ct["email"]
+            if e in seen or db.is_suppressed(conn, e, acct):
+                continue
+            seen.add(e)
+            out.append({"email": e, "lead_id": None, "contact_id": ct["id"], "name": ct["name"] or "", "company": ct["company"] or ""})
     return out
 
 
 def audience_counts(conn):
+    return {g: len(audience(conn, [g])) for g in AUDIENCES}
+
+
+# ---------------------------------------------------------------- the customer's own list (CSV)
+EMAIL_RE = r"^[a-z0-9._%+'-]{1,64}@[a-z0-9.-]{1,253}\.[a-z]{2,24}$"
+MAX_LIST_ROWS = 20000
+
+
+def import_contacts(conn, text, consent, source_file=""):
+    """Add people from the customer's CSV (email, name, company). consent = how they agreed, required."""
+    import csv
+    import io
+    import re
+    consent = (consent or "").strip()
+    if len(consent) < 10:
+        raise NewsError("Write how these people agreed to get your emails, e.g. 'signed up on our website form'.")
     acct = _account(conn)
-    out = {}
-    for g in AUDIENCES:
-        rows = conn.execute(_audience_sql([g]), (acct,)).fetchall()
-        out[g] = len({r["email"].strip().lower() for r in rows if not db.is_suppressed(conn, r["email"], acct)})
-    return out
+    reader = csv.DictReader(io.StringIO(text))
+    added = dup = bad = blocked = 0
+    for i, raw in enumerate(reader):
+        if i >= MAX_LIST_ROWS:
+            break
+        low = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items() if k}
+        email = next((low[k] for k in ("email", "e-mail", "email address", "mail") if low.get(k)), "").lower()
+        if not re.match(EMAIL_RE, email):
+            bad += 1
+            continue
+        if db.is_suppressed(conn, email, acct):
+            blocked += 1
+            continue
+        name = next((low[k] for k in ("name", "full name", "first name", "contact") if low.get(k)), "")[:80]
+        company = next((low[k] for k in ("company", "business", "organisation", "organization") if low.get(k)), "")[:120]
+        cur = conn.execute("INSERT OR IGNORE INTO news_contacts (account_id, email, name, company, consent, source_file, created_at) "
+                           "VALUES (?,?,?,?,?,?,?)", (acct, email, name, company, consent[:300], (source_file or "")[:120], _iso(_now())))
+        if cur.rowcount:
+            added += 1
+        else:
+            dup += 1
+    conn.commit()
+    return {"added": added, "duplicates": dup, "skipped": bad, "unsubscribed_or_bounced": blocked}
+
+
+def list_summary(conn):
+    acct = _account(conn)
+    rows = dict(conn.execute("SELECT status, COUNT(*) FROM news_contacts WHERE account_id=? GROUP BY status", (acct,)).fetchall())
+    return {k: rows.get(k, 0) for k in ("active", "unsubscribed", "bounced")}
+
+
+def clear_list(conn):
+    """Delete the uploaded list (unsubscribed people stay blocked through suppression)."""
+    conn.execute("DELETE FROM news_contacts WHERE account_id=? AND status='active'", (_account(conn),))
+    conn.commit()
+
+
+def unsubscribe_contact(conn, contact):
+    conn.execute("UPDATE news_contacts SET status='unsubscribed' WHERE id=?", (contact["id"],))
+    db.suppress(conn, contact["email"], "newsletter unsubscribe", contact["account_id"])
+    conn.commit()
 
 
 # ---------------------------------------------------------------- campaigns
@@ -327,8 +391,8 @@ def create(conn, cfg, subject, body, groups, from_name="", from_local="news", re
                        (_account(conn), subject, body, (from_name or "").strip()[:80], local, row["domain"], reply_to,
                         json.dumps(groups), len(people), _iso(_now())))
     cid = cur.lastrowid
-    conn.executemany("INSERT OR IGNORE INTO news_sends (campaign_id, lead_id, email) VALUES (?,?,?)",
-                     [(cid, p["id"], p["email"].strip().lower()) for p in people])
+    conn.executemany("INSERT OR IGNORE INTO news_sends (campaign_id, lead_id, contact_id, email) VALUES (?,?,?,?)",
+                     [(cid, p["lead_id"], p["contact_id"], p["email"]) for p in people])
     conn.commit()
     return cid
 
@@ -363,14 +427,15 @@ def _footer(cfg, unsubscribe_url):
     return f"\n\n--\n{addr}\nDon't want these emails? Unsubscribe: {unsubscribe_url}"
 
 
-def build(cfg, c, lead, to):
-    """The MIME message for one recipient (plain text + the same text as simple HTML)."""
-    unsub = optout.url(lead)
+def build(cfg, c, person, to):
+    """The MIME message for one recipient (plain text + the same text as simple HTML).
+    person = {name, company, unsubscribe}."""
+    unsub = person.get("unsubscribe")
     if not unsub:
         raise NewsError("No unsubscribe link (link domain or master key missing).")
     from_addr = f"{c['from_local']}@{c['domain']}"
-    first = ((lead["contact_name"] or "").split() or [""])[0][:40] if "contact_name" in lead.keys() else ""
-    body = c["body"].replace("{first_name}", first or "there").replace("{company}", lead["company"] or "") + _footer(cfg, unsub)
+    first = ((person.get("name") or "").split() or [""])[0][:40]
+    body = c["body"].replace("{first_name}", first or "there").replace("{company}", person.get("company") or "") + _footer(cfg, unsub)
     msg = EmailMessage()
     msg["From"] = formataddr((c["from_name"], from_addr)) if c["from_name"] else from_addr
     msg["To"] = to
@@ -422,6 +487,14 @@ def send_test(conn, cfg, campaign_id, to, client=None):
                                       tenant=row["tenant"])
 
 
+def _person(conn, q, acct):
+    if q["lead_id"]:
+        lead = conn.execute("SELECT * FROM leads WHERE id=?", (q["lead_id"],)).fetchone()
+        return lead and {"name": lead["contact_name"] or "", "company": lead["company"] or "", "unsubscribe": optout.url(lead)}
+    ct = conn.execute("SELECT * FROM news_contacts WHERE id=? AND status='active'", (q["contact_id"],)).fetchone() if q["contact_id"] else None
+    return ct and {"name": ct["name"] or "", "company": ct["company"] or "", "unsubscribe": optout.contact_url(ct, acct)}
+
+
 def tick(conn, cfg, client=None, now=None, notify_owner=None):
     """One `send` pass: send queued newsletter emails within the stage, the allowance and PER_PASS."""
     n = now or _now()
@@ -459,12 +532,12 @@ def tick(conn, cfg, client=None, now=None, notify_owner=None):
         queued = conn.execute("SELECT * FROM news_sends WHERE campaign_id=? AND status='queued' ORDER BY id LIMIT ?",
                               (c["id"], budget - sent)).fetchall()
         for q in queued:
-            lead = conn.execute("SELECT * FROM leads WHERE id=?", (q["lead_id"],)).fetchone()
-            if not lead or db.is_suppressed(conn, q["email"], acct):
+            person = _person(conn, q, acct)
+            if not person or db.is_suppressed(conn, q["email"], acct):
                 conn.execute("UPDATE news_sends SET status='skipped', error='unsubscribed or bounced' WHERE id=?", (q["id"],))
                 continue
             try:
-                from_addr, raw = build(cfg, c, lead, q["email"])
+                from_addr, raw = build(cfg, c, person, q["email"])
                 mid = c_ses.send_raw(raw, from_addr, q["email"], tenant=row["tenant"],
                                      tags={"adxl_account": acct, "adxl_send": q["id"]})
             except (ses.SesError, NewsError) as exc:
@@ -505,6 +578,7 @@ def record_event(conn, send_id, kind, permanent=True, now=None):
         if not permanent:
             return True
         conn.execute("UPDATE news_sends SET status='bounced', event_at=? WHERE id=?", (n, row["id"]))
+        conn.execute("UPDATE news_contacts SET status='bounced' WHERE email=? AND status='active'", (row["email"],))
         db.suppress(conn, row["email"], "bulk bounce", row["account_id"])
         try:
             from . import master
@@ -513,6 +587,7 @@ def record_event(conn, send_id, kind, permanent=True, now=None):
             log.warning("master bounce not recorded: %s", exc)
     elif kind == "complained":
         conn.execute("UPDATE news_sends SET status='complained', event_at=? WHERE id=?", (n, row["id"]))
+        conn.execute("UPDATE news_contacts SET status='unsubscribed' WHERE email=?", (row["email"],))
         db.suppress(conn, row["email"], "bulk spam complaint", row["account_id"])
         try:
             from . import master
@@ -540,5 +615,5 @@ def overview(conn, cfg):
     return {"ready": ses.configured(), "domain": _domain_out(domain(conn)), "allowance": allowance(conn, cfg),
             "stage": s["stage"], "stage_text": stage_text, "paused_reason": s.get("paused_reason"),
             "stage_left": _stage_cap(conn, s), "audiences": [{"id": k, "label": v} for k, v in AUDIENCES.items()],
-            "audience_counts": audience_counts(conn), "campaigns": out,
+            "audience_counts": audience_counts(conn), "campaigns": out, "list": list_summary(conn),
             "link_domain": bool(env("PUBLIC_BASE_URL")), "postal_address": bool((cfg.get("offer") or {}).get("postal_address"))}

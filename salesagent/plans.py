@@ -22,16 +22,16 @@ PLANS = [
      "limits": {"business_profiles": 1, "campaigns": 1, "mailboxes": 1, "contacted_per_month": 500}, "seats": 1, "bulk_per_month": 1000,
      "features": ["500 new leads contacted a month", "1 campaign, 1 sending mailbox",
                   "AI builds your playbook from your website", "Leads checked, emails written and checked by AI",
-                  "Replies sorted, booking link sent", "Proposals with your prices"]},
+                  "Replies sorted, booking link sent", "Proposals with your prices", "1,000 newsletter emails a month"]},
     {"id": "growth", "name": "Growth", "price_usd": 149, "price_inr": 5999, "for": "A small team that wants a steady pipeline", "featured": True,
      "limits": {"business_profiles": 1, "campaigns": 3, "mailboxes": 3, "contacted_per_month": 1500}, "seats": 3, "bulk_per_month": 3000,
      "features": ["1,500 new leads contacted a month", "3 campaigns, 3 sending mailboxes", "3 team members",
                   "Learns from your customer list", "Gets better from your replies (A/B tests)",
-                  "Payment links and subscriptions (Stripe, Razorpay)", "Everything in Starter"]},
+                  "Payment links and subscriptions (Stripe, Razorpay)", "3,000 newsletter emails a month", "Everything in Starter"]},
     {"id": "agency", "name": "Agency", "price_usd": 399, "price_inr": 16999, "for": "Agencies finding clients for several businesses",
      "limits": {"business_profiles": 10, "campaigns": 20, "mailboxes": 10, "contacted_per_month": 5000}, "seats": 10, "bulk_per_month": 10000,
      "features": ["5,000 new leads contacted a month", "Up to 10 businesses (one per client), 20 campaigns",
-                  "10 sending mailboxes", "10 team members", "Reports under your own name", "Everything in Growth"]},
+                  "10 sending mailboxes", "10 team members", "Reports under your own name", "10,000 newsletter emails a month", "Everything in Growth"]},
 ]
 # Free trial: shows the product without AI costs or abuse risk. Only leads the master database already has (no
 # new searches), never the owner's leads or companies another account is talking to. The first 30 cold emails are
