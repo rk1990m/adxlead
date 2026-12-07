@@ -38,7 +38,7 @@ _fails = defaultdict(deque)
 
 PUBLIC_ENDPOINTS = {"login", "audit_page", "proposal_page", "static", "unsubscribe_page", "payment_webhook", "saas_webhook",
                     "ses_webhook",
-                    "booking_page", "inbound_capture", "inbound_google"}
+                    "booking_page", "inbound_capture", "inbound_google", "subscribe_capture", "subscribe_confirm"}
 BOARD = ["in_sequence", "replied", "interested", "meeting_booked", "proposal_sent", "won", "nurture"]
 
 _conn = None
@@ -168,7 +168,7 @@ def cfg():
 # Website and app on separate hosts: adxlead.com = the public website, app.adxlead.com = the app. Turned on by the
 # owner's app address (APP_URL, else Settings > Website "Dashboard address") pointing at an "app." host; until then
 # everything stays on one host. Read from the process environment (the owner's), never a customer's settings.
-BOTH_HOSTS = ("/api/v1/public/", "/api/v1/auth/me", "/audit/", "/proposal/", "/pay/", "/u/", "/book/", "/in/", "/cal/",
+BOTH_HOSTS = ("/api/v1/public/", "/api/v1/auth/me", "/audit/", "/proposal/", "/pay/", "/u/", "/book/", "/in/", "/s/", "/cal/",
               "/webhooks/", "/static/", "/privacy", "/_next/", "/favicon", "/icon", "/apple-icon", "/og.png",
               "/robots.txt", "/sitemap", "/llms.txt", "/maps/", "/health")
 
@@ -666,7 +666,9 @@ def _token_account(token, kind):
     owner_sql = {"audit": "SELECT 1 FROM leads WHERE audit_token=?", "proposal": "SELECT 1 FROM deals WHERE token=?",
                  "booking": "SELECT 1 FROM bookings WHERE token=?",
                  "calendar": "SELECT 1 FROM calendar_settings WHERE feed_hash=?",
-                 "inbound": "SELECT 1 FROM inbound_sources WHERE token=?"}[kind]
+                 "inbound": "SELECT 1 FROM inbound_sources WHERE token=?",
+                 "subscribe": "SELECT 1 FROM settings WHERE key='news_subscribe' AND json_valid(value) "
+                              "AND json_extract(value, '$.token')=?"}[kind]
     if pc.execute(owner_sql, (token,)).fetchone():
         return 1
     row = pc.execute("SELECT account_id FROM public_tokens WHERE token=? AND kind=?", (token, kind)).fetchone()
@@ -911,6 +913,54 @@ def inbound_google(token):
         return jsonify(ok=False, error="key"), 403
     out = run_bg_safe(lambda: inbound.receive(c, cfg(), src["campaign_id"], None, channel="google", lead_shape=shape))
     return jsonify(ok=out.get("result") not in ("error",)), 200
+
+
+@app.route("/s/<token>", methods=["POST", "OPTIONS"])
+@as_link_account("subscribe")
+def subscribe_capture(token):
+    """Newsletter sign-up link (AdxLead Bulk): a form on the customer's site, or Zapier / Make / n8n with JSON.
+    The person gets a confirmation email; only the click in it puts them on the list (subscribe.py)."""
+    from .. import subscribe
+    from urllib.parse import urlparse
+    if request.method == "OPTIONS":
+        return _cors(app.response_class(status=204))
+    c = conn()
+    if not subscribe.token_ok(c, token):
+        abort(404)
+    is_json = request.is_json
+    data = (request.get_json(silent=True) or {}) if is_json else request.form.to_dict()
+    if not subscribe.allowed(c, request.remote_addr or ""):
+        return _cors(jsonify(ok=False, error="Too many sign-ups, try again later.")), 429
+    result = run_bg_safe(lambda: {"result": subscribe.receive(c, data if isinstance(data, dict) else {}, ip=request.remote_addr)})["result"]
+    ok = result not in ("invalid", "error")
+    if is_json:
+        return _cors(jsonify(ok=ok, error=None if ok else "A valid email address is needed.")), 200 if ok else 400
+    s = subscribe.settings(c)
+    back = str((data or {}).get("redirect") or s.get("thanks_url") or "")
+    site = (cfg().get("offer") or {}).get("website") or ""
+    host = lambda u: (urlparse(u if "://" in u else "https://" + u).hostname or "").removeprefix("www.")
+    if ok and back.startswith("https://") and site and host(back) == host(site):
+        return redirect(back, code=303)
+    return render_template("inbound_thanks.html", title="Check your inbox" if ok else "Something is missing",
+                           message="We've sent you an email. Click the link in it to confirm your subscription." if ok else
+                           "Please go back and enter a valid email address."), 200 if ok else 400
+
+
+@app.route("/s/<token>/confirm/<code>", methods=["GET", "POST"])
+@as_link_account("subscribe")
+def subscribe_confirm(token, code):
+    """The link in the confirmation email. GET shows a button (mail scanners open links); POST confirms."""
+    from .. import subscribe
+    c = conn()
+    sender = cfg()["offer"].get("company") or "us"
+    contact = subscribe.pending_by_code(c, code) if subscribe.token_ok(c, token) else None
+    if contact is None:
+        return render_template("subscribe_confirm.html", state="invalid", sender=sender), 404
+    if request.method == "POST":
+        ok = subscribe.confirm(c, contact)
+        return render_template("subscribe_confirm.html", state="done" if ok else "invalid", sender=sender), 200 if ok else 404
+    return render_template("subscribe_confirm.html", state="done" if contact["status"] == "active" else "ask", sender=sender,
+                           action=url_for("subscribe_confirm", token=token, code=code))
 
 
 def _cors(resp):

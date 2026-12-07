@@ -145,6 +145,12 @@ them first and people who booked a call.
 - Own list on the Bulk email page: CSV with email (needed), name, company, up to 20,000 rows, plus how these people
   agreed (required) and a tick that everyone agreed. Bought, rented or copied lists are not allowed (acceptable use).
   Each person gets their own unsubscribe link; unsubscribed and bounced people are never added again.
+- Website sign-ups: Bulk email page, "Your subscribers", "Make my sign-up link" (needs the customer's link domain).
+  They paste the ready form on their site, or send email + name to the link from a form plugin, Zapier, Make or n8n.
+  Each person gets a confirm email from the customer's domain and joins only after clicking it (not counted in the
+  monthly emails). Ad and website form leads join the subscribers at once when they answered yes to a question like
+  "Send me updates and offers by email"; leads without that tick are only in "Everyone who contacted you first",
+  which is unticked by default because those people report newsletters as spam more often.
 - Mailchimp or Brevo instead: Settings, Bulk email. AdxLead adds people who replied or paid to the customer's own
   list there. Guide: https://adxlead.com/help/mailchimp-brevo
 - First campaign walkthrough: https://adxlead.com/help/first-campaign

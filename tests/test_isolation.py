@@ -351,3 +351,28 @@ def test_newsletter_lists_stay_in_their_account(world, client):  # noqa: F811
     assert r.status_code == 200 and r.get_json()["added"] == 1
     assert client.post("/api/v1/newsletter/contacts/clear", json={"confirm": True}, headers=h).status_code == 200
     assert owner.execute("SELECT COUNT(*) FROM news_contacts").fetchone()[0] == 1          # the owner's list untouched
+
+
+def test_newsletter_signup_link_stays_in_its_account(world, client, monkeypatch):  # noqa: F811
+    from salesagent import subscribe
+    subscribe._ip_hits.clear()
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://link.owner.example")
+    owner, tc = webapp.conn(), world["tc"]
+    otoken = subscribe.link(owner)["token"]
+    ttoken = subscribe.link(tc)["token"]
+    pc = webapp.platform_conn()
+    assert pc.execute("SELECT account_id FROM public_tokens WHERE token=? AND kind='subscribe'", (ttoken,)).fetchone()[0] == 2
+    client.post("/api/v1/auth/logout")
+    assert client.post(f"/s/{ttoken}", json={"email": "fan@reader.example"}).status_code == 200
+    assert tc.execute("SELECT status FROM news_contacts WHERE email='fan@reader.example'").fetchone()[0] == "pending"
+    assert not owner.execute("SELECT 1 FROM news_contacts WHERE email='fan@reader.example'").fetchone()
+    h = sign_in_as(client, 2)
+    r = client.get("/api/v1/newsletter").get_json()["subscribe"]
+    assert r["url"] is None and r["pending"] == 1                       # never the owner's link domain
+    assert otoken not in json.dumps(client.get("/api/v1/newsletter").get_json())
+    ss.set_env_value(tc, "PUBLIC_BASE_URL", "https://link.customer.example")
+    tc.commit()
+    url = client.post("/api/v1/newsletter/subscribe-link", json={}, headers=h).get_json()["subscribe"]["url"]
+    assert url == f"https://link.customer.example/s/{ttoken}"
+    new = client.post("/api/v1/newsletter/subscribe-link/renew", json={"confirm": True}, headers=h).get_json()["subscribe"]["url"]
+    assert subscribe.link(owner)["token"] == otoken and ttoken not in new  # the owner's link is untouched

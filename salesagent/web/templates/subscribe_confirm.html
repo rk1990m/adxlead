@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% include "_public_head.html" %}
+<title>Confirm your subscription</title>
+<style>
+  .box { max-width:520px; margin:12vh auto 0; }
+  button { font:inherit; font-weight:600; background:var(--ink); color:#fff; border:0; border-radius:10px; padding:12px 20px; cursor:pointer; }
+  button:focus-visible { outline:3px solid var(--acc); outline-offset:2px; }
+</style>
+</head>
+<body>
+<div class="wrap"><div class="box card">
+{% if state == 'invalid' %}
+  <h1>This link doesn't work</h1>
+  <p class="lede">It may be old or incomplete. Sign up again on the website and use the newest email.</p>
+{% elif state == 'done' %}
+  <h1>You're subscribed</h1>
+  <p class="lede">You'll get emails from {{ sender }}. Every email has an unsubscribe link if you change your mind.</p>
+{% else %}
+  <h1>Get emails from {{ sender }}?</h1>
+  <p class="lede">Confirm that this is your address and that you want to hear from {{ sender }}.</p>
+  <form method="post" action="{{ action }}"><button type="submit">Confirm subscription</button></form>
+{% endif %}
+</div>
+<p style="text-align:center;font-size:13px;color:var(--mut)"><a href="/privacy" style="color:inherit">Privacy and deleting your data</a></p></div>
+</body>
+</html>

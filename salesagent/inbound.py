@@ -510,10 +510,20 @@ def receive(conn, cfg, campaign_id, data, channel="form", message_id=None, subje
         _score(conn, lead, cfg, body)
     elif lead["status"] in ("new", "audited", "ready", "disqualified"):
         db.set_status(conn, lead["id"], "replied", f"contacted you ({label})")
+    _newsletter_tick(conn, lead, f, label)
     _answer(conn, cfg, lead["id"], campaign_id, msg, f, origin, now, sender)
     _log(conn, campaign_id, channel, f, result, lead["id"], iphash)
     master.email_event(conn, f["email"], "replied")      # a person wrote: the address works
     return {"result": result, "lead_id": lead["id"]}
+
+
+def _newsletter_tick(conn, lead, f, label):
+    """Ticked 'email me' on the form: on the customer's newsletter list too (subscribe.py). Never breaks the lead."""
+    try:
+        from . import subscribe
+        subscribe.from_inbound(conn, db.get_lead(conn, lead["id"]), f, label)
+    except Exception as exc:
+        log.warning("newsletter tick not saved: %s", exc)
 
 
 def _answer(conn, cfg, lead_id, campaign_id, msg, f, origin, now, sender=None):
@@ -617,8 +627,14 @@ def release(conn, cfg, lead_id, now=None, sender=None):
     conn.execute("UPDATE messages SET note=NULL WHERE id=?", (last["id"],))
     conn.execute("DELETE FROM messages WHERE id=?", (last["id"],))        # handle_reply stores it again
     conn.commit()
+    try:
+        answers = json.loads(lead["form_answers"] or "{}")
+    except ValueError:
+        answers = {}
     f = {"email": lead["email"], "name": lead["contact_name"] or "", "message": last["body"] or "", "phone": lead["phone"] or "",
-         "answers": {}, "ad_name": lead["ad_name"] or "", "source": lead["inbound_source"] or "website", "origin": origin}
+         "answers": answers if isinstance(answers, dict) else {}, "ad_name": lead["ad_name"] or "",
+         "source": lead["inbound_source"] or "website", "origin": origin}
+    _newsletter_tick(conn, lead, f, SOURCES.get(f["source"], "website form"))
     msg = {"from": lead["email"], "subject": last["subject"] or "Your enquiry", "body": last["body"] or "",
            "message_id": last["message_id"], "in_reply_to": None, "attachments": [], "risky_links": []}
     _answer(conn, cfg, lead_id, lead["campaign_id"], msg, f, origin, now or datetime.now(timezone.utc), sender)

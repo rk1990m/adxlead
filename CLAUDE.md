@@ -181,7 +181,15 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   must equal SES_SNS_TOPIC_ARN, signature verified with the cert from https://sns.<region>.amazonaws.com/*.pem, each
   MessageId once (platform `news_events`); permanent bounce / complaint -> suppressed for the account + master invalid /
   spam. Routes `/newsletter`, `/newsletter/domain[/check]`, `/newsletter/campaigns`, `.../<id>/test|send {confirm}|stop`,
-  admin `/admin/ses`. Own list: `news_contacts` (CSV via vault purpose `newsletter_csv`, `POST /newsletter/contacts`
+  admin `/admin/ses`. Subscribers (`subscribe.py`): website sign-up link per account `POST /s/<token>` (settings
+  `news_subscribe` {token, wording, thanks_url}; public_tokens kind subscribe; form or JSON, honeypot `website_url`, `_t` >= 2 s,
+  20/IP/hour, 300/day; on link domains `/s/` in nginx-links + Caddy) -> `news_contacts` status pending -> `send` cron
+  `subscribe.send_confirmations` emails a confirm link from the verified domain (tag adxl_confirm, not counted in the allowance,
+  none while paused) -> `GET|POST /s/<token>/confirm/<code>` (GET = button, POST confirms, 7 days) -> active; a newsletter
+  opt-out is lifted only by that click. Ad / website form answers saying yes to an "email me / updates / newsletter" question
+  (`subscribe.consent_question`) put the lead on the list at once (source ad/form, `inbound._newsletter_tick`); leads without
+  it stay only in audience "inbound", unticked in the app with a warning. Routes `/newsletter/subscribe-link[/renew {confirm}]`.
+  Tests `tests/test_subscribe.py`. Own list: `news_contacts` (CSV via vault purpose `newsletter_csv`, `POST /newsletter/contacts`
   multipart file + `consent` text (>= 10 chars) + `confirm=yes`, 20,000 rows; `/newsletter/contacts/clear {confirm}`),
   audience group `list`, sends carry `news_sends.contact_id`; unsubscribe token `c<acct>-<contact>.<sig>`
   (`optout.contact_token/parse_contact`) on the same `/u/` route -> `newsletter.unsubscribe_contact` (suppressed).

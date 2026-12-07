@@ -99,6 +99,11 @@ def fast_inbound(conn, cfg):
 def newsletter_pass(conn, cfg):
     """AdxLead Bulk: queued newsletter emails through Amazon SES (never breaks the rest of `send`)."""
     try:
+        from . import subscribe
+        subscribe.send_confirmations(conn, cfg)     # website sign-ups: the confirm-your-email message
+    except Exception as exc:
+        log.warning("Newsletter confirmations failed: %s", exc)
+    try:
         from . import newsletter
         return newsletter.tick(conn, cfg)
     except Exception as exc:

@@ -2749,6 +2749,33 @@ def newsletter_contacts_upload():
     return jsonify(**out, list=newsletter.list_summary(conn()))
 
 
+@bp.post("/newsletter/subscribe-link")
+@api_login_required
+def newsletter_subscribe_link():
+    """Make the website sign-up link (first call) and save what the form says and where people go afterwards."""
+    from .. import subscribe
+    if plans.rules(conn(), db.account_id_of(conn()), cfg()).get("bulk") is False:
+        return _news_error(newsletter.NewsError("Bulk email isn't part of the trial."))
+    b = body()
+    try:
+        subscribe.save_options(conn(), cfg(), wording=b.get("wording"), thanks_url=b.get("thanks_url"))
+    except subscribe.SubscribeError as exc:
+        return _news_error(exc)
+    return jsonify(subscribe=subscribe.overview(conn()))
+
+
+@bp.post("/newsletter/subscribe-link/renew")
+@api_login_required
+def newsletter_subscribe_renew():
+    from .. import subscribe
+    if body().get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm to make a new link."), 400
+    if not subscribe.settings(conn()).get("token"):
+        return _news_error(newsletter.NewsError("Make the link first."))
+    subscribe.renew(conn())
+    return jsonify(subscribe=subscribe.overview(conn()))
+
+
 @bp.post("/newsletter/contacts/clear")
 @api_login_required
 def newsletter_contacts_clear():

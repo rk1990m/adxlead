@@ -318,7 +318,7 @@ def test_uploaded_list_needs_consent_and_gets_its_own_unsubscribe(a):
     r = a.c.post("/api/v1/newsletter/contacts", data={"file": (io.BytesIO(csv), "list.csv"), "consent": "Signed up on our site",
                                                       "confirm": "yes"}, headers=a.h(), content_type="multipart/form-data")
     assert r.get_json() == {"added": 1, "duplicates": 1, "skipped": 1, "unsubscribed_or_bounced": 1,
-                            "list": {"active": 1, "unsubscribed": 0, "bounced": 0}}
+                            "list": {"active": 1, "pending": 0, "unsubscribed": 0, "bounced": 0}}
     _domain(c, fake)
     cid = newsletter.create(c, _cfg(), "Hi", "Hello {first_name} at {company}", ["list"])
     newsletter.start(c, _cfg(), cid)

@@ -5,6 +5,9 @@ Who may get one (`AUDIENCES`), never anyone else:
 - replied: leads who wrote back (an inbound message)
 - inbound: people who contacted the customer first (origin verified / received; never suspicious or uploaded)
 - booked: people who booked a call
+- list: the customer's subscribers - website sign-ups confirmed by email, people who ticked "email me" on an ad or
+  website form, and uploaded lists (news_contacts, subscribe.py). Ad / form leads WITHOUT that tick are only in
+  "inbound", which the app leaves unticked and warns about (a form is consent to be contacted, not to a newsletter).
 Leads we only found and cold-emailed never qualify. Unsubscribed, bounced (master invalid), erased and suspicious
 addresses are always left out (`db.is_suppressed`).
 
@@ -26,14 +29,15 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 
-from . import db, optout, plans, ses
+from . import db, optout, plans, ses, subscribe
 from .config import env
 
 log = logging.getLogger(__name__)
 
 AUDIENCES = {"clients": "Clients (deal won or paid)", "replied": "People who replied to you",
-             "inbound": "People who contacted you first (forms, ads, email)", "booked": "People who booked a call",
-             "list": "Your uploaded list (people who agreed to hear from you)"}
+             "inbound": "Everyone who contacted you first, also without ticking 'email me' (more spam reports)",
+             "booked": "People who booked a call",
+             "list": "Your subscribers (website sign-ups, 'email me' ticks on ad and website forms, uploaded lists)"}
 _AUD_SQL = {
     "clients": "(l.status='won' OR EXISTS (SELECT 1 FROM deals d WHERE d.lead_id=l.id AND d.status IN ('paid','won')))",
     "replied": "EXISTS (SELECT 1 FROM messages m WHERE m.lead_id=l.id AND m.kind='inbound')",
@@ -332,8 +336,8 @@ def import_contacts(conn, text, consent, source_file=""):
             continue
         name = next((low[k] for k in ("name", "full name", "first name", "contact") if low.get(k)), "")[:80]
         company = next((low[k] for k in ("company", "business", "organisation", "organization") if low.get(k)), "")[:120]
-        cur = conn.execute("INSERT OR IGNORE INTO news_contacts (account_id, email, name, company, consent, source_file, created_at) "
-                           "VALUES (?,?,?,?,?,?,?)", (acct, email, name, company, consent[:300], (source_file or "")[:120], _iso(_now())))
+        cur = conn.execute("INSERT OR IGNORE INTO news_contacts (account_id, email, name, company, consent, source_file, source, created_at) "
+                           "VALUES (?,?,?,?,?,?,'csv',?)", (acct, email, name, company, consent[:300], (source_file or "")[:120], _iso(_now())))
         if cur.rowcount:
             added += 1
         else:
@@ -345,12 +349,12 @@ def import_contacts(conn, text, consent, source_file=""):
 def list_summary(conn):
     acct = _account(conn)
     rows = dict(conn.execute("SELECT status, COUNT(*) FROM news_contacts WHERE account_id=? GROUP BY status", (acct,)).fetchall())
-    return {k: rows.get(k, 0) for k in ("active", "unsubscribed", "bounced")}
+    return {k: rows.get(k, 0) for k in ("active", "pending", "unsubscribed", "bounced")}
 
 
 def clear_list(conn):
-    """Delete the uploaded list (unsubscribed people stay blocked through suppression)."""
-    conn.execute("DELETE FROM news_contacts WHERE account_id=? AND status='active'", (_account(conn),))
+    """Delete the uploaded (CSV) list; website sign-ups and form ticks stay. Unsubscribed people stay blocked."""
+    conn.execute("DELETE FROM news_contacts WHERE account_id=? AND status='active' AND COALESCE(source,'csv')='csv'", (_account(conn),))
     conn.commit()
 
 
@@ -616,4 +620,5 @@ def overview(conn, cfg):
             "stage": s["stage"], "stage_text": stage_text, "paused_reason": s.get("paused_reason"),
             "stage_left": _stage_cap(conn, s), "audiences": [{"id": k, "label": v} for k, v in AUDIENCES.items()],
             "audience_counts": audience_counts(conn), "campaigns": out, "list": list_summary(conn),
-            "link_domain": bool(env("PUBLIC_BASE_URL")), "postal_address": bool((cfg.get("offer") or {}).get("postal_address"))}
+            "link_domain": bool(env("PUBLIC_BASE_URL")), "postal_address": bool((cfg.get("offer") or {}).get("postal_address")),
+            "subscribe": subscribe.overview(conn)}

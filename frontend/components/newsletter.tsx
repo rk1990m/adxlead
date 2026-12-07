@@ -17,8 +17,11 @@ type Overview = {
   ready: boolean; domain: Domain | null; stage: string; stage_text: string; paused_reason: string | null; stage_left: number | null;
   allowance: { monthly: number | null; used: number; monthly_left: number | null; credits: number; left: number | null };
   audiences: { id: string; label: string }[]; audience_counts: Record<string, number>; campaigns: NewsCampaign[];
-  link_domain: boolean; postal_address: boolean; list: { active: number; unsubscribed: number; bounced: number };
+  link_domain: boolean; postal_address: boolean; list: { active: number; pending: number; unsubscribed: number; bounced: number };
+  subscribe: Subscribe;
 };
+type Subscribe = { url: string | null; has_link: boolean; wording: string; thanks_url: string; pending: number;
+  by_source: Record<"website" | "ad" | "form" | "csv", number> };
 
 const STATUS: Record<string, string> = { draft: "Draft", sending: "Sending", waiting: "Waiting", sent: "Sent", stopped: "Stopped" };
 const fmt = (n: number) => n.toLocaleString("en-IN");
@@ -162,9 +165,16 @@ function ListStep({ o, onChange, inv }: { o: Overview; onChange: (o: Overview) =
     onSuccess: (r) => { onChange({ ...o, list: r.list }); inv(); toast.success("List deleted."); }, onError: toast.error,
   });
   return (
-    <StepCard n={2} title="Your own list (optional)" done={o.list.active > 0}
-      help="Add people who agreed to hear from you outside AdxLead, such as newsletter sign-ups on your website. Never bought, rented or copied lists: those bounce and get reported, and sending stops for your account.">
-      <p className="mb-3 text-[13px]">{fmt(o.list.active)} people on your list{o.list.unsubscribed ? `, ${fmt(o.list.unsubscribed)} unsubscribed` : ""}{o.list.bounced ? `, ${fmt(o.list.bounced)} bounced` : ""}.</p>
+    <StepCard n={2} title="Your subscribers" done={o.list.active > 0}
+      help="People who said yes to your emails: sign-ups on your website, people who ticked 'email me' on an ad or website form, and lists you upload. Never bought, rented or copied lists: those bounce and get reported, and sending stops for your account.">
+      <p className="mb-1 text-[13px]">{fmt(o.list.active)} subscribers{o.list.pending ? `, ${fmt(o.list.pending)} waiting to confirm their email` : ""}{o.list.unsubscribed ? `, ${fmt(o.list.unsubscribed)} unsubscribed` : ""}{o.list.bounced ? `, ${fmt(o.list.bounced)} bounced` : ""}.</p>
+      {o.list.active > 0 && <p className="mb-3 text-[12.5px] text-muted">
+        {[["website", "from your website"], ["ad", "from ad forms"], ["form", "from your other forms"], ["csv", "uploaded"]]
+          .filter(([k]) => o.subscribe.by_source[k as keyof Subscribe["by_source"]] > 0)
+          .map(([k, label]) => `${fmt(o.subscribe.by_source[k as keyof Subscribe["by_source"]])} ${label}`).join(", ")}</p>}
+      <SignupForm o={o} onChange={onChange} />
+      <AdTick />
+      <h4 className="mb-2 mt-5 text-[13px] font-semibold">Upload a list</h4>
       <form className="grid max-w-2xl gap-3" onSubmit={(e) => { e.preventDefault(); up.mutate(); }}>
         <Field label="CSV file" htmlFor="nl-csv" hint="Columns: email (needed), name, company. Up to 20,000 rows, 5 MB.">
           <Input id="nl-csv" type="file" accept=".csv,text/csv" onChange={(e) => setFile(e.target.files?.[0] || null)} />
@@ -177,11 +187,86 @@ function ListStep({ o, onChange, inv }: { o: Overview; onChange: (o: Overview) =
         <div className="flex flex-wrap gap-2">
           <Button type="submit" variant="primary" loading={up.isPending} disabled={!file || consent.trim().length < 10 || !agreed}>Upload list</Button>
           {o.list.active > 0 && <Button type="button" variant="ghost" className="text-danger" loading={clear.isPending} onClick={async () => {
-            if (await confirm({ title: "Delete your uploaded list?", body: "People who unsubscribed stay blocked. Clients and people who replied aren't affected.", confirm: "Delete list", danger: true })) clear.mutate();
-          }}>Delete list</Button>}
+            if (await confirm({ title: "Delete your uploaded list?", body: "People who unsubscribed stay blocked. Website sign-ups, form ticks, clients and people who replied aren't affected.", confirm: "Delete uploaded list", danger: true })) clear.mutate();
+          }}>Delete uploaded list</Button>}
         </div>
       </form>
     </StepCard>
+  );
+}
+
+function SignupForm({ o, onChange }: { o: Overview; onChange: (o: Overview) => void }) {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const sub = o.subscribe;
+  const [wording, setWording] = useState(sub.wording);
+  const [thanks, setThanks] = useState(sub.thanks_url);
+  const save = useMutation({
+    mutationFn: (b: { wording?: string; thanks_url?: string }) => api.post<{ subscribe: Subscribe }>("/newsletter/subscribe-link", b),
+    onSuccess: (r, b) => { onChange({ ...o, subscribe: r.subscribe }); toast.success(Object.keys(b).length ? "Saved." : "Your sign-up link is ready."); },
+    onError: toast.error,
+  });
+  const renew = useMutation({
+    mutationFn: () => api.post<{ subscribe: Subscribe }>("/newsletter/subscribe-link/renew", { confirm: true }),
+    onSuccess: (r) => { onChange({ ...o, subscribe: r.subscribe }); toast.success("New link ready. Update it on your site."); }, onError: toast.error,
+  });
+  const copy = (t: string) => navigator.clipboard?.writeText(t).then(() => toast.success("Copied"), () => toast.error("Couldn't copy"));
+  const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const snippet = sub.url ? `<form action="${sub.url}" method="post" data-adxlead-subscribe>
+  <input name="name" placeholder="Your name">
+  <input name="email" type="email" placeholder="Email" required>
+  <input name="website_url" style="display:none" tabindex="-1" autocomplete="off">
+  <p>${esc(sub.wording)}</p>
+  <button>Subscribe</button>
+</form>
+<script>
+/* Adds the page and the time on the page (stops bots). */
+document.querySelectorAll("form[data-adxlead-subscribe]").forEach(function (f) {
+  var t0 = Date.now();
+  function add(n, v) { var i = document.createElement("input"); i.type = "hidden"; i.name = n; i.value = v; f.appendChild(i); }
+  add("_page", location.href.split("?")[0]);
+  f.addEventListener("submit", function () { add("_t", String(Math.round((Date.now() - t0) / 1000))); });
+});
+</script>` : "";
+  return (
+    <div className="mb-2 rounded-lg border border-line p-3 text-[13px]">
+      <h4 className="font-semibold">Sign-up form on your website</h4>
+      <p className="mt-1 max-w-[72ch] text-muted">People who sign up get an email from your domain and join your list only after they click the link in it. Fake and mistyped addresses never get in, which keeps bounces low.</p>
+      {!o.link_domain ? <p className="mt-2 text-amber">Set your own link domain first (Settings, Integrations, Website). The sign-up link always uses your domain.</p>
+        : !sub.has_link ? <Button className="mt-2" size="sm" variant="primary" loading={save.isPending} onClick={() => save.mutate({})}>Make my sign-up link</Button>
+        : sub.url && (<div className="mt-2 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="break-all rounded bg-sunken px-2 py-1 text-[12.5px]">{sub.url}</code>
+            <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => copy(sub.url!)}>Copy link</Button>
+            <Button size="sm" variant="ghost" loading={renew.isPending} onClick={async () => {
+              if (await confirm({ title: "Make a new link?", body: "The old link stops working at once, and so do confirmation emails not clicked yet. Forms using it will need the new one.", confirm: "New link" })) renew.mutate();
+            }}>New link</Button>
+          </div>
+          <p className="max-w-[72ch] text-muted">Website builders, WordPress form plugins, Zapier, Make and n8n can send to this link too: a field named email (needed) and name, as a form post or JSON.</p>
+          <form className="grid max-w-2xl gap-3" onSubmit={(e) => { e.preventDefault(); save.mutate({ wording, thanks_url: thanks }); }}>
+            <Field label="What people sign up for" htmlFor="nl-wording" hint="Shown on the form and kept with each subscriber as proof of what they agreed to">
+              <Input id="nl-wording" value={wording} maxLength={300} onChange={(e) => setWording(e.target.value)} />
+            </Field>
+            <Field label="Page after signing up (optional)" htmlFor="nl-thanks" hint="A page on your own website, starting with https://. Empty: a short 'check your inbox' page.">
+              <Input id="nl-thanks" value={thanks} placeholder="https://" onChange={(e) => setThanks(e.target.value)} />
+            </Field>
+            <div><Button type="submit" size="sm" loading={save.isPending} disabled={wording.trim().length < 10}>Save</Button></div>
+          </form>
+          <details><summary className="cursor-pointer text-pine">Copy a ready form</summary>
+            <pre className="mt-2 overflow-x-auto rounded bg-sunken p-3 text-[12px]">{snippet}</pre>
+            <Button className="mt-2" size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => copy(snippet)}>Copy form</Button>
+          </details>
+        </div>)}
+    </div>
+  );
+}
+
+function AdTick() {
+  return (
+    <div className="mb-2 rounded-lg border border-line p-3 text-[13px]">
+      <h4 className="font-semibold">Ad and website forms</h4>
+      <p className="mt-1 max-w-[72ch] text-muted">Leads from Google, Facebook and Instagram ad forms and your contact form arrive under Inbound leads. Add a yes / no question to the form such as &quot;Send me updates and offers by email&quot;. Everyone who answers yes joins your subscribers here at once. The others are only contacted about what they asked for.</p>
+    </div>
   );
 }
 
@@ -192,7 +277,7 @@ function Compose({ o, onCreated }: { o: Overview; onCreated: (o: Overview) => vo
   const [fromName, setFromName] = useState("");
   const [local, setLocal] = useState("news");
   const [replyTo, setReplyTo] = useState("");
-  const [aud, setAud] = useState<string[]>(["clients", "replied"]);
+  const [aud, setAud] = useState<string[]>(["clients", "replied", "list"]);
   const total = aud.reduce((n, a) => n + (o.audience_counts[a] || 0), 0);
   const create = useMutation({
     mutationFn: () => api.post<{ id: number; overview: Overview }>("/newsletter/campaigns",
@@ -214,6 +299,7 @@ function Compose({ o, onCreated }: { o: Overview; onCreated: (o: Overview) => vo
             ))}
           </div>
           <p className="mt-1 text-[12.5px] text-muted">Up to {fmt(total)} people (anyone in two groups gets it once).</p>
+          {aud.includes("inbound") && <p className="mt-1 max-w-[72ch] text-[12.5px] text-amber">Filling in a form or an ad means &quot;contact me about this&quot;, not &quot;send me newsletters&quot;. People who didn&apos;t tick &quot;email me&quot; report newsletters as spam more often, and spam reports pause bulk email for your account.</p>}
         </fieldset>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="From name" htmlFor="nl-from"><Input id="nl-from" placeholder="Rohit from Cloudesk Work" value={fromName} onChange={(e) => setFromName(e.target.value)} /></Field>

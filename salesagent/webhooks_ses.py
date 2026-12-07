@@ -113,6 +113,13 @@ def handle(body, platform_conn, run_for, fetch=None):
         v = tags.get(name)
         return str(v[0]) if isinstance(v, list) and v else None
     acct, send_id = tag("adxl_account"), tag("adxl_send")
+    confirm_id = tag("adxl_confirm")               # a website sign-up's confirmation email (subscribe.py)
+    if kind and (acct or "").isdigit() and (confirm_id or "").isdigit() and not send_id:
+        from . import subscribe
+        permanent = (ev.get("bounce") or {}).get("bounceType") == "Permanent"
+        done = run_for(int(acct), lambda c: subscribe.record_event(c, int(confirm_id), kind, permanent=permanent))
+        _seen(platform_conn, mid, int(acct), kind if done is not False else "no account")
+        return kind if done is not False else "ignored"
     if not kind or not (acct or "").isdigit() or not (send_id or "").isdigit():
         _seen(platform_conn, mid, int(acct) if (acct or "").isdigit() else None, kind_raw or "other")
         return "ignored"

@@ -221,8 +221,11 @@ CREATE TABLE IF NOT EXISTS news_contacts (   -- the customer's own opt-in list, 
     name TEXT, company TEXT,
     consent TEXT NOT NULL,                   -- where/how these people agreed, as the customer wrote it
     source_file TEXT,
-    status TEXT NOT NULL DEFAULT 'active',   -- active | unsubscribed | bounced
+    status TEXT NOT NULL DEFAULT 'active',   -- active | pending (website sign-up not confirmed yet) | unsubscribed | bounced
     created_at TEXT NOT NULL,
+    source TEXT,                             -- csv | website (subscribe link) | ad / form (ticked 'email me', subscribe.py)
+    lead_id INTEGER, page TEXT, ip_hash TEXT,
+    confirm_hash TEXT, confirm_sent_at TEXT, confirmed_at TEXT,
     UNIQUE(account_id, email)
 );
 CREATE TABLE IF NOT EXISTS news_credits (    -- extra bulk emails bought as packs (or given by the owner), used after the plan's monthly emails
@@ -721,6 +724,13 @@ def _rebuild_suppression(conn):
 
 TENANT_COLUMNS = [
     ("news_sends", "contact_id", "INTEGER"),
+    ("news_contacts", "source", "TEXT"),
+    ("news_contacts", "lead_id", "INTEGER"),
+    ("news_contacts", "page", "TEXT"),
+    ("news_contacts", "ip_hash", "TEXT"),
+    ("news_contacts", "confirm_hash", "TEXT"),
+    ("news_contacts", "confirm_sent_at", "TEXT"),
+    ("news_contacts", "confirmed_at", "TEXT"),
     ("campaigns", "account_id", "INTEGER NOT NULL DEFAULT 1"), ("suppression", "allowed", "INTEGER NOT NULL DEFAULT 0"),
     ("messages", "quality", "INTEGER"), ("campaigns", "profile_id", "INTEGER"), ("campaigns", "playbook", "TEXT"),
     ("leads", "campaign_id", "INTEGER REFERENCES campaigns(id)"), ("leads", "mailbox_id", "INTEGER"),
@@ -768,6 +778,13 @@ def _migrate(conn):
     _add_column(conn, "messages", "format_id", "TEXT")           # the approved email format used (formats.py)
     _add_column(conn, "master_signals", "account_id", "INTEGER")
     _add_column(conn, "news_sends", "contact_id", "INTEGER")     # a recipient from the uploaded list (news_contacts)
+    _add_column(conn, "news_contacts", "source", "TEXT")
+    _add_column(conn, "news_contacts", "lead_id", "INTEGER")
+    _add_column(conn, "news_contacts", "page", "TEXT")
+    _add_column(conn, "news_contacts", "ip_hash", "TEXT")
+    _add_column(conn, "news_contacts", "confirm_hash", "TEXT")
+    _add_column(conn, "news_contacts", "confirm_sent_at", "TEXT")
+    _add_column(conn, "news_contacts", "confirmed_at", "TEXT")
     _add_column(conn, "leads", "socials", "TEXT")                # JSON {network: url} from the business's own site
     _add_column(conn, "leads", "fits", "INTEGER")                # 0-100 FITS score from qualifier.py
     _add_column(conn, "leads", "fits_detail", "TEXT")            # JSON {firmographics, intent, timing, solution, tier}
