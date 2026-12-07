@@ -35,7 +35,8 @@ def test_clean_validates():
 def test_effective_mode(monkeypatch):
     monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
     assert booking.settings_for(cfg_with()) | {"booking": None} == {"mode": "ask_time", "instructions": "", "booking": None,
-                                                                   "needs_domain": True}   # no link domain: no booking page
+                                                                   "needs_domain": True,   # no link domain: no booking page
+                                                                   "after_call": booking.AFTER_CALL}
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://link.zara.example")
     base = {"offer": {"booking_link": "https://cal.com/zara"}}
     assert booking.settings_for(base)["mode"] == "link"

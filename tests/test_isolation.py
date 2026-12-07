@@ -215,3 +215,21 @@ def test_booking_links_and_calls_stay_in_their_account(world, client, monkeypatc
     h = sign_in_as(client, 2)
     assert [i["company"] for i in client.get("/api/v1/bookings").get_json()["items"]] == ["Customer Lead Co"]
     assert client.post(f"/api/v1/bookings/{row['id'] + 100}/cancel", json={"confirm": True}, headers=h).status_code == 404
+
+
+def test_call_brief_and_outcome_stay_in_their_account(world, client, monkeypatch):  # noqa: F811
+    from datetime import datetime, timedelta, timezone
+    from salesagent import booking, notify
+    monkeypatch.setattr(notify, "owner", lambda *a, **k: True)
+    owner = webapp.conn()
+    olead = seed(owner, company="Owner Call Co", domain="ownercall.example", email="ceo@ownercall.example")  # id the customer lacks
+    row = booking.invite(owner, db.get_lead(owner, olead), {"_campaign": {"id": campaigns.default_id(owner)}})
+    start = datetime.now(timezone.utc) - timedelta(hours=1)
+    owner.execute("UPDATE bookings SET status='booked', start_at=?, end_at=? WHERE id=?",
+                  (booking.iso(start), booking.iso(start + timedelta(minutes=30)), row["id"]))
+    owner.commit()
+    h = sign_in_as(client, 2)
+    assert client.get(f"/api/v1/leads/{olead}/call").status_code == 404
+    assert client.post(f"/api/v1/leads/{olead}/call/prep", headers=h).status_code == 404
+    assert client.post(f"/api/v1/bookings/{row['id']}/outcome", json={"outcome": "no_show"}, headers=h).status_code == 404
+    assert owner.execute("SELECT outcome FROM bookings WHERE id=?", (row["id"],)).fetchone()[0] is None

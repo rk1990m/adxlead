@@ -27,7 +27,8 @@ export type Formats = { items: EmailFormat[]; personal_line: boolean; approved: 
 export type InterestMode = "booking" | "link" | "ask_time" | "email_only";
 export type BookingHours = { duration: number; weekdays: number[]; start: string; end: string; tz: string; buffer: number;
   notice_hours: number; ahead_days: number; daily_max: number; meeting_link: string };
-export type Interest = { mode: InterestMode | ""; instructions: string; booking: BookingHours };
+export type AfterCall = { prep: boolean; no_show: boolean; revive: boolean };
+export type Interest = { mode: InterestMode | ""; instructions: string; booking: BookingHours; after_call?: AfterCall };
 export type InterestOptions = { modes: { id: InterestMode; label: string; allowed: boolean }[]; defaults: BookingHours;
   durations: number[]; booking_allowed: boolean; link_domain: string };
 export type Booking = { id: number; lead_id: number; start_at: string; end_at: string; lead_tz: string | null; note: string | null;

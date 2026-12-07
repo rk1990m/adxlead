@@ -128,6 +128,7 @@ deals:
   currency: USD
   max_extra_discount: 5     # most extra % you allow on top of official discounts (0 = none)
   proposal_followup_days: [2, 5]
+  revive_days: [14, 30]     # stalled proposal: new-angle email, then a closing note (campaign "After a call" switch)
   proposal_valid_days: 14
   default_package: growth
   default_billing: monthly

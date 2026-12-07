@@ -7,6 +7,9 @@ in Claude Code). The agent:
 3. creates a proposal page + Razorpay payment link,
 4. emails it (after you click Send), follows up on day 2 and 5,
 5. marks the lead 'won' when Razorpay reports the payment and sends a welcome email.
+6. Stalled Deal Revival (campaign `interest.after_call.revive`, on by default): no reply and no payment ->
+   day 14 a new-angle email from your notes and the conversation, day 30 a polite "I'll close this on <date>",
+   then the deal is lost and the lead goes to nurture 5 days later. Any reply from them stops it.
 """
 import json
 import logging
@@ -21,6 +24,10 @@ from .writer import short_signature
 log = logging.getLogger(__name__)
 
 RAZORPAY_API = "https://api.razorpay.com/v1"
+REVIVE_DAYS = (14, 30)          # after the proposal was sent (config `deals.revive_days`)
+CLOSE_AFTER_DAYS = 5            # after the last revival email
+MIN_GAP_DAYS = 7                # between revival emails, even for older proposals
+START_WITHIN_DAYS = 60          # proposals older than this are left alone
 
 
 def proposal_url(deal):
@@ -331,7 +338,57 @@ def tick(conn, cfg, now=None, http_get=None):
             conn.execute("UPDATE deals SET followups_sent=? WHERE id=?", (n + 1, deal["id"]))
             conn.commit()
             followups += 1
+        elif n >= len(days) and not db.autopilot_paused(conn):
+            followups += revive(conn, deal, cfg, now)
     return paid, followups
+
+
+def revive(conn, deal, cfg, now):
+    """Stalled Deal Revival for one sent, unpaid proposal whose day-2/5 follow-ups are done. Returns emails queued."""
+    from . import booking, nudge
+    lead = db.get_lead(conn, deal["lead_id"])
+    if lead is None or lead["status"] in ("won", "lost", "unsubscribed", "bounced"):
+        return 0
+    lcfg = campaigns.for_lead(conn, cfg, lead)
+    if not booking.settings_for(lcfg)["after_call"]["revive"]:
+        return 0
+    if nudge.replied_since(conn, lead["id"], deal["sent_at"]):
+        return 0                                    # they answered after the proposal: you handle it
+    days = list((cfg.get("deals") or {}).get("revive_days") or REVIVE_DAYS)[:2]
+    r = deal.get("revivals_sent") or 0
+    sent = parse(deal["sent_at"])
+    subject = f"Re: Your {lcfg['offer'].get('company', '')} proposal"
+    if r == 0 and now > sent + timedelta(days=START_WITHIN_DAYS):
+        return 0                                    # too old to bring back (e.g. right after an update)
+    if 0 < r < len(days) and deal.get("revived_at") and now < parse(deal["revived_at"]) + timedelta(days=MIN_GAP_DAYS):
+        return 0
+    if r < len(days) and now >= sent + timedelta(days=int(days[r])):
+        url = proposal_url(deal)
+        hi = ("Hi " + lead["contact_name"].split()[0] + ",") if (lead["contact_name"] or "").split() else "Hi,"
+        if r == 0:
+            fallback = (f"{hi}\n\nCircling back on the proposal. If the timing, scope or start date isn't right, tell me "
+                        f"which part and I'll adjust it.\n\n{url}")
+            body, problems = nudge.write(conn, lead, lcfg, "The proposal got no reply for two weeks. Bring a NEW angle from "
+                                         "their notes or the conversation (for example a later start date, a smaller first "
+                                         "step, or the problem they mentioned). Ask which part didn't fit. No discount.",
+                                         fallback, link=url, context=nudge.notes_text(conn, lead["id"], deal.get("notes")))
+        else:
+            close_on = (now + timedelta(days=CLOSE_AFTER_DAYS)).strftime("%A %d %B")
+            body, problems = (f"{hi}\n\nI'll close this proposal on {close_on} so it doesn't sit in your inbox. "
+                              f"If you'd like to pick it up later, just reply - happy to.\n\n{url}"), []
+        nudge.queue(conn, lead, lcfg, "proposal", subject, body, problems,
+                    f"{'Stalled proposal email' if r == 0 else 'Closing note for the proposal'} to {lead['company']}")
+        conn.execute("UPDATE deals SET revivals_sent=?, revived_at=? WHERE id=?", (r + 1, iso(now), deal["id"]))
+        conn.commit()
+        return 1
+    if r >= len(days) and deal.get("revived_at") and now >= parse(deal["revived_at"]) + timedelta(days=CLOSE_AFTER_DAYS):
+        conn.execute("UPDATE deals SET status='lost' WHERE id=?", (deal["id"],))
+        conn.commit()
+        nurture = int(lcfg.get("sequence", {}).get("nurture_after_days", 90))
+        db.update_lead(conn, lead["id"], next_action_at=iso(now + timedelta(days=nurture)), seq_step=4)
+        db.set_status(conn, lead["id"], "nurture", "proposal closed after no reply")
+        db.log_event(conn, lead["id"], "deal_closed_no_reply", f"deal {deal['id']}")
+    return 0
 
 
 def renewals(conn, cfg, now=None):

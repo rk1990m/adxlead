@@ -155,6 +155,7 @@ function LeadView() {
             <Panel title="Next step">
               <NextStep lead={lead} messages={data.messages} deals={data.deals} />
             </Panel>
+            <CallCard leadId={lead.id} />
           </div>
         )}
 
@@ -351,5 +352,44 @@ function FitsLine({ lead }: { lead: Lead }) {
         Firmographics {d.firmographics ?? "–"} · Intent {d.intent ?? "–"} · Timing {d.timing ?? "–"} · Solution {d.solution ?? "–"} (each out of 25)
       </span>
     </span>
+  );
+}
+
+
+type CallInfo = { call: { id: number; status: string; start_at: string; end_at: string | null; lead_tz: string | null; note: string | null;
+  outcome: string | null; can_mark: boolean } | null; prep: { text: string; made_at: string } | null };
+
+function CallCard({ leadId }: { leadId: number }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const key = ["lead-call", String(leadId)];
+  const q = useQuery({ queryKey: key, queryFn: () => api.get<CallInfo>(`/leads/${leadId}/call`) });
+  const inv = () => { qc.invalidateQueries({ queryKey: key }); qc.invalidateQueries({ queryKey: ["lead", String(leadId)] }); };
+  const prep = useMutation({ mutationFn: () => api.post(`/leads/${leadId}/call/prep`), onSuccess: () => { inv(); toast.success("Call brief ready."); }, onError: toast.error });
+  const mark = useMutation({ mutationFn: (outcome: string) => api.post(`/bookings/${q.data?.call?.id}/outcome`, { outcome }),
+    onSuccess: (_r, outcome) => { inv(); toast.success(outcome === "no_show" ? "Marked. A friendly email to pick a new time is on its way (or waiting for your approval)." : "Marked as held."); },
+    onError: toast.error });
+  if (q.isLoading) return <Panel title="Call" className="lg:col-span-3"><SkeletonRows rows={2} /></Panel>;
+  if (q.error) return <Panel title="Call" className="lg:col-span-3"><ErrorState error={q.error} retry={() => q.refetch()} /></Panel>;
+  const call = q.data?.call;
+  if (!call) return null;
+  const outcome = call.outcome === "held" ? "Call happened" : call.outcome === "no_show" ? "They didn't show" : call.status === "cancelled" ? "Cancelled" : null;
+  return (
+    <Panel title="Call" className="lg:col-span-3"
+      action={call.status === "booked" && !call.outcome ? <Button size="sm" variant="ghost" icon={<Sparkles className="size-3.5" />} loading={prep.isPending} onClick={() => prep.mutate()}>{q.data?.prep ? "Refresh brief" : "Make call brief"}</Button> : undefined}>
+      <p className="text-[13.5px]">{dateTime(call.start_at)}{outcome && <span className="ml-2"><Badge>{outcome}</Badge></span>}</p>
+      {call.can_mark && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button size="sm" variant="primary" loading={mark.isPending && mark.variables === "held"} onClick={() => mark.mutate("held")}>Call happened</Button>
+          <Button size="sm" loading={mark.isPending && mark.variables === "no_show"} onClick={() => mark.mutate("no_show")}>They didn&apos;t show</Button>
+        </div>
+      )}
+      {q.data?.prep ? (
+        <div className="mt-3">
+          <p className="text-[12px] text-muted">Call brief, made {dateTime(q.data.prep.made_at)}</p>
+          <pre className="mt-1 whitespace-pre-wrap font-sans text-[13px] leading-relaxed">{q.data.prep.text}</pre>
+        </div>
+      ) : call.status === "booked" && !call.outcome ? <p className="mt-2 text-[13px] text-muted">The call brief comes with your reminder an hour before the call, or make it now.</p> : null}
+    </Panel>
   );
 }
