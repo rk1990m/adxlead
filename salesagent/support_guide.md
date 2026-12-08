@@ -58,6 +58,8 @@ them first and people who booked a call.
 - After the trial ends, nothing new is found or sent until a plan is chosen in "Account and plan".
 - Outbound numbers count qualified leads: a lead counts only when its first email goes out, after the fit check;
   leads found but skipped don't count, follow-ups are free. Qualified = good match, not a promise to buy.
+- Replies and proposals to leads are unlimited on paid plans: not counted in the plan or the daily cold-email limit
+  (the trial has 2 proposals). Over the inbound allowance, new inbound people get no automatic reply, but the customer can reply.
 - Each lead gets 3 cold emails: the first, a follow-up (3 days later) and a last follow-up (7 days after that), then
   one check-in about 90 days later. Any reply stops it. Campaign > Sending > Follow-up timing changes the days.
 - Inbound leads a month (Starter 500, Growth 2,000, Agency 10,000, trial 100): new people who write in or fill a form;

@@ -43,7 +43,7 @@ function summary(p: PublicPlan): string[] {
     `${fmtN(l.contacted_per_month)} qualified leads emailed a month, plus 2 free follow-ups each (${fmtN((l.contacted_per_month ?? 0) * 3)} emails)`,
     `${fmtN(l.inbound_per_month)} genuine inbound leads a month (spam and duplicates not counted)`,
     `${fmtN(l.mailboxes)} sending mailbox${l.mailboxes === 1 ? "" : "es"} that take turns, ${fmtN(l.campaigns)} campaign${l.campaigns === 1 ? "" : "s"}`,
-    "Proposals with Stripe or Razorpay payment links",
+    "Unlimited replies and proposals with payment links",
     "Approval mode on by default",
   ];
 }
@@ -113,6 +113,7 @@ export function PlanCompare() {
     ["Follow-ups (2 per lead, free)", ps.map((p) => p.limits.contacted_per_month == null ? "No limit" : `${((p.limits.contacted_per_month ?? 0) * 2).toLocaleString("en-US")}`)],
     ["Total cold emails a month", ps.map((p) => p.limits.contacted_per_month == null ? "No limit" : `up to ${((p.limits.contacted_per_month ?? 0) * 3).toLocaleString("en-US")}`)],
     ["Genuine inbound leads a month", ps.map((p) => n(p.limits.inbound_per_month))],
+    ["Replies and proposals", ps.map(() => "Unlimited")],
     ["Campaigns", ps.map((p) => n(p.limits.campaigns))],
     ["Businesses", ps.map((p) => n(p.limits.business_profiles))],
     ["Sending mailboxes", ps.map((p) => n(p.limits.mailboxes))],

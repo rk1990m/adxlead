@@ -12,6 +12,7 @@ export const metadata = pageMeta({
 
 const FAQ: [string, string][] = [
   ["Are these qualified leads or all leads found?", "Qualified. A lead counts only when it gets its first email that month, after it passed the fit check (right kind of business, a real decision maker, not a competitor, a working email address). Leads that are found but skipped are not counted, and follow-ups to the same lead are free. Qualified means a good match for your offer, not a promise that they will buy."],
+  ["Are replies and proposals limited?", "No. On every paid plan you can send as many replies and proposals to your leads as you need. They are not counted against your plan or your mailboxes' daily cold-email limit."],
   ["What counts as an inbound lead?", "A new person who fills in your form or writes to you. Spam, fake sign-ups held for review, vendors pitching you and repeat messages from the same person are not counted. If you reach the month's limit, new enquiries are still saved; AdxLead just stops answering them automatically until next month."],
   ["Why is there a limit on mailboxes?", "Each mailbox can safely send about 30 to 50 cold emails a day. More mailboxes means more emails, each one still sent at a safe pace. You pay for the mailboxes yourself, with Google or Zoho."],
   ["Is AI included?", "Yes, in every plan. You never add your own AI keys."],
