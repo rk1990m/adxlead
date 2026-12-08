@@ -346,6 +346,17 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   thread) is under 90 s old, else runs in a dashboard thread as before (`api.start_job(queued=...)`). Only `worker.JOBS` types
   run; each job runs as its account; `/jobs` merges queue rows (ids start with q); stuck jobs fail after 3 h, finished ones are
   kept 2 days. Tests `tests/test_worker.py`.
+- Help assistant (`helpbot.py`, `components/help-assistant.tsx`, "Help" button in the top bar, panel in a portal): tab
+  "Setup guide" = `helpbot.steps` from real account state (mailbox, DNS health, business details + postal address, link
+  domain, active campaign, leads, first email sent; optional inbound link, bulk domain) `GET /help/guide`; tab "Ask the
+  assistant" = AI chat `POST /help/ask` (JSON or multipart, `llm.task("replies")`, prompt = `support.knowledge` + account
+  facts + page path, question fenced in `<question>`; it only explains, never acts). "Show my screen" captures the visible
+  app in the browser (html-to-image; password inputs, `data-private` and the panel left out; preview before sending) or the
+  user attaches/pastes an image -> vault purpose `help_screenshot` (redrawn <= 1600 px) -> `llm.ask(image=)` (Claude /
+  OpenAI / OpenRouter / Gemini image input) -> never stored. Tenant table `help_messages` (text only, 2 days shown);
+  limits per day `helpbot.LIMITS` (trial 15 questions / 3 screenshots ... agency 150/40, owner none). "Email support" =
+  `POST /help/escalate` -> platform `support_messages` (category help_chat, escalated, verified) + platform owner alert,
+  3 a day per account. Tests `tests/test_helpbot.py`.
 - Greeting (`optout.first_name/greeting_name`, `writer.greeting`, `formats.values`): a real first name ("Hi Priya,"), titles
   dropped; never a role word, the company's own name or a non-word ("Info", "Sales Team"); a shared inbox with no name gets
   "Hi <Company> team," (legal suffixes dropped, <= 4 words), else "Hi there,". Spam words (`quality.SPAM`, incl. risk-free,

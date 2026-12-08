@@ -82,18 +82,29 @@ def _model(provider, claude_model):
     return env(MODEL_ENV[provider]) or DEFAULT_MODEL[provider]
 
 
-def _claude(prompt, system, model, max_tokens):
+def _b64(image):
+    import base64
+    return base64.b64encode(image).decode("ascii")
+
+
+def _claude(prompt, system, model, max_tokens, image=None):
+    content = prompt if not image else [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _b64(image)}},
+        {"type": "text", "text": prompt}]
     r = net.post(API_URL, headers={"x-api-key": env("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01",
                                    "content-type": "application/json"},
                  json={"model": model, "max_tokens": max_tokens, "system": system,
-                       "messages": [{"role": "user", "content": prompt}]}, timeout=60)
+                       "messages": [{"role": "user", "content": content}]}, timeout=60)
     if r.status_code != 200:
         raise LLMError(f"Claude API error {r.status_code}: {r.text[:300]}")
     return "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
 
 
-def _openai_style(url, key, prompt, system, model, max_tokens, extra_headers=None):
-    msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+def _openai_style(url, key, prompt, system, model, max_tokens, extra_headers=None, image=None):
+    content = prompt if not image else [
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + _b64(image)}},
+        {"type": "text", "text": prompt}]
+    msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": content}]
     r = net.post(url, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", **(extra_headers or {})},
                  json={"model": model, "messages": msgs, "max_completion_tokens": max_tokens}, timeout=60)
     if r.status_code != 200:
@@ -102,8 +113,9 @@ def _openai_style(url, key, prompt, system, model, max_tokens, extra_headers=Non
     return (choices[0].get("message") or {}).get("content") or "" if choices else ""
 
 
-def _gemini(prompt, system, model, max_tokens):
-    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+def _gemini(prompt, system, model, max_tokens, image=None):
+    parts = ([{"inline_data": {"mime_type": "image/png", "data": _b64(image)}}] if image else []) + [{"text": prompt}]
+    body = {"contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"maxOutputTokens": max_tokens}}
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
@@ -116,21 +128,23 @@ def _gemini(prompt, system, model, max_tokens):
     return "".join(p.get("text", "") for p in parts)
 
 
-def call(provider, prompt, system="", model=None, max_tokens=800):
+def call(provider, prompt, system="", model=None, max_tokens=800, image=None):
+    """`image`: PNG bytes shown to the model with the prompt (help screenshots); text-only when None."""
     m = _model(provider, model)
+    kw = {"image": image} if image else {}
     if provider == "claude":
-        return _claude(prompt, system, m, max_tokens)
+        return _claude(prompt, system, m, max_tokens, **kw)
     if provider == "openai":
-        return _openai_style(OPENAI_URL, env("OPENAI_API_KEY"), prompt, system, m, max_tokens)
+        return _openai_style(OPENAI_URL, env("OPENAI_API_KEY"), prompt, system, m, max_tokens, **kw)
     if provider == "openrouter":
         return _openai_style(OPENROUTER_URL, env("OPENROUTER_API_KEY"), prompt, system, m, max_tokens,
-                             {"X-Title": "AdxLead"})
+                             {"X-Title": "AdxLead"}, **kw)
     if provider == "gemini":
-        return _gemini(prompt, system, m, max_tokens)
+        return _gemini(prompt, system, m, max_tokens, **kw)
     raise LLMError(f"unknown AI provider {provider}")
 
 
-def ask(prompt, system="", model="claude-haiku-5-5", max_tokens=800, provider=None, prefer=None):
+def ask(prompt, system="", model="claude-haiku-5-5", max_tokens=800, provider=None, prefer=None, image=None):
     """Ask the first working provider (or exactly `provider`; `prefer` = try this one first, then the rest).
     `model` is the Claude model; the others use the model set for them in Settings."""
     tried = [provider] if provider else order()
@@ -141,7 +155,7 @@ def ask(prompt, system="", model="claude-haiku-5-5", max_tokens=800, provider=No
     errors = []
     for p in tried:
         try:
-            text = call(p, prompt, system, model, max_tokens)
+            text = call(p, prompt, system, model, max_tokens, **({"image": image} if image else {}))
             if text.strip():
                 _last.provider = p
                 return text

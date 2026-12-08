@@ -288,7 +288,7 @@ def headers(resp):
 # The app is a static export with small inline boot scripts, so scripts need 'unsafe-inline'; everything is
 # still limited to this site: no outside scripts, no data sent to other hosts, no framing.
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-       "img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
+       "img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
        "base-uri 'self'; form-action 'self'; object-src 'none'")
 
 # The public landing page alone also loads Google Tag Manager (and the Google tags it runs). The app, login,

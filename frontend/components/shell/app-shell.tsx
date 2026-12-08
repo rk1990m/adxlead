@@ -13,6 +13,7 @@ import { ago, eventLabel, STATUS_LABEL } from "@/lib/format";
 import { useAuth } from "@/components/providers";
 import { Switch, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
+import { HelpAssistant } from "@/components/help-assistant";
 
 type NavItem = { href: string; label: string; icon: typeof Gauge; badge?: "approvals" | "inbox" };
 /** Sidebar groups: outbound (we write first) and inbound (they wrote first) are kept apart. */
@@ -182,6 +183,7 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
       <GlobalSearch />
       <div className="ml-auto flex items-center gap-1.5 sm:gap-3">
         <AutopilotSwitch />
+        <HelpAssistant />
         <Notifications />
         <div className="hidden items-center gap-2 border-l border-line pl-3 sm:flex">
           <Link href={me?.workspace?.kind === "customer" ? "/billing" : "/settings"} title="Your account and plan"

@@ -109,3 +109,14 @@ def test_newsletter_list_purpose_is_csv_only(conn):
     for bad in (up(b"a,b\n1,2\n", "list.xlsx"), up(b"MZ\x90\x00 fake exe", "list.csv")):
         with pytest.raises(vault.Rejected):
             vault.receive(conn, bad, "newsletter_csv")
+
+
+def test_help_screenshot_purpose_redraws_and_keeps_nothing(conn):
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (2400, 1200), (10, 20, 30)).save(buf, "JPEG")
+    (img, w, h), name = vault.receive(conn, up(buf.getvalue(), "my screen.jpg"), "help_screenshot")
+    assert img.startswith(b"\x89PNG") and max(w, h) == 1600
+    assert not any(vault.vault_dir(conn).iterdir())          # quarantine copy deleted
+    with pytest.raises(vault.Rejected):
+        vault.receive(conn, up(b"GIF89a....", "s.gif"), "help_screenshot")

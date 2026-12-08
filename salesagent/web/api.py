@@ -650,6 +650,92 @@ def radar_list():
     return jsonify(items=radar.items(conn()))
 
 
+def _help_user():
+    """(user_key, user id, email) of the signed-in person, for the help chat."""
+    uid = session.get("uid")
+    if uid:
+        row = _app().platform_conn().execute("SELECT email FROM users WHERE id=?", (uid,)).fetchone()
+        return f"u{uid}", uid, (row["email"] if row else "")
+    with account_env(None):
+        return "owner", None, env("OWNER_EMAIL")
+
+
+@bp.get("/help/guide")
+@api_login_required
+def help_guide():
+    """The setup checklist from this account's real state, plus today's help-chat allowance."""
+    from .. import helpbot
+    helpbot.ensure(conn())
+    key = _help_user()[0]
+    return jsonify({**helpbot.guide(conn(), cfg()), "usage": helpbot.usage(conn(), key, cfg())})
+
+
+@bp.get("/help/chat")
+@api_login_required
+def help_chat():
+    from .. import helpbot
+    helpbot.ensure(conn())
+    key = _help_user()[0]
+    return jsonify(messages=helpbot.history(conn(), key), usage=helpbot.usage(conn(), key, cfg()))
+
+
+@bp.post("/help/ask")
+@api_login_required
+def help_ask():
+    """One help question (JSON or multipart). A screenshot (field `screenshot`) goes through the vault first, is redrawn,
+    shown to the AI once and never stored."""
+    from .. import helpbot
+    data = request.form if request.files or request.form else (request.get_json(silent=True) or {})
+    image = None
+    f = request.files.get("screenshot")
+    if f:
+        try:
+            (image, _w, _h), _name = vault.receive(conn(), f, "help_screenshot", session.get("user"), notify.owner)
+        except vault.Rejected as exc:
+            return jsonify(error="file_refused", message=exc.message), 400
+    key = _help_user()[0]
+    try:
+        out = helpbot.ask(conn(), _app().platform_conn(), cfg(), key, data.get("question", ""), data.get("page", ""), image)
+    except helpbot.LimitReached as exc:
+        return jsonify(error="limit", message=str(exc)), 429
+    except ValueError as exc:
+        return jsonify(error="empty", message=str(exc)), 400
+    except llm.LLMError:
+        log.warning("help chat AI failed", exc_info=True)
+        return jsonify(error="ai_unavailable", message="The assistant can't answer right now. Try again in a minute, "
+                                                       "or press Email support."), 503
+    return jsonify(out)
+
+
+@bp.post("/help/clear")
+@api_login_required
+def help_clear():
+    from .. import helpbot
+    helpbot.clear(conn(), _help_user()[0])
+    return jsonify(ok=True)
+
+
+@bp.post("/help/escalate")
+@api_login_required
+def help_escalate():
+    """Send the recent help chat to AdxLead's support inbox; the team answers by email."""
+    from .. import helpbot
+    body = request.get_json(silent=True) or {}
+    key, uid, email = _help_user()
+
+    def alert(subject, text):
+        with account_env(None):          # the platform owner is told, never the customer's own alert address
+            notify.owner(subject, text)
+    try:
+        helpbot.escalate(conn(), _app().platform_conn(), key, db.account_id_of(conn()), uid, email,
+                         body.get("note", ""), alert)
+    except helpbot.LimitReached as exc:
+        return jsonify(error="limit", message=str(exc)), 429
+    except ValueError as exc:
+        return jsonify(error="empty", message=str(exc)), 400
+    return jsonify(ok=True, email=email)
+
+
 @bp.get("/today")
 @api_login_required
 def today():

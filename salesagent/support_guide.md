@@ -258,3 +258,14 @@ them first and people who booked a call.
 Spam, bought or scraped personal lists, gambling, get-rich schemes, adult content, drugs, weapons, loan scams,
 phishing, or emailing people who asked to stop. Emails in these areas are held automatically. Misuse means the
 account is closed without a refund.
+
+## 13. Help inside the app
+
+- Every app page has a Help button in the top bar. "Setup guide" shows which setup steps are done and opens the page
+  for the next one. "Ask the assistant" answers how-to questions in the app.
+- "Show my screen" lets the assistant look at the page the user is on; password fields are left out, the user sees the
+  picture before sending, and it isn't saved. A screenshot can also be attached or pasted.
+- Each plan has a daily number of help questions and screenshot checks (the trial has fewer). The account owner's
+  plan has no limit.
+- "Email support" in the help chat sends the recent questions and answers (not screenshots) to the AdxLead team, who
+  reply by email.

@@ -53,7 +53,7 @@ export function PasswordInput(p: InputHTMLAttributes<HTMLInputElement>) {
   const [show, setShow] = useState(false);
   return (
     <div className="relative">
-      <Input {...p} type={show ? "text" : "password"} className="pr-10" />
+      <Input {...p} type={show ? "text" : "password"} className="pr-10" data-private="" />
       <button type="button" onClick={() => setShow(!show)} aria-label={show ? "Hide password" : "Show password"}
         className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted hover:text-ink">
         {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}

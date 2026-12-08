@@ -34,6 +34,9 @@ PURPOSES = {
     "price_list": {"types": {".csv", ".xlsx"}, "max_bytes": 2 * 1024 * 1024, "label": "an Excel (.xlsx) or CSV file"},
     "newsletter_csv": {"types": {".csv"}, "max_bytes": 5 * 1024 * 1024, "label": "a CSV file (.csv)"},
     "logo": {"types": {".png", ".jpg", ".jpeg", ".webp"}, "max_bytes": 1024 * 1024, "label": "a PNG, JPG or WebP image"},
+    # a screenshot for the help assistant: redrawn smaller, read by the AI once, never saved or served
+    "help_screenshot": {"types": {".png", ".jpg", ".jpeg", ".webp"}, "max_bytes": 6 * 1024 * 1024,
+                        "label": "a PNG, JPG or WebP image", "box": (1600, 1600)},
 }
 # no SVG (it can carry scripts) and no GIF; images are decoded and drawn again, so nothing hidden in the file survives
 IMAGE_MAGIC = {".png": (b"\x89PNG\r\n\x1a\n",), ".jpg": (b"\xff\xd8\xff",), ".jpeg": (b"\xff\xd8\xff",), ".webp": (b"RIFF",)}
@@ -136,7 +139,7 @@ def check_xlsx(data):
                     raise Rejected("This file contains a virus signature.", malware=True)
 
 
-def clean_image(data, ext):
+def clean_image(data, ext, box=None):
     """Check an image by its content and draw it again as a small PNG without any metadata. Returns
     (png bytes, width, height). The original bytes are never kept, so anything hidden in them is gone."""
     from PIL import Image, ImageOps
@@ -146,14 +149,14 @@ def clean_image(data, ext):
         with Image.open(io.BytesIO(data)) as probe:
             w, h = probe.size
             if w * h > IMAGE_MAX_PIXELS or w > 6000 or h > 6000:
-                raise Rejected("This image is far too large to be a logo.", malware=w * h > 4 * IMAGE_MAX_PIXELS)
+                raise Rejected("This image is far too large.", malware=w * h > 4 * IMAGE_MAX_PIXELS)
             if (probe.format or "").lower() not in ("png", "jpeg", "webp"):
                 raise Rejected("Upload a PNG, JPG or WebP image.")
             probe.verify()
         with Image.open(io.BytesIO(data)) as im:
             im = ImageOps.exif_transpose(im)
             im = im.convert("RGBA")
-            im.thumbnail(LOGO_BOX, Image.LANCZOS)
+            im.thumbnail(box or LOGO_BOX, Image.LANCZOS)
             out = io.BytesIO()
             im.save(out, "PNG", optimize=True)
             return out.getvalue(), im.width, im.height
@@ -229,7 +232,7 @@ def receive(conn, upload, purpose, user=None, alert=None):
         elif ext == ".xlsx":
             check_xlsx(data)
         else:
-            image = clean_image(data, ext)
+            image = clean_image(data, ext, rule.get("box"))
         verdict = clamav_scan(spot)
         if verdict:
             scanner = "built-in+clamav"
