@@ -11,12 +11,13 @@ export const metadata = pageMeta({
 });
 
 const FAQ: [string, string][] = [
-  ["What counts as a lead contacted?", "A lead that gets its first email that month. Finding, checking and skipping leads is not counted, and follow-ups to the same lead are free."],
+  ["Are these qualified leads or all leads found?", "Qualified. A lead counts only when it gets its first email that month, after it passed the fit check (right kind of business, a real decision maker, not a competitor, a working email address). Leads that are found but skipped are not counted, and follow-ups to the same lead are free. Qualified means a good match for your offer, not a promise that they will buy."],
+  ["What counts as an inbound lead?", "A new person who fills in your form or writes to you. Spam, fake sign-ups held for review, vendors pitching you and repeat messages from the same person are not counted. If you reach the month's limit, new enquiries are still saved; AdxLead just stops answering them automatically until next month."],
   ["Why is there a limit on mailboxes?", "Each mailbox can safely send about 30 to 50 cold emails a day. More mailboxes means more emails, each one still sent at a safe pace. You pay for the mailboxes yourself, with Google or Zoho."],
   ["Is AI included?", "Yes, in every plan. You never add your own AI keys."],
   ["What happens in the trial?", "14 days, free, no card. Up to 100 leads from AdxLead's database and 100 cold emails in total, and your first 30 emails written and sent for you. After that you approve each email yourself until you choose a plan."],
   ["Can I change or cancel?", "Yes, any month. Your leads and emails stay in your account for 30 days after you cancel."],
-  ["Which payment methods?", "Cards through Stripe, or UPI, cards and net banking through Razorpay for businesses in India."],
+  ["Which payment methods?", "Razorpay: UPI, cards and net banking in India, and international cards in US dollars everywhere else."],
 ];
 
 export default function Pricing() {
