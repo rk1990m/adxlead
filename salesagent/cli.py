@@ -211,6 +211,7 @@ def main(argv=None):
     pr.add_argument("--extra-discount", type=float, default=0)
     pr.add_argument("--send", action="store_true", help="send immediately")
     sub.add_parser("report", help="Email the daily report")
+    sub.add_parser("launch-check", help="Is the platform ready for paying customers? (prints ok/missing, never values)")
     sub.add_parser("stats", help="Pipeline counts")
     sub.add_parser("pause", help="Pause all automatic sending")
     sub.add_parser("resume", help="Resume automatic sending")
@@ -265,6 +266,9 @@ def main(argv=None):
     conn = db.connect()
     settings_store.migrate_plaintext(conn)
     settings_store.apply_env(conn)
+    if args.cmd == "launch-check":
+        from . import launch_check
+        return launch_check.report(conn)
     cfg = settings_store.apply_config(conn, load_config(args.config))
     campaigns.ensure_default(conn, cfg)
     mailboxes.ensure_main(conn)

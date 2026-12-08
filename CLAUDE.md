@@ -381,6 +381,7 @@ python -m salesagent send            # paced sending only, every account (cron: 
 python -m salesagent worker          # long jobs (Find leads) outside the dashboard (systemd salesagent-worker)
 python -m salesagent audit acme.com  # audit one domain
 python -m salesagent propose 42 --role full-stack-developer:2 --package growth --billing monthly --notes "..." [--send]
+python -m salesagent launch-check     # ok/missing: billing, platform mail, APP_URL, backup, worker (never values)
 python -m salesagent stats | report | pause | resume | export leads.csv | backup | forget a@b.com
 python -m pytest -q                  # tests (all network calls are mocked)
 ```
