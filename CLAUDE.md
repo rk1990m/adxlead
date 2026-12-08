@@ -96,7 +96,7 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   Warm leads (`master.warm_companies`, `hunter._warm`, runs first for every active campaign, trial inside its lead limit):
   businesses that were `engaged` for the same category through ANOTHER account (never the owner's), latest interest >= 60
   days ago, not won, not held by `blocked`, matching the campaign's keywords (+ cities), added like any directory lead
-  (nothing says with whom). Terms s.9, privacy s.2-3, DPA and the sign-up checkbox say this (legal version 2026-12-06c).
+  (nothing says with whom). Terms s.9, privacy s.2-3, DPA and the sign-up checkbox say this (legal version 2026-12-06c; signup links refunds since 2026-12-08d).
   Demand insights (`master.demand`): reply / said-no rate per offer category x business type (map category), last 180
   days, only groups with >= 20 businesses emailed by >= 3 accounts, rates rounded to 5%, emailed rounded down to tens; never a
   company, address, account or text. Admin "What businesses answer" (`GET /admin/demand`); campaign Who buys step shows
