@@ -1,4 +1,5 @@
 "use client";
+import { track } from "@/components/site/track";
 import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -18,7 +19,7 @@ export function AccessForm() {
     if (p) setF((x) => ({ ...x, plan: p }));
   }, []);
   const emailOk = /^[^@\s]+@[^@\s]+\.[a-zA-Z]{2,}$/.test(f.email.trim());
-  const send = useMutation({ mutationFn: () => api.post("/public/waitlist", f) });
+  const send = useMutation({ mutationFn: () => api.post("/public/waitlist", f), onSuccess: () => track("generate_lead", { form: "early_access" }) });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
 
   if (send.isSuccess) {

@@ -25,6 +25,7 @@ export default function SignupPage() {
     try {
       await api.post("/auth/signup", { ...f, email: f.email.trim(), started_at: started.current });
       setDone(true);
+      window.location.assign("/welcome?from=signup");     // a website page, so Google Tag Manager can count the sign-up
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Sign-up failed. Try again.");
     } finally {
