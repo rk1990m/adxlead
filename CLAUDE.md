@@ -455,7 +455,7 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
   through `net.fetch_page`. A missing domain or DNS outage is an error, never "record missing" / "not listed"
   (`tools.require_domain`). Blacklists: free public DNSBLs only (no Spamhaus - its free use excludes commercial services).
 - SEO: site layout title template "%s | AdxLead" (page titles never add the brand; brand-first titles use `absolute`),
-  descriptions 70-165 chars, share image `public/og.png`, favicon `app/icon.svg`. JSON-LD via `components/site/schema.tsx`
+  descriptions 70-165 chars, share image `public/og.png`, favicon `app/icon.svg`. Brand mark (`components/logo.tsx`, owner's pick 2026-12-08): wordmark "@dxlead" (`Wordmark`: first a is an @, the x's rising stroke is a long lavender arrow; pass `bg` = the background behind it) and the square icon `Logo` (the arrow x on a slate tile, same drawing as `app/icon.svg`). JSON-LD via `components/site/schema.tsx`
   (Organization + WebSite on every page, SoftwareApplication + FAQPage on home, BreadcrumbList on inner pages); every fact in
   schema must be visible on the page. Pricing renders `components/site/plans.generated.json` in static HTML: after changing
   plans run `python -m salesagent.site_markdown --plans` (a test fails if it drifts). Blog posts: `components/site/blog.ts`.

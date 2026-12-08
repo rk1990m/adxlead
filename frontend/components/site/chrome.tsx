@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { ChevronDown, Menu, X } from "lucide-react";
-import { Logo } from "@/components/logo";
+import { Wordmark } from "@/components/logo";
 import { cx } from "@/components/ui";
 import { SOLUTIONS } from "./content";
 import { TOOLS } from "./tools-list";
@@ -63,7 +63,7 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-paper/95">
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 sm:px-8">
-        <Link href="/" className="flex items-center gap-2" aria-label="AdxLead home"><Logo color="var(--color-post)" /><span className="text-[17px] font-semibold tracking-[-0.01em]">AdxLead</span></Link>
+        <Link href="/" className="flex items-center text-post" aria-label="AdxLead home"><Wordmark className="text-[22px]" /></Link>
         <nav ref={navRef} aria-label="Main" className="hidden items-center gap-1 lg:flex">
           <Link href="/features" className={cx("rounded-md px-3 py-2 text-[15px] hover:text-lav-ink", active("/features") ? "text-lav-ink" : "text-ink")}>Features</Link>
           <Dropdown id="solutions-menu" label="Who it's for" active={active("/solutions")} open={menu === "solutions"}
@@ -119,7 +119,7 @@ export function SiteFooter() {
     <footer className="border-t border-line bg-white">
       <div className="mx-auto grid max-w-6xl gap-10 px-5 py-14 sm:px-8 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[1.2fr_repeat(5,1fr)]">
         <div>
-          <Link href="/" className="flex items-center gap-2"><Logo color="var(--color-post)" /><span className="text-[17px] font-semibold">AdxLead</span></Link>
+          <Link href="/" className="flex items-center text-post" aria-label="AdxLead home"><Wordmark className="text-[20px]" bg="#ffffff" /></Link>
           <p className="mt-3 max-w-[30ch] text-[14px] text-muted">Finds your next clients, writes to them from your own mailbox and follows up until they pay.</p>
         </div>
         {cols.map(([title, links]) => (

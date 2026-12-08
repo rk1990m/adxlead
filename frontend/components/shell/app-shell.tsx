@@ -1,5 +1,5 @@
 "use client";
-import { Logo } from "@/components/logo";
+import { Logo, Wordmark } from "@/components/logo";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -87,8 +87,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         collapsed ? "lg:w-[60px]" : "lg:w-[232px]", "w-[260px]", mobileOpen ? "translate-x-0" : "-translate-x-full")}>
         <div className="flex h-14 items-center justify-between gap-2 border-b border-line px-3">
           <Link href="/overview" className="flex items-center gap-2 overflow-hidden" aria-label="AdxLead overview">
-            <Logo />
-            {!collapsed && <span className="text-[15px] font-semibold tracking-[-0.01em]">AdxLead</span>}
+            {collapsed ? <Logo /> : <Wordmark className="text-[20px] text-ink" bg="var(--color-surface)" />}
           </Link>
           <button className="rounded p-1 text-muted hover:bg-sunken lg:hidden" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X className="size-4" /></button>
         </div>
