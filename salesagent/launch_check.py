@@ -63,9 +63,11 @@ def keys_report(conn):
         name = key[4:]
         if not raw:
             continue
-        print(f"  {'UNREADABLE' if settings_store.unreadable(conn, name) else 'readable  '}  {name}")
+        state = ("UNREADABLE" if settings_store.unreadable(conn, name)
+                 else "readable  " if settings_store.get_env_value(conn, name) else "EMPTY     ")
+        print(f"  {state}  {name}")
     print(f"  ({len([r for r in rows if r[1]])} saved)")
-    print("In the .env file / process (name only):", ", ".join(n for n in WATCH if os.environ.get(n)) or "none of the watched keys")
+    print("In the .env file / process (name only):", ", ".join(n for n in WATCH if (os.environ.get(n) or "").strip()) or "none of the watched keys")
     print("Older copies of the database that hold watched keys:")
     folder = Path(db.db_path()).parent
     found = False
