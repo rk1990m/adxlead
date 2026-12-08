@@ -268,6 +268,12 @@ def test_inbound_crm_radar_and_win_loss_stay_in_their_account(world, client, mon
     assert all(i["company"] != "Owner Secret Co" for i in client.get("/api/v1/radar").get_json()["items"])
     db.set_status(owner, world["owner_lead"], "lost")
     assert client.get("/api/v1/reports/win-loss").get_json()["lost"] == 0
+    owner.execute("UPDATE leads SET niche='Owner Secret Niche' WHERE id=?", (world["owner_lead"],))
+    db.set_status(owner, world["owner_lead"], "won")
+    r = client.get("/api/v1/reports").get_json()
+    assert "Owner Secret" not in str(r["icp"]) and "Owner Secret" not in str(r["attribution"])
+    assert client.put("/api/v1/reports/weekly", json={"on": False}, headers=h).get_json()["weekly_report"] is False
+    assert db.get_setting(tc, "weekly_report") == "off" and db.get_setting(owner, "weekly_report") is None
 
 
 def test_inbound_tab_sources_calendly_and_crm_choice_stay_in_their_account(world, client, monkeypatch):  # noqa: F811

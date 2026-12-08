@@ -287,6 +287,11 @@ def test_reports(a):
     seed(webapp.conn(), source="hiring")
     r = a.get("/reports?days=30").get_json()
     assert r["by_source"][0]["source"] == "hiring" and r["by_source"][0]["found"] == 1 and "Pipeline now" in r["daily_summary"]
+    assert r["attribution"]["rows"][0]["source"] == "Hiring signal (job posts)" and r["icp"]["basis"] in (None, "interested", "won")
+    assert r["weekly_report"] is True
+    assert a.put("/reports/weekly", {"on": False}).get_json()["weekly_report"] is False
+    assert a.get("/reports").get_json()["weekly_report"] is False
+    assert "Your week in AdxLead" in a.get("/reports/weekly/preview").get_json()["text"]
 
 
 def test_settings_api(a):

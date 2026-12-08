@@ -18,7 +18,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import abuse, newsletter, ses, goals, inbound, account_data, accounts, bookcal, mailer, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
+from .. import abuse, insights, newsletter, ses, goals, inbound, account_data, accounts, bookcal, mailer, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from .. import words as _words
 from ..config import account_env, env
@@ -1639,7 +1639,25 @@ def reports():
             "interested": one(f"SELECT COUNT(DISTINCT lead_id) FROM messages WHERE lead_id IN ({lq}) AND kind='inbound' AND category='interested' AND created_at>=?"),
             "won": one(f"SELECT COUNT(*) FROM deals WHERE lead_id IN ({lq}) AND status='paid' AND paid_at>=?")})
     return jsonify(days=days, series=_series(min(days, 180)), by_source=by_source, by_campaign=by_campaign, revenue=revenue,
-                   reply_categories=cats, funnel=_funnel(), daily_summary=report.build(c))
+                   reply_categories=cats, funnel=_funnel(), daily_summary=report.build(c),
+                   attribution=insights.attribution(c, days=max(days, 30), now=now()), icp=insights.icp(c, cfg()),
+                   weekly_report=(db.get_setting(c, "weekly_report") or "on") != "off",
+                   weekly_report_at=db.get_setting(c, "weekly_report_sent_at"))
+
+
+@bp.put("/reports/weekly")
+@api_login_required
+def reports_weekly():
+    """Turn the weekly summary email on or off for this account."""
+    on = bool((request.get_json(silent=True) or {}).get("on"))
+    db.set_setting(conn(), "weekly_report", "on" if on else "off")
+    return jsonify(weekly_report=on)
+
+
+@bp.get("/reports/weekly/preview")
+@api_login_required
+def reports_weekly_preview():
+    return jsonify(text=insights.weekly(conn(), cfg(), now()))
 
 
 # ------------------------------------------------------------------ campaigns (one per website/offer)

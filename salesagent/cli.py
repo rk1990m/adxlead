@@ -81,6 +81,11 @@ def work(conn, cfg, send=True):
         out["bulk_added"] = bulk.sync_clients(conn)
     except Exception as exc:
         log.warning("Bulk email sync failed: %s", exc)
+    try:   # weekly summary for the account owner: what happened, what works, who to target (insights.py)
+        from . import insights
+        out["weekly_report"] = insights.send_weekly(conn, cfg)
+    except Exception as exc:
+        log.warning("Weekly report failed: %s", exc)
     out["queued"] = sequencer.tick(conn, cfg)
     if send:
         out["sent"] = mailer.send_due(conn, cfg)

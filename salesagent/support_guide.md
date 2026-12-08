@@ -76,6 +76,10 @@ them first and people who booked a call.
 - Website Auditor: check websites; each lead gets a shareable report.
 - Leads: every lead and its status. Mailboxes: the email accounts that send. Emails: every email written.
 - Inbox: replies from leads. Sales Pipeline: leads by stage. Proposals: quotes and payment links. Reports: results.
+- Reports also shows "What brings replies and meetings" (per lead source; a best source is named only after 20+ emailed
+  leads per source), "Who buys from you" / "Who says yes" (business types and cities of won clients, or of interested
+  replies until there are 3 wins, marking ones no active campaign targets yet) and the Weekly email switch. The weekly
+  summary goes once a week to the alert email in Settings, Integrations; it is on by default.
 - Settings tabs: Your business (sender name, title, postal address, booking link), Integrations (alerts, payments,
   link domain), Bulk email (Mailchimp or Brevo), Security (password), Team, Your data.
 - "Autopilot" switch at the top: on = approved emails go out on their own; paused = nothing is sent.
