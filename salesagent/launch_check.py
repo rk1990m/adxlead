@@ -19,10 +19,10 @@ def checks(conn, now=None):
     app_url = env("APP_URL") or env("DASHBOARD_URL")
     off = db.get_setting(conn, "last_run:offsite") or ""
     items = [
-        ("Customer billing: Stripe (USD)", pay["stripe"] and _set("SAAS_STRIPE_WEBHOOK_SECRET"),
-         "Admin > SaaS billing: SAAS_STRIPE_SECRET_KEY + SAAS_STRIPE_WEBHOOK_SECRET; webhook /webhooks/saas/stripe"),
-        ("Customer billing: Razorpay (INR)", pay["razorpay"] and _set("SAAS_RAZORPAY_WEBHOOK_SECRET"),
+        ("Customer billing: Razorpay (INR, and USD when Stripe is off)", pay["razorpay"] and _set("SAAS_RAZORPAY_WEBHOOK_SECRET"),
          "Admin > SaaS billing: SAAS_RAZORPAY_* + webhook /webhooks/saas/razorpay"),
+        ("Customer billing: USD", (pay["stripe"] and _set("SAAS_STRIPE_WEBHOOK_SECRET")) or pay["razorpay"],
+         "Stripe keys, or Razorpay with international cards"),
         ("Platform email (verify, reset, invites)", platform_mail.resend_ready() or platform_mail.smtp_ready(),
          "Admin: PLATFORM_RESEND_* or PLATFORM_SMTP_*; then Send test email"),
         ("Support inbox reading", _set("PLATFORM_IMAP_HOST", "PLATFORM_IMAP_USER", "PLATFORM_IMAP_PASSWORD"),

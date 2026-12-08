@@ -60,8 +60,8 @@ them first and people who booked a call.
 ## 6. Plans and billing
 
 - Plans, prices, limits and team seats are in the plans list given with this guide. Use only those numbers.
-- Choose or change a plan: left menu, "Account and plan". Payment in US dollars (card, through Stripe) or Indian
-  rupees (through Razorpay). Plans renew monthly until cancelled.
+- Choose or change a plan: left menu, "Account and plan". Payment in US dollars (international card) or Indian
+  rupees, through Razorpay (or Stripe for dollars when it is switched on). Plans renew monthly until cancelled.
 - Cancel: "Account and plan", "Cancel plan". The plan stays active until the end of the paid month.
 - Only the account owner (the person who signed up) can change the plan or cancel.
 - Questions about refunds, charges or invoices go to a person (section 3).

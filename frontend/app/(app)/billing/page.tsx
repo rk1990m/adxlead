@@ -53,7 +53,7 @@ export default function BillingPage() {
   if (b.owner) return <PageHeader title="Account and plan" description="The owner account isn't billed." />;
   const price = (p: Plan) => (currency === "INR" && p.price_inr ? `₹${p.price_inr.toLocaleString("en-IN")}` : `$${p.price_usd.toLocaleString("en-US")}`);
   const pending = me?.account_status === "pending";
-  const ready = currency === "INR" ? b.configured.razorpay : b.configured.stripe;
+  const ready = currency === "INR" ? b.configured.razorpay : b.configured.stripe || b.configured.razorpay;
 
   return (
     <div className="space-y-6">
@@ -133,7 +133,7 @@ export default function BillingPage() {
           </Panel>
         ))}
       </div>
-      <p className="text-[12.5px] text-muted">Payments are handled by {currency === "INR" ? "Razorpay" : "Stripe"}; card details never reach AdxLead. See the <a href="/refunds" className="underline">refund policy</a>.</p>
+      <p className="text-[12.5px] text-muted">Payments are handled by {currency === "INR" || !b.configured.stripe ? "Razorpay" : "Stripe"}; card details never reach AdxLead. See the <a href="/refunds" className="underline">refund policy</a>.</p>
     </div>
   );
 }

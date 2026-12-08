@@ -7,7 +7,7 @@ def test_launch_check_never_prints_values(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("APP_URL", "https://app.example.com")
     conn = db.connect(tmp_path / "t.db")
     rows = dict((n, ok) for n, ok, _ in launch_check.checks(conn))
-    assert rows["Customer billing: Stripe (USD)"] is True
+    assert rows["Customer billing: USD"] is True
     assert rows["App address (https app. host)"] is True
     assert rows["Worker running"] is False
     launch_check.report(conn)

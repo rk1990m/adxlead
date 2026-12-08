@@ -59,7 +59,8 @@ def minor_amount(plan, currency):
 
 # ------------------------------------------------------------------ checkout
 def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http_post=None):
-    """A payment page address for this account and plan. currency INR -> Razorpay, USD -> Stripe."""
+    """A payment page address for this account and plan. INR -> Razorpay; USD -> Stripe, or Razorpay (international
+    cards, plan in USD) when Stripe isn't set up."""
     post = http_post or net.post
     account_id = int(account_id)
     if account_id == 1:
@@ -70,10 +71,8 @@ def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http
     plan = paid_plan(plan_id, cfg)
     currency = "INR" if str(currency).upper() == "INR" else "USD"
     amount = minor_amount(plan, currency)
-    if currency == "USD":
+    if currency == "USD" and env("SAAS_STRIPE_SECRET_KEY"):
         key = env("SAAS_STRIPE_SECRET_KEY")
-        if not key:
-            raise BillingError("Card payments in US dollars aren't set up yet. Write to us.")
         data = {
             "mode": "subscription", "client_reference_id": str(account_id), "customer_email": email,
             "success_url": f"{app_url}/billing?paid=1", "cancel_url": f"{app_url}/billing",
@@ -90,11 +89,12 @@ def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http
         return r.json()["url"]
     kid, ksecret = env("SAAS_RAZORPAY_KEY_ID"), env("SAAS_RAZORPAY_KEY_SECRET")
     if not (kid and ksecret):
-        raise BillingError("Payments in rupees aren't set up yet. Write to us.")
-    rzp_plan = _razorpay_plan(conn, plan, amount, (kid, ksecret), post)
+        raise BillingError(("Card payments in US dollars" if currency == "USD" else "Payments in rupees")
+                           + " aren't set up yet. Write to us.")
+    rzp_plan = _razorpay_plan(conn, plan, amount, (kid, ksecret), post, currency)
     r = post(f"{RAZORPAY_API}/subscriptions", auth=(kid, ksecret), timeout=30,
              json={"plan_id": rzp_plan, "total_count": 120, "quantity": 1, "customer_notify": 1,
-                   "notes": {"account_id": str(account_id), "plan": plan["id"]}})
+                   "notes": {"account_id": str(account_id), "plan": plan["id"], "currency": currency}})
     r.raise_for_status()
     sub = r.json()
     conn.execute("UPDATE accounts SET billing_provider='razorpay', billing_subscription=? WHERE id=?", (sub["id"], account_id))
@@ -172,14 +172,14 @@ def _razorpay_pack(conn, event, open_tenant=None):
     return acct, f"pack {pack['id']} added"
 
 
-def _razorpay_plan(conn, plan, amount, auth, post):
-    key = f"saas_rzp_plan:{plan['id']}:{amount}"
+def _razorpay_plan(conn, plan, amount, auth, post, currency="INR"):
+    key = f"saas_rzp_plan:{plan['id']}:{amount}" + ("" if currency == "INR" else f":{currency}")
     cached = db.get_setting(conn, key)
     if cached:
         return cached
     r = post(f"{RAZORPAY_API}/plans", auth=auth, timeout=30,
              json={"period": "monthly", "interval": 1,
-                   "item": {"name": f"AdxLead {plan['name']}", "amount": amount, "currency": "INR"}})
+                   "item": {"name": f"AdxLead {plan['name']}", "amount": amount, "currency": currency}})
     r.raise_for_status()
     pid = r.json()["id"]
     db.set_setting(conn, key, pid)
@@ -306,9 +306,10 @@ def handle_razorpay(conn, event, cfg=None, open_tenant=None):
     if typ in ("subscription.activated", "subscription.charged"):
         plan = paid_plan(notes.get("plan"), cfg)
         pay = (payload.get("payment") or {}).get("entity") or {}
-        if typ == "subscription.charged" and (int(pay.get("amount") or 0) != minor_amount(plan, "INR") or pay.get("currency") != "INR"):
+        cur = "USD" if notes.get("currency") == "USD" else "INR"
+        if typ == "subscription.charged" and (int(pay.get("amount") or 0) != minor_amount(plan, cur) or pay.get("currency") != cur):
             return acct, "amount mismatch: plan not changed"
-        activate(conn, acct, plan["id"], "razorpay", sub.get("id"), sub.get("customer_id"), end, "INR")
+        activate(conn, acct, plan["id"], "razorpay", sub.get("id"), sub.get("customer_id"), end, cur)
         return acct, f"plan {plan['id']} active"
     if typ in ("subscription.halted", "subscription.pending"):
         set_billing_status(conn, acct, "past_due", end)

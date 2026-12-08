@@ -330,7 +330,9 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   When on, `/auth/login` answers `code_required` until a code comes; `/classic/login` refuses and sends to /login. Turning
   it off needs password + code. Lost phone and codes: delete the `owner_2fa` row in settings on the server. Tests:
   `tests/test_twofa.py`.
-- AdxLead's own billing (`billing.py`): INR = Razorpay Subscriptions, USD = Stripe Checkout (subscription, inline price).
+- AdxLead's own billing (`billing.py`): INR = Razorpay Subscriptions, USD = Stripe Checkout (subscription, inline price),
+  or, when Stripe isn't set up, a Razorpay subscription with a USD plan (international cards; notes.currency checked in the webhook).
+  Owner's pick 2026-12-08: the SaaS Razorpay keys are a copy of the Cloudesk Work Razorpay account (international enabled).
   Platform keys SAAS_STRIPE_* / SAAS_RAZORPAY_* (Admin, group "SaaS billing"), never the Cloudesk Work keys. Webhooks
   `/webhooks/saas/stripe|razorpay`: signature-checked, once per event (`saas_events`), amount must equal the plan price.
   accounts.billing_* columns. Failed payment: GRACE_DAYS (7) then `plans.rules` -> expired (nothing new found or sent);

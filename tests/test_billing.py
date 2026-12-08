@@ -66,7 +66,7 @@ def test_inr_checkout_makes_the_razorpay_plan_once(platform):
     plan_call = next(kw for u, kw in calls if u.endswith("/plans"))
     assert plan_call["json"]["item"]["amount"] == 199900 and plan_call["json"]["item"]["currency"] == "INR"
     sub = next(kw for u, kw in calls if u.endswith("/subscriptions"))
-    assert sub["json"]["notes"] == {"account_id": "2", "plan": "starter"}
+    assert sub["json"]["notes"] == {"account_id": "2", "plan": "starter", "currency": "INR"}
 
 
 @pytest.mark.parametrize("status", ["pending", "suspended", "banned"])
@@ -230,3 +230,24 @@ def test_razorpay_replay_with_a_new_event_id_header_does_not_add_a_pack_twice(pl
     assert send(body("plink_2", 3), "evt_c") == (200, "pack bulk10k added")
     tc = db.connect_tenant(2, platform.execute("PRAGMA database_list").fetchone()[2])
     assert tc.execute("SELECT SUM(amount) FROM news_credits").fetchone()[0] == 20000
+
+
+def test_usd_goes_through_razorpay_when_stripe_is_off(platform, monkeypatch):
+    monkeypatch.delenv("SAAS_STRIPE_SECRET_KEY", raising=False)
+    calls = []
+    post = fake_post(calls, {"/plans": {"id": "plan_usd"}, "/subscriptions": {"id": "sub_u", "short_url": "https://rzp.io/u"}})
+    assert billing.checkout(platform, 2, "growth", "USD", "a@x.example", "https://app.example", http_post=post) == "https://rzp.io/u"
+    plan_body = calls[0][1]["json"]["item"]
+    assert plan_body["currency"] == "USD" and plan_body["amount"] == 14900
+    assert calls[1][1]["json"]["notes"]["currency"] == "USD"
+
+    def send(eid, amount, currency):
+        body = json.dumps({"event": "subscription.charged", "payload": {
+            "subscription": {"entity": {"id": "sub_u", "notes": {"account_id": "2", "plan": "growth", "currency": "USD"},
+                                        "current_end": int(time.time()) + 86400 * 30}},
+            "payment": {"entity": {"amount": amount, "currency": currency}}}}).encode()
+        sig = hmac.new(b"rzp_whsec", body, hashlib.sha256).hexdigest()
+        return billing.receive(platform, "razorpay", body, {"X-Razorpay-Signature": sig, "X-Razorpay-Event-Id": eid})
+    assert send("u1", 599900, "INR")[1].startswith("amount mismatch")
+    assert send("u2", 14900, "USD") == (200, "plan growth active")
+    assert platform.execute("SELECT billing_currency FROM accounts WHERE id=2").fetchone()[0] == "USD"
