@@ -8,8 +8,8 @@ import { Badge, Button, Checkbox, Field, Input, Panel, Textarea, cx } from "@/co
 import { useToast } from "@/components/ui/feedback";
 
 const STEPS: { k: keyof EmailFormat["steps"]; label: string; subject: boolean }[] = [
-  { k: "1", label: "First email", subject: true }, { k: "2", label: "Follow-up 1", subject: false },
-  { k: "3", label: "Follow-up 2", subject: false }, { k: "4", label: "Last follow-up", subject: false },
+  { k: "1", label: "First email", subject: true }, { k: "2", label: "Follow-up", subject: false },
+  { k: "4", label: "Last follow-up", subject: false },        // step 3 is no longer sent (two follow-ups, owner 2026-12-08)
   { k: "5", label: "Check-in after a few months", subject: true },
 ];
 const TOKENS = ["first_name", "company", "city", "business_type", "role", "signal", "audit_link", "my_name", "my_company"];

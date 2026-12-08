@@ -16,7 +16,7 @@ export const POSTS: Post[] = [
 This guide covers how many follow-ups to send, how far apart, and what to put in each one.
 
 ## How many follow-ups to send
-Two follow-ups after the first email is a sensible default: three emails in total, spread over about ten days. After that, stop. More emails rarely change a "no" into a "yes", and each extra one raises the chance of a spam report, which hurts every email you send afterwards.
+Two or three follow-ups after the first email is a sensible range: three or four emails in total. AdxLead sends two by default. After that, stop. More emails rarely change a "no" into a "yes", and each extra one raises the chance of a spam report, which hurts every email you send afterwards.
 
 If someone answers at any point, even with "not now", the sequence stops and you reply as a person.
 
