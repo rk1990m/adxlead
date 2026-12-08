@@ -228,17 +228,27 @@ export const FEATURES = [
   { id: "close", title: "Send proposals and get paid", text: "Builds a proposal from your price list with every discount shown, adds a payment link, and follows up. When it's paid, the deal is marked won.", points: ["Razorpay, Stripe, a payment link or bank transfer", "Monthly and yearly subscriptions", "You press Send on every proposal", "Clients can join your Mailchimp or Brevo list"] },
 ];
 
+/** The inbound agent: people who contact the business first (website forms, ad forms, email inquiries). */
+export const INBOUND_FEATURES = [
+  { id: "capture", title: "Catch every inbound lead", text: "Each campaign gets a capture link for your website form, plus connections for Zapier, Make or n8n, Google Ads lead forms, a Google Sheet and HubSpot forms. Point an inbox at a campaign and new senders become leads too.", points: ["Website forms and ad lead forms", "Incoming email inquiries", "Form answers, UTM tags and ad name kept with the lead", "Duplicates and vendor pitches ignored"] },
+  { id: "qualify", title: "Reply and qualify in minutes", text: "AdxLead reads what the person asked, scores how well they fit, and writes a first answer from your own facts that moves them to the next step: a price, a call, a visit or a booking.", points: ["Answered in minutes, not days", "The first 10 replies of a campaign wait for your approval", "Fake and suspicious form entries held, not answered", "A fit score on every lead"] },
+  { id: "follow", title: "Answer questions and objections", text: "Questions about price, timing or scope get an answer from what you've written down. Anything about contracts, NDAs, refunds or custom prices comes to you with a note, never an automatic reply.", points: ["Every reply answered in the same thread", "Your booking page or your own booking link", "Sensitive questions always go to you", "Your rules for what it may say"] },
+  { id: "inbound-close", title: "Proposal and payment link", text: "When a request clearly matches one item on your price list, the proposal is drafted for you to send. Turn on Direct proposal and it goes out at list price without waiting.", points: ["Built from your own price list", "Stripe, Razorpay, a payment link or bank transfer", "Follow-ups until it's paid", "Won when the payment arrives"] },
+];
+
 const PRICED = generated.plans.filter((p) => p.price_usd > 0);
 const FROM_USD = Math.min(...PRICED.map((p) => p.price_usd));
 const FROM_INR = Math.min(...PRICED.map((p) => p.price_inr || Infinity));
 
 export const FAQ: [string, string][] = [
-  ["What is AdxLead?", "AdxLead is lead generation and cold email software for agencies and B2B sellers. It finds businesses that need what you sell, checks each one, writes them a personal email from your own mailbox, follows up, sorts the replies and sends your proposal with a payment link."],
-  ["How much does AdxLead cost?", `Plans start at $${FROM_USD} a month (₹${FROM_INR.toLocaleString("en-IN")} in India), with AI included in every plan. See the pricing page for what each plan includes.`],
+  ["What is AdxLead?", "AdxLead is an AI sales agent for agencies and B2B service businesses. Its outbound agent finds businesses that need what you sell and emails them from your own mailbox. Its inbound agent answers people who contact you through your website or email. Both follow up, sort replies and send your proposal with a payment link."],
+  ["What is the best affordable AI sales agent for outbound and inbound leads?", `That depends on your volume and budget. AdxLead is built for agencies and small B2B teams: one monthly plan from $${FROM_USD} (₹${FROM_INR.toLocaleString("en-IN")} in India) covers finding leads, cold email, inbound replies, proposals and payment links, with approval mode on by default. Enterprise AI SDRs usually sell yearly contracts in the thousands of dollars a month.`],
+  ["How much does AdxLead cost?", `Plans start at $${FROM_USD} a month (₹${FROM_INR.toLocaleString("en-IN")} in India), with AI included in every plan. Dollars are paid with Stripe, rupees with Razorpay. See the pricing page for what each plan includes.`],
+  ["How fast does it answer inbound leads?", "A website or ad form lead is usually answered within minutes. While a campaign is new, its first 10 replies wait for you to approve them, so the first answers go out when you press Send."],
   ["Will it email people without asking me?", "Not until you allow it. New campaigns start in approval mode: every email waits for you to approve, edit or skip it. You can turn on autopilot when you trust what it writes, and pause everything with one switch."],
   ["Which address do the emails come from?", "Your own mailboxes. You connect them once, and replies land in your inbox as well as in AdxLead."],
   ["Where do the leads and emails come from?", "Public sources: Google Maps, job boards, hiring threads, funding news and the company's own website, plus any list you import. Email addresses are never guessed."],
   ["Do I need AI keys or technical skills?", "No. AI is included in every plan. You need a mailbox and access to your domain's DNS settings, and the help guides walk through both."],
-  ["Is there a free trial?", "Yes. When sign-up opens, every account starts with 14 free days: up to 100 leads, 100 cold emails in total, and your first 30 emails written and sent for you. After that you approve each email until you choose a plan. Right now AdxLead is in early access."],
+  ["Is there a free trial?", "Yes. Sign up with your business email and confirm it: your 14-day trial starts at once, with no credit card. It includes up to 100 leads, 100 cold emails in total, and your first 30 emails written and sent for you. After that you approve each email until you choose a plan."],
   ["Is this legal?", "AdxLead is built for B2B outreach with an unsubscribe link and your postal address in every email, and it stops when someone opts out. Rules differ by country, so check what applies to you."],
 ];

@@ -43,3 +43,11 @@ def test_www_moves_to_the_bare_domain(client, monkeypatch):  # noqa: F811
     assert r.status_code == 301 and r.headers["Location"] == "https://adxlead.com/pricing?a=1"
     r = client.post("/webhooks/stripe/1", base_url="https://www.adxlead.com")
     assert r.status_code == 308 and r.headers["Location"] == "https://adxlead.com/webhooks/stripe/1"
+
+
+def test_new_marketing_pages_are_website_pages():
+    from salesagent.web.app import _is_site_page
+    for p in ("/outbound-sales-agent", "/inbound-sales-agent", "/proposal-and-payments", "/compare", "/compare/adxlead-vs-11x",
+              "/tools/sales-roi-calculator", "/outbound-sales-agent.html"):
+        assert _is_site_page(p), p
+    assert not _is_site_page("/compare-campaigns") and not _is_site_page("/today")

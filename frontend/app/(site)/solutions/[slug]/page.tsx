@@ -1,8 +1,10 @@
+import { pageMeta } from "@/components/site/meta";
 import { JsonLd, breadcrumbs } from "@/components/site/schema";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { CtaBand, PageIntro, btn, btnGhost } from "@/components/site/chrome";
+import { CtaBand, PageIntro } from "@/components/site/chrome";
+import { btn, btnGhost } from "@/components/site/styles";
 import { SOLUTIONS } from "@/components/site/content";
 
 /** Meta description: whole words, at most 158 characters. */
@@ -16,7 +18,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const { slug } = await params;
   const s = SOLUTIONS.find((x) => x.slug === slug);
   if (!s) return {};
-  return { title: s.title, description: clip(s.intro), alternates: { canonical: `/solutions/${s.slug}` } };
+  return pageMeta({ title: s.title, description: clip(s.intro), path: `/solutions/${s.slug}` });
 }
 
 export default async function SolutionPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -28,7 +30,7 @@ export default async function SolutionPage({ params }: { params: Promise<{ slug:
     <>
       <JsonLd data={faqLd} />
       <JsonLd data={breadcrumbs([["Home", "/"], [s.menu, `/solutions/${s.slug}`]])} />
-      <PageIntro title={s.headline} actions={<><Link href="/contact" className={btn}>Request access</Link><Link href="/pricing" className={btnGhost}>See pricing</Link></>}>
+      <PageIntro title={s.headline} actions={<><a href="/signup" className={btn}>Start free trial</a><Link href="/pricing" className={btnGhost}>See pricing</Link></>}>
         <p>{s.intro}</p>
         <p className="mt-4 text-[16px]">For {s.buyers.charAt(0).toLowerCase() + s.buyers.slice(1)}</p>
       </PageIntro>

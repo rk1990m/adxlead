@@ -1,12 +1,12 @@
-import type { Metadata } from "next";
+import { pageMeta } from "@/components/site/meta";
 import { SectionsPage } from "@/components/site/simple";
 import { LEGAL, updatedLine } from "@/components/site/legal";
 
-export const metadata: Metadata = {
+export const metadata = pageMeta({
   title: "Refund policy",
   description: "A free 14-day trial before you pay, a full refund within 7 days of your first payment, cancel any month, and no refund for accounts closed for misuse.",
-  alternates: { canonical: "/refunds" },
-};
+  path: "/refunds",
+});
 
 export default function Refunds() {
   return (

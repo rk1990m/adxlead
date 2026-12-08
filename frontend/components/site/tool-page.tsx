@@ -4,16 +4,18 @@ import { TOOLS } from "./tools-list";
 import { JsonLd, breadcrumbs } from "./schema";
 
 /** Layout for one free tool: intro, the tool, plain explanations, FAQ, the other tools. */
-export function ToolPage({ slug, title, intro, tool, sections, faq }: {
+export function ToolPage({ slug, title, intro, tool, sections, faq, cta }: {
   slug: string; title: string; intro: React.ReactNode; tool: React.ReactNode;
-  sections: [string, React.ReactNode][]; faq: [string, string][];
+  sections: [string, React.ReactNode][]; faq: [string, string][]; cta?: { title: string; text: string };
 }) {
+  const summary = TOOLS.find((t) => t.slug === slug)?.summary;
   const others = TOOLS.filter((t) => t.slug !== slug);
   const ld = {
     "@context": "https://schema.org",
     "@graph": [
       { "@type": "WebApplication", name: title, url: `https://adxlead.com/tools/${slug}`, applicationCategory: "BusinessApplication",
-        operatingSystem: "Any", offers: { "@type": "Offer", price: "0", priceCurrency: "USD" } },
+        ...(summary ? { description: summary } : {}), browserRequirements: "Requires JavaScript", isAccessibleForFree: true,
+        operatingSystem: "Any", offers: { "@type": "Offer", price: "0", priceCurrency: "USD" }, publisher: { "@id": "https://adxlead.com/#org" } },
       { "@type": "FAQPage", mainEntity: faq.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) },
     ],
   };
@@ -27,19 +29,19 @@ export function ToolPage({ slug, title, intro, tool, sections, faq }: {
       </section>
       <section className="border-b border-line">
         <div className="mx-auto max-w-6xl px-5 py-14 sm:px-8">
-          <dl className="divide-y divide-line border-y border-line">
+          <div className="divide-y divide-line border-y border-line">
             {sections.map(([t, d]) => (
-              <div key={t} className="grid gap-2 py-7 md:grid-cols-[18rem_1fr] md:gap-10">
-                <dt className="text-[18px] font-medium">{t}</dt>
-                <dd className="prose-site max-w-[66ch] text-[16px] text-muted [&>p:first-child]:mt-0">{d}</dd>
-              </div>
+              <section key={t} className="grid gap-2 py-7 md:grid-cols-[18rem_1fr] md:gap-10">
+                <h2 className="text-[18px] font-medium">{t}</h2>
+                <div className="prose-site max-w-[66ch] text-[16px] text-muted [&>p:first-child]:mt-0">{d}</div>
+              </section>
             ))}
-          </dl>
+          </div>
           <h2 className="mt-14 text-[1.75rem]">Questions</h2>
           <div className="mt-4 divide-y divide-line border-y border-line">
             {faq.map(([q, a]) => (
               <details key={q} className="group py-5">
-                <summary className="cursor-pointer list-none text-[17px] font-medium marker:hidden">{q}</summary>
+                <summary className="min-h-12 cursor-pointer list-none text-[17px] font-medium marker:hidden">{q}</summary>
                 <p className="mt-2 max-w-[66ch] text-[16px] text-muted">{a}</p>
               </details>
             ))}
@@ -57,8 +59,8 @@ export function ToolPage({ slug, title, intro, tool, sections, faq }: {
           </ul>
         </div>
       </section>
-      <CtaBand title="Find clients and email them from a domain that's ready"
-        text="AdxLead finds your buyers, checks your mailboxes and follows up until they reply." />
+      <CtaBand title={cta?.title || "Find clients and email them from a domain that's ready"}
+        text={cta?.text || "AdxLead's outbound agent finds your buyers and checks your mailboxes every day; the inbound agent answers people who contact you first."} />
     </>
   );
 }

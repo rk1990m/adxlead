@@ -295,7 +295,8 @@ CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 
 # audit, proposal and unsubscribe pages keep the strict policy above, so no lead data reaches Google.
 LANDING_PATHS = ("/", "/index.html")
 SITE_PREFIXES = ("/features", "/solutions", "/pricing", "/agencies", "/safety", "/security", "/help", "/about",
-                 "/contact", "/terms", "/acceptable-use", "/cookies", "/refunds", "/tools", "/blog", "/trial", "/dpa", "/welcome")
+                 "/contact", "/terms", "/acceptable-use", "/cookies", "/refunds", "/tools", "/blog", "/trial", "/dpa", "/welcome",
+                 "/outbound-sales-agent", "/inbound-sales-agent", "/proposal-and-payments", "/compare")
 
 
 def _is_site_page(path):

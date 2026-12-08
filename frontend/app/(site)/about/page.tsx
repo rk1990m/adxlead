@@ -1,11 +1,11 @@
-import type { Metadata } from "next";
+import { pageMeta } from "@/components/site/meta";
 import { CtaBand, PageIntro } from "@/components/site/chrome";
 
-export const metadata: Metadata = {
-  title: { absolute: "About AdxLead: a sales tool built for Cloudesk Work first" },
-  description: "AdxLead started as the tool that finds clients for Cloudesk Work, a company that provides developers on monthly plans.",
-  alternates: { canonical: "/about" },
-};
+export const metadata = pageMeta({
+  title: "About AdxLead: a sales tool built for Cloudesk Work first",
+  description: "AdxLead started as the AI sales agent that finds clients for Cloudesk Work, a company that provides developers on monthly plans. Now it's open to other businesses.",
+  path: "/about", absolute: true,
+});
 
 export default function About() {
   return (

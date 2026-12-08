@@ -288,7 +288,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 - Sign-up / sign-in (`accounts.py`, routes `/auth/signup|verify|resend-verify|forgot|reset`, pages `/signup /verify /forgot
   /reset`): business email only (free + disposable domains refused, MX required), one account per domain, banned domains
   can't return, 3 sign-ups/hour and 6/day per IP, honeypot `website_url` + 3-second minimum (bots get a fake "ok"), password
-  >= 10 chars, terms version + IP recorded. Invite-only beta: new accounts are `pending` until the owner approves them in
+  >= 10 chars, terms version + IP recorded. Open sign-up (owner's pick 2026-12-08): new accounts are `pending`; confirming the
+  business email (`/auth/verify` -> `accounts.auto_approve`) makes them active and starts the trial while platform setting
+  `signup_auto_approve` is on (default; Admin switch `POST /admin/signup-auto-approve {on}`); never re-opens suspended/banned.
+  With it off they wait for the owner in
   Admin (`POST /admin/accounts/<id>/status` active|suspended|banned; approving starts the trial; suspend/ban sign everyone
   out via `users.token_version`). Owner still signs in with DASHBOARD_USER; customers with their email (`session.uid`).
   Links in auth emails use APP_URL, never the Host header. Tokens: single use, expiring, only SHA-256 stored.
@@ -440,7 +443,15 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
 ## Frontend rules
 - App sidebar (`components/shell/app-shell.tsx` NAV_GROUPS): Overview/Today, then groups Outbound (campaigns, hunter, auditor, leads, mailboxes, emails), Inbound (inbound leads, bulk email = /bulk: AdxLead Bulk + link to the Mailchimp/Brevo tab), Sales (inbox, pipeline, calendar, proposals, reports), Account.
 - Public website = route group `app/(site)` (layout with header/footer, `components/site/*`; copy in
-  `components/site/content.ts`): home, features, solutions/[slug] (5 targets), pricing (USD + INR toggle, numbers
+  `components/site/content.ts`). Positioning (owner 2026-12-08): an AI sales agent with two equal engines, outbound and
+  inbound (`INBOUND_FEATURES`), both ending in proposal + payment link. Never claim "under 60 seconds" (say "within minutes":
+  first 10 inbound replies of a campaign wait for approval, inbox read every 3 min). Pages: home (hero tab switcher
+  `hero-demo.tsx`, two tracks, `stack-compare.tsx` table with sourced competitor prices + CHECKED date, hidden `proof.tsx`
+  until real testimonials exist), outbound-sales-agent, inbound-sales-agent, proposal-and-payments, compare + compare/[slug]
+  (`compare-data.ts`, only facts from vendors' own pages), tools/sales-roi-calculator (client-side), long pages via
+  `landing.tsx`; every page's metadata via `meta.ts::pageMeta` (canonical + OG/Twitter); new top-level marketing routes must
+  be added to `web/app.py::SITE_PREFIXES`; button styles live in `styles.ts` (plain module: server pages can't use strings
+  exported from the "use client" chrome). Also features, solutions/[slug] (5 targets), pricing (USD + INR toggle, numbers
   from `/public/plans`), agencies, safety, security, help + help/[slug] guides, about, contact (early-access form),
   terms, acceptable-use, cookies, refunds; sitemap.ts/robots.ts. ONE theme everywhere - website, app, sign-in pages and
   the Flask public pages (owner's pick): paper #f5f5fa, slate `post` #2f3a4a (solid buttons, logo, sign-in panel), lavender

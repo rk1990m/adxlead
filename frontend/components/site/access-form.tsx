@@ -25,8 +25,8 @@ export function AccessForm() {
   if (send.isSuccess) {
     return (
       <div className="rounded-lg border border-line bg-white p-8" role="status">
-        <h2 className="text-[1.5rem]">Thanks, we have your request</h2>
-        <p className="mt-2 max-w-[50ch] text-[16px] text-muted">We&apos;ll write to {f.email.trim()} within two working days to set up your account. Nothing else is sent to that address.</p>
+        <h2 className="text-[1.5rem]">Thanks, we have your message</h2>
+        <p className="mt-2 max-w-[50ch] text-[16px] text-muted">We&apos;ll write to {f.email.trim()} within two working days. Nothing else is sent to that address.</p>
       </div>
     );
   }
@@ -56,8 +56,8 @@ export function AccessForm() {
       <div aria-hidden className="absolute -left-[9999px] h-0 w-0 overflow-hidden"><label>Company URL<input tabIndex={-1} autoComplete="off" value={f.company_url} onChange={set("company_url")} /></label></div>
       {send.isError && <p className="rounded-lg bg-danger-tint px-3.5 py-2.5 text-[15px] text-danger">{(send.error as Error).message || "The request didn't go through. Try again in a minute."}</p>}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-[14px] text-muted">We only use your email to set up your account.</p>
-        <button type="submit" className={btn} disabled={send.isPending}>{send.isPending ? "Sending..." : "Request access"}</button>
+        <p className="text-[14px] text-muted">We only use your email to answer you.</p>
+        <button type="submit" className={btn} disabled={send.isPending}>{send.isPending ? "Sending..." : "Send message"}</button>
       </div>
     </form>
   );

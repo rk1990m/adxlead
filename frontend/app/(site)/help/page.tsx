@@ -1,13 +1,13 @@
-import type { Metadata } from "next";
+import { pageMeta } from "@/components/site/meta";
 import Link from "next/link";
 import { PageIntro } from "@/components/site/chrome";
 import { GUIDES } from "@/components/site/content";
 
-export const metadata: Metadata = {
-  title: { absolute: "AdxLead help centre: setup guides" },
+export const metadata = pageMeta({
+  title: "AdxLead help centre: setup guides",
   description: "Step-by-step guides: connect a mailbox, set up SPF, DKIM and DMARC, use your own link domain, create your first campaign, connect Mailchimp or Brevo.",
-  alternates: { canonical: "/help" },
-};
+  path: "/help", absolute: true,
+});
 
 export default function Help() {
   return (

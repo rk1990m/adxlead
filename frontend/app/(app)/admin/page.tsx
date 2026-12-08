@@ -21,7 +21,7 @@ type Overview = {
     bulk: { stage: "test1" | "test2" | "full" | "paused"; paused_reason: string | null; sent_month: number; credits: number; monthly: number | null } | null }[];
   plans: { id: string; name: string; price_usd: number; for: string; limits: Limits; features?: string[] }[];
   ai: { order: string[]; ready: boolean; writer: string | null; reviewer: string | null };
-  platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string; customers_paused: boolean; platform_mail: boolean; platform_mail_via: "resend" | "smtp" | "fallback";
+  platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string; customers_paused: boolean; signup_auto_approve: boolean; platform_mail: boolean; platform_mail_via: "resend" | "smtp" | "fallback";
     offsite: { configured: boolean; last_at: string | null; ok: boolean; result: string | null } };
   limits: { bounce: number; unsubscribe: number; min_sent: number; days: number };
 };
@@ -57,6 +57,20 @@ function PlatformMailTest() {
 }
 
 /** One switch that stops every customer account from finding and sending; your own work keeps running. */
+function AutoApproveSwitch({ on }: { on: boolean }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const m = useMutation({
+    mutationFn: (v: boolean) => api.post("/admin/signup-auto-approve", { on: v }),
+    onSuccess: (_r, v) => { qc.invalidateQueries({ queryKey: ["admin"] }); toast.success(v ? "New accounts start at once" : "New accounts wait for approval"); },
+    onError: (e: Error) => toast.error(e),
+  });
+  return (
+    <button className="rounded-md border border-line px-3 py-1.5 text-[13px] font-medium hover:bg-sunken disabled:opacity-50"
+      disabled={m.isPending} onClick={() => m.mutate(!on)}>{on ? "Approve new accounts myself" : "Open sign-up (auto-approve)"}</button>
+  );
+}
+
 function CustomersSwitch({ paused }: { paused: boolean }) {
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -234,6 +248,10 @@ export default function AdminPage() {
             <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-4">
               <CustomersSwitch paused={d.platform.customers_paused} />
               <p className="text-[12.5px] text-muted">{d.platform.customers_paused ? "Customer accounts are paused. Only your own work is running." : "Use it if something looks wrong across many accounts at once."}</p>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <AutoApproveSwitch on={d.platform.signup_auto_approve} />
+              <p className="text-[12.5px] text-muted">{d.platform.signup_auto_approve ? "Open sign-up: a confirmed business email starts the 14-day trial at once." : "New accounts wait for you to approve them below."}</p>
             </div>
             {(stale(d.platform.last_work, 30) || stale(d.platform.last_find, 26 * 60)) &&
               <p className="mt-3 text-[12.5px] text-amber">A job hasn&apos;t run on time. On the server, check the schedule with: crontab -l</p>}

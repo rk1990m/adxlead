@@ -6,7 +6,8 @@ Sign-up is built to keep out spam and repeat trials:
 - one account per business domain, and never a domain whose account was banned;
 - rate limits per IP (and per email for password resets), a hidden honeypot field and a minimum time to fill the
   form, so scripts fail quietly;
-- invite-only beta: new accounts start "pending" and send nothing until the owner approves them (admin panel);
+- new accounts start "pending" and send nothing; confirming the business email approves them at once while the
+  platform setting `signup_auto_approve` is on (default), else the owner approves them in the admin panel;
 - the terms version accepted, the time and the IP are recorded.
 Verification and reset links are single-use, expire, and only their SHA-256 hash is stored.
 """
@@ -183,6 +184,23 @@ def signup(conn, data, ip, has_mx):
     return acct, uid, token
 
 
+def auto_approve_on(conn):
+    return (db.get_setting(conn, "signup_auto_approve") or "1") != "0"
+
+
+def auto_approve(conn, user_id, sender=None):
+    """After a verified business email: start the trial of a pending account that was never approved, when the
+    owner's switch is on. Suspended or banned accounts are never touched. Returns True when it approved."""
+    if not auto_approve_on(conn):
+        return False
+    row = conn.execute("SELECT a.id, a.status, a.approved_at FROM users u JOIN accounts a ON a.id=u.account_id "
+                       "WHERE u.id=?", (user_id,)).fetchone()
+    if not row or row["id"] == 1 or row["status"] != "pending" or row["approved_at"]:
+        return False
+    set_status(conn, row["id"], "active", sender=sender)
+    return True
+
+
 def make_token(conn, user_id, purpose, hours):
     raw = secrets.token_urlsafe(32)
     conn.execute("INSERT INTO auth_tokens (token_hash, user_id, purpose, expires_at, created_at) VALUES (?,?,?,?,?)",
@@ -310,7 +328,7 @@ def status_email(status, reason, trial_ends=None, first_approval=False):
     if status == "active" and first_approval:
         trial = f"Your free trial runs until {trial_ends[:10]}.\n\n" if trial_ends else ""
         return ("Your AdxLead account is ready",
-                f"Good news: your AdxLead account has been approved.\n\n{trial}Sign in and set up your first campaign:\n{login}\n\n"
+                f"Good news: your AdxLead account is ready.\n\n{trial}Sign in and set up your first campaign:\n{login}\n\n"
                 "Please keep to our acceptable use policy: only email businesses with a real reason to hear from you, "
                 "and stop when someone asks.\n\nAdxLead")
     if status == "active":

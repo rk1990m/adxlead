@@ -35,6 +35,19 @@ export function usePlans() {
     initialData: generated as { plans: PublicPlan[] }, initialDataUpdatedAt: 0 });
 }
 
+const fmtN = (v?: number | null) => (v ?? 0).toLocaleString("en-US");
+/** Five short lines per plan for the home page, built from the plan's real limits. */
+function summary(p: PublicPlan): string[] {
+  const l = p.limits;
+  return [
+    `${fmtN(l.contacted_per_month)} new outbound leads contacted a month`,
+    "Inbound leads from forms and email, no monthly cap",
+    `${fmtN(l.mailboxes)} sending mailbox${l.mailboxes === 1 ? "" : "es"}, ${fmtN(l.campaigns)} campaign${l.campaigns === 1 ? "" : "s"}`,
+    "Proposals with Stripe or Razorpay payment links",
+    "Approval mode on by default",
+  ];
+}
+
 export function PricingTable({ compact = false }: { compact?: boolean }) {
   const q = usePlans();
   const [cur, setCur] = useCurrency();
@@ -62,6 +75,11 @@ export function PricingTable({ compact = false }: { compact?: boolean }) {
               </div>
               <p className="mt-4"><span className="text-[2.75rem] font-semibold leading-none tracking-[-0.02em]">{price(p, cur)}</span><span className="text-[15px] text-muted"> a month</span></p>
               <p className="mt-3 text-[15px] text-muted">{p.for}</p>
+              {compact && (
+                <ul className="mt-5 space-y-2 text-[15px]">
+                  {summary(p).map((f) => <li key={f} className="flex gap-2.5"><Check className="mt-1 size-4 shrink-0 text-lav-ink" aria-hidden />{f}</li>)}
+                </ul>
+              )}
               {!compact && (
                 <ul className="mt-5 space-y-2 text-[15px]">
                   {p.features.map((f) => <li key={f} className="flex gap-2.5"><Check className="mt-1 size-4 shrink-0 text-lav-ink" aria-hidden />{f}</li>)}
@@ -75,7 +93,7 @@ export function PricingTable({ compact = false }: { compact?: boolean }) {
         ))}
       </div>
       <p className="mt-4 text-[14px] text-muted">
-        {cur === "inr" ? "Prices in rupees are for businesses in India, paid with Razorpay. Taxes extra where they apply." : "Paid by card with Stripe. Taxes extra where they apply."} Every account starts with a free 14-day trial when sign-up opens.
+        {cur === "inr" ? "Prices in rupees are for businesses in India, paid with Razorpay. Taxes extra where they apply." : "Paid by card with Stripe. Taxes extra where they apply."} Every account starts with a free 14-day trial, no card needed.
       </p>
     </div>
   );

@@ -8,4 +8,6 @@ export const TOOLS = [
     summary: "Paste a cold email to find the words, links and habits that send it to spam, before you send it." },
   { slug: "website-audit", name: "Free website audit", menu: "Website audit",
     summary: "18 quick checks on any homepage: security, speed, mobile, Google basics and how visitors get in touch." },
+  { slug: "sales-roi-calculator", name: "Sales ROI calculator", menu: "Sales ROI calculator",
+    summary: "Work out what slow inbound replies cost you and what an outbound pipeline could be worth, with your own numbers." },
 ] as const;

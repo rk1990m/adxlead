@@ -1,13 +1,13 @@
-import type { Metadata } from "next";
+import { pageMeta } from "@/components/site/meta";
 import Link from "next/link";
 import { CtaBand, PageIntro } from "@/components/site/chrome";
 import { PlanCompare, PricingTable } from "@/components/site/pricing";
 
-export const metadata: Metadata = {
-  title: { absolute: "AdxLead pricing in US dollars and Indian rupees" },
-  description: "Starter, Growth and Agency plans. Every plan includes finding, checking, writing, replies and proposals, with AI included. Free 14-day trial when sign-up opens.",
-  alternates: { canonical: "/pricing" },
-};
+export const metadata = pageMeta({
+  title: "AdxLead pricing in US dollars and Indian rupees",
+  description: "Starter, Growth and Agency plans. Every plan includes finding, checking, writing, replies and proposals, with AI included. Free 14-day trial, no card.",
+  path: "/pricing", absolute: true,
+});
 
 const FAQ: [string, string][] = [
   ["What counts as a lead contacted?", "A lead that gets its first email that month. Finding, checking and skipping leads is not counted, and follow-ups to the same lead are free."],

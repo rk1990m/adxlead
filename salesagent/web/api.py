@@ -339,9 +339,14 @@ def auth_signup():
 
 @bp.post("/auth/verify")
 def auth_verify():
-    uid = accounts.verify_email(_app().platform_conn(), body().get("token"))
+    pc = _app().platform_conn()
+    uid = accounts.verify_email(pc, body().get("token"))
     if not uid:
         return jsonify(error="bad_token", message="This link has expired or was already used. Log in to get a new one."), 400
+    try:
+        accounts.auto_approve(pc, uid)          # open sign-up: a confirmed business email starts the trial
+    except Exception as exc:
+        log.warning("Auto-approve failed: %s", exc)
     return jsonify(ok=True)
 
 
@@ -3209,7 +3214,7 @@ def admin_overview():
         platform={"server_ips": server, "scraper_concurrency": ((conf.get("hunter") or {}).get("maps") or {}).get("scraper", {}).get("concurrency"),
                   "last_find": db.get_setting(c, "last_run:find"), "last_work": db.get_setting(c, "last_run:work"),
                   "autopilot_paused": db.autopilot_paused(c), "public_address": env("PUBLIC_BASE_URL") or "",
-                  "customers_paused": abuse.platform_paused(c), "platform_mail": platform_mail.configured(), "platform_mail_via": platform_mail.provider(),
+                  "customers_paused": abuse.platform_paused(c), "signup_auto_approve": (db.get_setting(_app().platform_conn(), "signup_auto_approve") or "1") != "0", "platform_mail": platform_mail.configured(), "platform_mail_via": platform_mail.provider(),
                   "offsite": _offsite_status(c)},
         limits={"bounce": abuse.MAX_BOUNCE_RATE, "unsubscribe": abuse.MAX_UNSUB_RATE, "min_sent": abuse.MIN_SENT, "days": abuse.HEALTH_DAYS})
 
@@ -3540,6 +3545,15 @@ def admin_support_check():
         return jsonify(support.run(_app().platform_conn()))
     except Exception as exc:
         return jsonify(error="failed", message=f"Couldn't read the inbox: {str(exc)[:200]}"), 400
+
+
+@bp.post("/admin/signup-auto-approve")
+@admin_required
+def admin_signup_auto_approve():
+    """Owner's switch: on = a confirmed business email starts the trial at once; off = new accounts wait for approval."""
+    on = bool(body().get("on"))
+    db.set_setting(_app().platform_conn(), "signup_auto_approve", "1" if on else "0")
+    return jsonify(on=on)
 
 
 @bp.post("/admin/customers-paused")

@@ -1,13 +1,13 @@
-import type { Metadata } from "next";
+import { pageMeta } from "@/components/site/meta";
 import Link from "next/link";
 import { CtaBand, PageIntro } from "@/components/site/chrome";
 import { TOOLS } from "@/components/site/tools-list";
 
-export const metadata: Metadata = {
+export const metadata = pageMeta({
   title: "Free email deliverability and website tools",
   description: "Free tools, no sign-up: SPF, DKIM and DMARC checker, domain and IP blacklist checker, email spam checker and a website audit tool.",
-  alternates: { canonical: "/tools" },
-};
+  path: "/tools",
+});
 
 export default function Tools() {
   return (

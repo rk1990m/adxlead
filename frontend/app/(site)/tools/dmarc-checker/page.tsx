@@ -1,13 +1,13 @@
-import type { Metadata } from "next";
+import { pageMeta } from "@/components/site/meta";
 import Link from "next/link";
 import { ToolPage } from "@/components/site/tool-page";
 import { DnsTool } from "@/components/site/tools";
 
-export const metadata: Metadata = {
+export const metadata = pageMeta({
   title: "Free SPF, DKIM and DMARC record checker",
-  description: "Free SPF record checker, DKIM lookup and DMARC record checker in one. See what's missing and get the exact DNS record to add. No sign-up.",
-  alternates: { canonical: "/tools/dmarc-checker" },
-};
+  description: "Free SPF record checker, DKIM lookup and DMARC record checker in one. See what's missing and copy the exact DNS record to add. No sign-up, nothing stored.",
+  path: "/tools/dmarc-checker",
+});
 
 export default function DmarcChecker() {
   return (
@@ -26,6 +26,13 @@ export default function DmarcChecker() {
           <p>Keep the spam rate below 0.3% (Google's limit); under 0.1% is safer. Charts only fill in once you send a fair amount of email to Gmail each day, so a new or small sender may see no data at first.</p>
           <p>To set it up, sign in at postmaster.google.com, add your domain and add the TXT record Google gives you to your DNS. Full walkthrough: <Link href="/blog/google-postmaster-tools">Google Postmaster Tools in 2026</Link>.</p></>],
         ["Before cold email", <p key="5">Set all three up on the domain you send from and wait a day before sending. Many teams send cold email from a second domain (for example getyourbusiness.com) so their main domain stays safe. Our guide walks through it: <Link href="/help/spf-dkim-dmarc">Set up SPF, DKIM and DMARC</Link>.</p>],
+        ["How to read the results", <><p key="r1">Each record gets a plain verdict. <strong>Pass</strong> means the record exists and looks right. <strong>Warning</strong> means it exists but something weakens it, for example an SPF record that ends in <code>+all</code> (anyone may send as you), more than ten DNS lookups, or a DMARC policy with no report address. <strong>Missing</strong> means inboxes can&apos;t find it at all.</p>
+          <p>When something is missing or wrong, the checker writes the record you need, ready to copy into your DNS. Paste it at your domain provider (GoDaddy, Namecheap, Cloudflare, Hostinger and so on), wait a few minutes, and check again.</p></>],
+        ["Common SPF mistakes", <><p key="s1">The most common mistake is two SPF records. A domain may have only one TXT record starting with <code>v=spf1</code>; when there are two, inboxes treat SPF as broken. If you add a new email service, add its <code>include:</code> to the existing record instead of creating another.</p>
+          <p>The second is too many lookups. Each <code>include:</code> can pull in more lookups, and SPF stops working after ten. Remove services you no longer use. The third is ending with <code>+all</code>, which allows every server in the world to send as you. Use <code>~all</code> while you set things up, and <code>-all</code> once you are sure the list is complete.</p></>],
+        ["DMARC policies explained: none, quarantine, reject", <><p key="d1"><code>p=none</code> only watches: emails that fail are delivered as usual, and you receive reports showing who sends mail using your domain. <code>p=quarantine</code> asks inboxes to put failing emails in spam. <code>p=reject</code> asks them to refuse failing emails completely.</p>
+          <p>Move one step at a time. Start at <code>none</code> with a report address (<code>rua=mailto:...</code>), read the reports for two to four weeks, make sure every service you send from passes, then move to <code>quarantine</code>, and later to <code>reject</code> if you want the strongest protection against people pretending to be you.</p></>],
+        ["Set up DNS once, then let AdxLead watch it", <p key="w1">AdxLead checks SPF, DKIM, DMARC and MX on every connected mailbox&apos;s domain each day. If SPF or DMARC fails, that mailbox is held to a low daily limit until it&apos;s fixed, so a broken record never hurts a whole campaign. See how the <Link href="/outbound-sales-agent">outbound sales agent</Link> sends safely, or read <Link href="/blog/what-is-dmarc">what DMARC is, in plain words</Link>.</p>],
       ]}
       faq={[
         ["How long do DNS changes take?", "Usually a few minutes, sometimes up to a few hours. If a record you just added doesn't show, check again later."],

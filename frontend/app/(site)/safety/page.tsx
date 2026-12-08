@@ -1,11 +1,11 @@
-import type { Metadata } from "next";
+import { pageMeta } from "@/components/site/meta";
 import { SectionsPage } from "@/components/site/simple";
 
-export const metadata: Metadata = {
-  title: { absolute: "Safety and control: how AdxLead keeps outreach clean" },
+export const metadata = pageMeta({
+  title: "Safety and control: how AdxLead keeps outreach clean",
   description: "Approval mode, sensitive replies to you, checked emails, safe sending limits, unsubscribes that stick, and addresses that are found, never guessed.",
-  alternates: { canonical: "/safety" },
-};
+  path: "/safety", absolute: true,
+});
 
 export default function Safety() {
   return (

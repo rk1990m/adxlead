@@ -1,12 +1,12 @@
-import type { Metadata } from "next";
+import { pageMeta } from "@/components/site/meta";
 import { SectionsPage } from "@/components/site/simple";
 import { LEGAL, updatedLine } from "@/components/site/legal";
 
-export const metadata: Metadata = {
+export const metadata = pageMeta({
   title: "Data processing addendum",
-  description: "How AdxLead processes personal data for customers under the UK GDPR, the EU GDPR and other laws: roles, security, sub-processors, transfers, breaches and deletion.",
-  alternates: { canonical: "/dpa" },
-};
+  description: "How AdxLead processes personal data for customers under the UK GDPR, the EU GDPR and other laws: roles, security, sub-processors, transfers and deletion.",
+  path: "/dpa",
+});
 
 const SUBPROCESSORS: [string, string, string][] = [
   ["Hostinger", "Hosting and storage", "India"],

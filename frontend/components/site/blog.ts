@@ -1,4 +1,5 @@
-export type Post = { slug: string; title: string; description: string; date: string; minutes: number; body: string };
+export type Post = { slug: string; title: string; description: string; date: string; minutes: number; body: string;
+  /** Short label on the cover, e.g. "Outbound playbook". */ kicker?: string; faq?: [string, string][] };
 
 // Blog posts. Body uses the same simple markdown as the help guides (## / ### headings, - lists, 1. steps,
 // `code`, [links](/path), "> " quoted emails with \\n for line breaks). Facts only: no invented numbers or clients.

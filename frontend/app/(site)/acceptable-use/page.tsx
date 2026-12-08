@@ -1,12 +1,12 @@
-import type { Metadata } from "next";
+import { pageMeta } from "@/components/site/meta";
 import { SectionsPage } from "@/components/site/simple";
 import { LEGAL, updatedLine } from "@/components/site/legal";
 
-export const metadata: Metadata = {
+export const metadata = pageMeta({
   title: "Acceptable use policy",
   description: "AdxLead is for honest, one-to-one business outreach. What you may send, what is never allowed, what we watch, and why misuse means a ban without refund.",
-  alternates: { canonical: "/acceptable-use" },
-};
+  path: "/acceptable-use",
+});
 
 export default function AcceptableUse() {
   return (

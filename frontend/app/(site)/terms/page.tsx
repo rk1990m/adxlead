@@ -1,12 +1,12 @@
-import type { Metadata } from "next";
+import { pageMeta } from "@/components/site/meta";
 import { SectionsPage } from "@/components/site/simple";
 import { LEGAL, updatedLine } from "@/components/site/legal";
 
-export const metadata: Metadata = {
+export const metadata = pageMeta({
   title: "Terms of service",
-  description: "The terms for using AdxLead: business use only, your responsibility for outreach, misuse means suspension without refund, third-party services, billing, liability.",
-  alternates: { canonical: "/terms" },
-};
+  description: "The terms for using AdxLead: business use only, your responsibility for outreach, misuse means suspension without refund, billing, liability.",
+  path: "/terms",
+});
 
 export default function Terms() {
   return (
@@ -15,7 +15,7 @@ export default function Terms() {
       intro={<p>These terms are an agreement between you and {LEGAL.company} (&quot;AdxLead&quot;, &quot;we&quot;) when you sign up for or use AdxLead. By creating an account you confirm you have read and accept them, together with the <a href="/acceptable-use">acceptable use policy</a>, <a href="/privacy">privacy policy</a>, <a href="/refunds">refund policy</a>, <a href="/trial">trial policy</a> and, where we process personal data for you, the <a href="/dpa">data processing addendum</a>. {updatedLine}</p>}
       sections={[
         ["1. Who can use AdxLead", <><p>AdxLead is for businesses only. You must be at least 18, able to make a binding contract, and using AdxLead for your business, not as a consumer. If you sign up for a company, you confirm you are allowed to accept these terms for it.</p>
-          <p>We may refuse any sign-up. During the beta, a new account can send emails only after we approve it.</p></>],
+          <p>We may refuse any sign-up, and we may review a new account and hold it before it sends emails.</p></>],
         ["2. What AdxLead does", <p>AdxLead finds business leads from public sources, checks their websites, writes emails, sends them from mailboxes you connect, sorts replies and helps you send proposals and payment links. You decide what it sends and when; new campaigns start in approval mode. The same public sources are open to every customer, so a lead you find may also be found by others (section 9).</p>],
         ["3. Your account", <><p>Give true details and keep them up to date. Keep your password and sign-in safe and tell us at once if you think someone else has used your account. You are responsible for everything done through your account, by you, your team or anyone you let in.</p>
           <p>One person or business may hold one free trial. Creating extra accounts to get more trials, more leads or to get round a suspension is not allowed.</p></>],

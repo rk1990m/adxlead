@@ -22,11 +22,13 @@ export function ArrowX({ main = "currentColor", accent = "var(--color-lav-ink)",
 export function Wordmark({ className = "text-[19px]", accent = "var(--color-lav-ink)", bg = "var(--color-paper, #f5f5fa)" }:
   { className?: string; accent?: string; bg?: string }) {
   return (
-    <span className={`inline-flex items-baseline font-semibold leading-none tracking-[-0.02em] ${className}`} aria-label="AdxLead" role="img">
-      <span aria-hidden style={{ color: accent }}>@</span>
-      <span aria-hidden>d</span>
+    <span className={`inline-flex items-baseline font-semibold leading-none tracking-[-0.02em] ${className}`}>
+      {/* The visible letters come from CSS (attr), so page text and crawlers read only "AdxLead", never "@ d lead". */}
+      <span className="sr-only">AdxLead</span>
+      <span aria-hidden data-t="@" className="before:content-[attr(data-t)]" style={{ color: accent }} />
+      <span aria-hidden data-t="d" className="before:content-[attr(data-t)]" />
       <span aria-hidden className="ml-[0.03em] mr-[0.01em] inline-flex"><ArrowX accent={accent} bg={bg} /></span>
-      <span aria-hidden className="ml-[0.04em]">lead</span>
+      <span aria-hidden data-t="lead" className="ml-[0.04em] before:content-[attr(data-t)]" />
     </span>
   );
 }

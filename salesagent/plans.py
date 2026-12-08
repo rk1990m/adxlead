@@ -22,7 +22,7 @@ PLANS = [
      "limits": {"business_profiles": 1, "campaigns": 1, "mailboxes": 1, "contacted_per_month": 500}, "seats": 1, "bulk_per_month": 1000,
      "features": ["500 new leads contacted a month", "1 campaign, 1 sending mailbox",
                   "AI builds your playbook from your website", "Leads checked, emails written and checked by AI",
-                  "Replies sorted, booking link sent", "Proposals with your prices", "1,000 newsletter emails a month"]},
+                  "Replies sorted, booking link sent", "Proposals with your prices and payment links", "1,000 newsletter emails a month"]},
     {"id": "growth", "name": "Growth", "price_usd": 149, "price_inr": 5999, "for": "A small team that wants a steady pipeline", "featured": True,
      "limits": {"business_profiles": 1, "campaigns": 3, "mailboxes": 3, "contacted_per_month": 1500}, "seats": 3, "bulk_per_month": 3000,
      "features": ["1,500 new leads contacted a month", "3 campaigns, 3 sending mailboxes", "3 team members",

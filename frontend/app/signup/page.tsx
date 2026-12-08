@@ -4,7 +4,7 @@ import { api, ApiError } from "@/lib/api";
 import { AuthLayout } from "@/components/auth-layout";
 import { Button, Checkbox, Field, Input, PasswordInput } from "@/components/ui";
 
-/** Sign-up (invite-only beta: the account is checked by us before it can send). Work email only. */
+/** Sign-up: business email only; confirming the email starts the trial (unless the owner turned auto-approve off). */
 export default function SignupPage() {
   const [f, setF] = useState({ name: "", company: "", website: "", email: "", password: "", accept_terms: false, website_url: "" });
   const [error, setError] = useState("");
@@ -37,7 +37,7 @@ export default function SignupPage() {
     return (
       <AuthLayout title="Check your email">
         <p className="text-[15px] leading-relaxed text-muted">We sent a confirmation link to <b className="text-ink">{f.email.trim()}</b>. Open it to confirm your address.</p>
-        <p className="mt-3 text-[15px] leading-relaxed text-muted">AdxLead is in invite-only beta: after you confirm, we check each new account (usually within one working day) and email you when it can start sending. Your 14-day trial starts then.</p>
+        <p className="mt-3 text-[15px] leading-relaxed text-muted">Open the link in that email to confirm your address. Your 14-day free trial starts as soon as you confirm, with no card needed.</p>
         <a href="/login" className="mt-6 inline-block text-[14px] font-medium text-pine hover:underline">Go to log in</a>
       </AuthLayout>
     );

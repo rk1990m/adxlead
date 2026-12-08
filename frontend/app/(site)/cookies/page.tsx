@@ -1,13 +1,13 @@
-import type { Metadata } from "next";
+import { pageMeta } from "@/components/site/meta";
 import { SectionsPage } from "@/components/site/simple";
 import { CookieSettingsLink } from "@/components/site/consent";
 import { updatedLine } from "@/components/site/legal";
 
-export const metadata: Metadata = {
+export const metadata = pageMeta({
   title: "Cookie policy",
   description: "Which cookies the AdxLead website and app use: Google tags on the public site only with your consent in the UK and EU, one sign-in cookie in the app.",
-  alternates: { canonical: "/cookies" },
-};
+  path: "/cookies",
+});
 
 export default function Cookies() {
   return (

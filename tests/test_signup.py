@@ -71,8 +71,9 @@ def test_signups_are_rate_limited_per_network(client, mail):  # noqa: F811
 
 
 def test_full_flow_pending_until_approved_then_trial_starts(client, mail):  # noqa: F811
-    assert signup(client).get_json() == {"ok": True}
     pc = webapp.platform_conn()
+    db.set_setting(pc, "signup_auto_approve", "0")           # owner approves by hand
+    assert signup(client).get_json() == {"ok": True}
     acct = pc.execute("SELECT * FROM accounts WHERE domain='rankstudio.example'").fetchone()
     user = pc.execute("SELECT * FROM users WHERE email=?", (GOOD["email"],)).fetchone()
     assert acct["status"] == "pending" and acct["plan"] == "trial" and user["terms_version"]
@@ -266,3 +267,20 @@ def test_admin_test_email_route(client, platform_outbox):  # noqa: F811
     assert a.post("/admin/platform-mail/test", {"to": "nope"}).status_code == 400
     r = a.post("/admin/platform-mail/test", {"to": "me@owner.example"})
     assert r.status_code == 200 and platform_outbox[-1][0] == "me@owner.example"
+
+
+def test_open_signup_confirmed_email_starts_trial(client, mail):  # noqa: F811
+    pc = webapp.platform_conn()
+    assert signup(client).get_json() == {"ok": True}
+    acct = pc.execute("SELECT * FROM accounts WHERE domain='rankstudio.example'").fetchone()
+    assert acct["status"] == "pending" and acct["id"] not in db.accounts_to_run(pc)    # not before the email is confirmed
+    assert post(client, "/api/v1/auth/verify", {"token": token_from(mail[0][2])}).get_json() == {"ok": True}
+    row = pc.execute("SELECT * FROM accounts WHERE id=?", (acct["id"],)).fetchone()
+    assert row["status"] == "active" and row["trial_ends_at"] and acct["id"] in db.accounts_to_run(pc)
+    # a suspended account is never re-opened by confirming again
+    accounts.set_status(pc, acct["id"], "suspended")
+    uid = pc.execute("SELECT id FROM users WHERE account_id=?", (acct["id"],)).fetchone()["id"]
+    assert accounts.auto_approve(pc, uid) is False
+    owner = Api(webapp.app.test_client())
+    assert owner.post("/admin/signup-auto-approve", {"on": False}).get_json()["on"] is False
+    assert owner.get("/admin/overview").get_json()["platform"]["signup_auto_approve"] is False

@@ -1,13 +1,13 @@
-import type { Metadata } from "next";
+import { pageMeta } from "@/components/site/meta";
 import Link from "next/link";
 import { CtaBand, PageIntro } from "@/components/site/chrome";
 import { POSTS } from "@/components/site/blog";
 
-export const metadata: Metadata = {
+export const metadata = pageMeta({
   title: "Blog: cold email, deliverability and clients",
   description: "Practical guides on cold email follow-ups, SPF, DKIM and DMARC, Google Postmaster Tools and getting more clients for your agency.",
-  alternates: { canonical: "/blog" },
-};
+  path: "/blog",
+});
 
 
 export default function Blog() {

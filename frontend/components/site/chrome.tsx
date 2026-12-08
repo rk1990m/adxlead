@@ -8,18 +8,25 @@ import { cx } from "@/components/ui";
 import { SOLUTIONS } from "./content";
 import { TOOLS } from "./tools-list";
 import { CookieSettingsLink } from "./consent";
+import { btn, btnGhost } from "./styles";
+export { btn, btnGhost };
 
 const NAV = [
   { href: "/features", label: "Features" },
   { href: "/pricing", label: "Pricing" },
-  { href: "/agencies", label: "For agencies" },
   { href: "/tools", label: "Free tools" },
-  { href: "/help", label: "Help" },
+  { href: "/blog", label: "Blog" },
+];
+
+/** The Solutions menu: the two agents and closing first, then each kind of business. */
+export const AGENT_LINKS = [
+  { href: "/outbound-sales-agent", title: "Outbound sales agent", note: "Finds B2B buyers and emails them from your mailbox." },
+  { href: "/inbound-sales-agent", title: "Inbound sales agent", note: "Answers and qualifies form and email leads in minutes." },
+  { href: "/proposal-and-payments", title: "Proposals and payments", note: "Proposals with Stripe or Razorpay payment links." },
+  { href: "/agencies", title: "For agencies", note: "One account for every client you sell for." },
 ];
 
 /** Primary button style for the public site (solid airmail blue). */
-export const btn = "inline-flex h-11 items-center justify-center rounded-lg bg-post px-5 text-[15px] font-medium text-white transition-colors duration-150 hover:bg-post-deep";
-export const btnGhost = "inline-flex h-11 items-center justify-center rounded-lg border border-line-strong bg-white px-5 text-[15px] font-medium text-ink transition-colors duration-150 hover:border-ink";
 
 /** A header menu that opens a short list of links (click to open; Escape or a click outside closes it). */
 function Dropdown({ id, label, active, open, onToggle, items }: {
@@ -65,11 +72,10 @@ export function SiteHeader() {
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 sm:px-8">
         <Link href="/" className="flex items-center text-post" aria-label="AdxLead home"><Wordmark className="text-[22px]" /></Link>
         <nav ref={navRef} aria-label="Main" className="hidden items-center gap-1 lg:flex">
-          <Link href="/features" className={cx("rounded-md px-3 py-2 text-[15px] hover:text-lav-ink", active("/features") ? "text-lav-ink" : "text-ink")}>Features</Link>
-          <Dropdown id="solutions-menu" label="Who it's for" active={active("/solutions")} open={menu === "solutions"}
+          <Dropdown id="solutions-menu" label="Solutions" active={["/solutions", "/outbound-sales-agent", "/inbound-sales-agent", "/proposal-and-payments", "/agencies", "/compare"].some(active)} open={menu === "solutions"}
             onToggle={() => setMenu((m) => (m === "solutions" ? null : "solutions"))}
-            items={SOLUTIONS.map((s) => ({ href: `/solutions/${s.slug}`, title: s.menu }))} />
-          {NAV.slice(1).map((n) => n.href === "/tools" ? (
+            items={[...AGENT_LINKS, ...SOLUTIONS.map((s) => ({ href: `/solutions/${s.slug}`, title: s.menu }))]} />
+          {NAV.map((n) => n.href === "/tools" ? (
             <Dropdown key={n.href} id="tools-menu" label={n.label} active={active("/tools")} open={menu === "tools"}
               onToggle={() => setMenu((m) => (m === "tools" ? null : "tools"))}
               items={[...TOOLS.map((t) => ({ href: `/tools/${t.slug}`, title: t.menu, note: t.summary })), { href: "/tools", title: "All free tools" }]} />
@@ -87,13 +93,13 @@ export function SiteHeader() {
       </div>
       {open && (
         <nav aria-label="Main" className="border-t border-line bg-white px-5 pb-6 pt-2 lg:hidden">
-          <Link href="/features" className="block border-b border-line py-3 text-[16px]">Features</Link>
-          <p className="pt-4 text-[14px] text-muted">Who it&apos;s for</p>
-          {SOLUTIONS.map((s) => <Link key={s.slug} href={`/solutions/${s.slug}`} className="block py-2 text-[16px]">{s.menu}</Link>)}
-          {NAV.slice(1).map((n) => n.href === "/tools" ? (
+          <p className="pt-3 text-[14px] text-muted">Solutions</p>
+          {AGENT_LINKS.map((a) => <Link key={a.href} href={a.href} className="block py-2.5 text-[16px]">{a.title}</Link>)}
+          {SOLUTIONS.map((s) => <Link key={s.slug} href={`/solutions/${s.slug}`} className="block py-2.5 text-[16px]">{s.menu}</Link>)}
+          {NAV.map((n) => n.href === "/tools" ? (
             <div key={n.href} className="border-t border-line">
               <p className="pt-4 text-[14px] text-muted">{n.label}</p>
-              {TOOLS.map((t) => <Link key={t.slug} href={`/tools/${t.slug}`} className="block py-2 text-[16px]">{t.menu}</Link>)}
+              {TOOLS.map((t) => <Link key={t.slug} href={`/tools/${t.slug}`} className="block py-2.5 text-[16px]">{t.menu}</Link>)}
               <Link href="/tools" className="block pb-3 pt-2 text-[16px]">All free tools</Link>
             </div>
           ) : <Link key={n.href} href={n.href} className="block border-t border-line py-3 text-[16px]">{n.label}</Link>)}
@@ -109,7 +115,8 @@ export function SiteHeader() {
 
 export function SiteFooter() {
   const cols: [string, [string, string][]][] = [
-    ["Product", [["/features", "Features"], ["/pricing", "Pricing"], ["/agencies", "For agencies"], ["/safety", "Safety and control"], ["/security", "Security"]]],
+    ["Product", [["/features", "Features"], ["/outbound-sales-agent", "Outbound sales agent"], ["/inbound-sales-agent", "Inbound sales agent"], ["/proposal-and-payments", "Proposals and payments"], ["/pricing", "Pricing"], ["/agencies", "For agencies"], ["/safety", "Safety and control"], ["/security", "Security"]]],
+    ["Compare", [["/compare/adxlead-vs-11x", "AdxLead vs 11x"], ["/compare/adxlead-vs-artisan", "AdxLead vs Artisan"], ["/compare/adxlead-vs-apollo-instantly", "AdxLead vs Apollo + Instantly"]]],
     ["Who it's for", SOLUTIONS.map((s) => [`/solutions/${s.slug}`, s.menu] as [string, string])],
     ["Free tools", [...TOOLS.map((t) => [`/tools/${t.slug}`, t.menu] as [string, string]), ["/tools", "All tools"]]],
     ["Help", [["/help", "Help centre"], ["/blog", "Blog"], ...GUIDE_LINKS, ["/contact", "Contact"]]],
@@ -117,10 +124,10 @@ export function SiteFooter() {
   ];
   return (
     <footer className="border-t border-line bg-white">
-      <div className="mx-auto grid max-w-6xl gap-10 px-5 py-14 sm:px-8 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[1.2fr_repeat(5,1fr)]">
+      <div className="mx-auto grid max-w-6xl gap-10 px-5 py-14 sm:px-8 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[1.2fr_repeat(6,1fr)]">
         <div>
           <Link href="/" className="flex items-center text-post" aria-label="AdxLead home"><Wordmark className="text-[20px]" bg="#ffffff" /></Link>
-          <p className="mt-3 max-w-[30ch] text-[14px] text-muted">Finds your next clients, writes to them from your own mailbox and follows up until they pay.</p>
+          <p className="mt-3 max-w-[30ch] text-[14px] text-muted">An AI sales agent for outbound and inbound leads, from the first email to the payment.</p>
         </div>
         {cols.map(([title, links]) => (
           <div key={title}>
@@ -158,7 +165,7 @@ export function PageIntro({ title, children, actions }: { title: string; childre
   );
 }
 
-export function CtaBand({ title = "See it work on your own buyers", text = "Tell us what you sell and who buys it. We'll set up your first campaign with you." }: { title?: string; text?: string }) {
+export function CtaBand({ title = "See it work on your own buyers", text = "Start a 14-day free trial with your business email. No card needed, and every email waits for your approval until you say otherwise." }: { title?: string; text?: string }) {
   return (
     <section className="border-t border-line bg-white">
       <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-16 sm:px-8 md:flex-row md:items-end md:justify-between">

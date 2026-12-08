@@ -1,3 +1,4 @@
+import { pageMeta } from "@/components/site/meta";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -12,7 +13,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const g = GUIDES.find((x) => x.slug === slug);
-  return g ? { title: g.title, description: g.summary, alternates: { canonical: `/help/${g.slug}` } } : {};
+  return g ? pageMeta({ title: g.title, description: g.summary.length > 110 ? g.summary : `${g.summary} A step-by-step guide from the AdxLead help centre, about ${g.minutes} minutes.`, path: `/help/${g.slug}` }) : {};
 }
 
 export default async function Guide({ params }: { params: Promise<{ slug: string }> }) {

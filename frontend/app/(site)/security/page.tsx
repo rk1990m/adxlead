@@ -1,11 +1,11 @@
-import type { Metadata } from "next";
+import { pageMeta } from "@/components/site/meta";
 import { SectionsPage } from "@/components/site/simple";
 
-export const metadata: Metadata = {
-  title: { absolute: "Security at AdxLead: how your data is protected" },
+export const metadata = pageMeta({
+  title: "Security at AdxLead: how your data is protected",
   description: "Encrypted keys and passwords, a separate app with no tracking, links on your own domain that never open your dashboard, and data you can delete.",
-  alternates: { canonical: "/security" },
-};
+  path: "/security", absolute: true,
+});
 
 export default function Security() {
   return (
