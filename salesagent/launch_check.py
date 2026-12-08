@@ -32,7 +32,7 @@ def checks(conn, now=None):
          or _set("OPENROUTER_API_KEY"), "Admin > AI"),
         ("Address check (Reoon/ZeroBounce)", _set("REOON_API_KEY") or _set("ZEROBOUNCE_API_KEY"), "Admin, optional"),
         ("Offsite backup set up", offsite.configured(offsite.settings(db.db_path())), "Admin > Offsite backup"),
-        ("Offsite backup last run ok", off.startswith("ok") or " ok " in f" {off} ", "nightly backup cron"),
+        ("Offsite backup last run ok", off.split("|", 1)[-1].startswith("ok"), "nightly backup cron"),
         ("Worker running", worker.alive(conn, now), "systemctl status salesagent-worker"),
         ("Open sign-up (auto-approve)", (db.get_setting(conn, "signup_auto_approve") or "on") != "off",
          "Admin switch"),
