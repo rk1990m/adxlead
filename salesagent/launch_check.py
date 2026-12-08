@@ -16,7 +16,7 @@ def _set(*names):
 def checks(conn, now=None):
     now = now or datetime.now(timezone.utc)
     pay = billing.configured()
-    app_url = env("APP_URL")
+    app_url = env("APP_URL") or env("DASHBOARD_URL")
     off = db.get_setting(conn, "last_run:offsite") or ""
     items = [
         ("Customer billing: Stripe (USD)", pay["stripe"] and _set("SAAS_STRIPE_WEBHOOK_SECRET"),
@@ -27,7 +27,7 @@ def checks(conn, now=None):
          "Admin: PLATFORM_RESEND_* or PLATFORM_SMTP_*; then Send test email"),
         ("Support inbox reading", _set("PLATFORM_IMAP_HOST", "PLATFORM_IMAP_USER", "PLATFORM_IMAP_PASSWORD"),
          "Admin: PLATFORM_IMAP_*"),
-        ("App address (https app. host)", app_url.startswith("https://app."), "APP_URL"),
+        ("App address (https app. host)", app_url.startswith("https://app."), "APP_URL or DASHBOARD_URL"),
         ("AI key", _set("ANTHROPIC_API_KEY") or _set("OPENAI_API_KEY") or _set("GEMINI_API_KEY")
          or _set("OPENROUTER_API_KEY"), "Admin > AI"),
         ("Address check (Reoon/ZeroBounce)", _set("REOON_API_KEY") or _set("ZEROBOUNCE_API_KEY"), "Admin, optional"),
