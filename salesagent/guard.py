@@ -59,8 +59,14 @@ def problems(text, offer, facts="", extra_urls=(), outside_text="", max_len=1500
 
 
 def fence(text, *tags):
-    """Untrusted text placed inside <tag>...</tag>: it can't close the tag itself."""
+    """Untrusted text placed inside <tag>...</tag>: it can't open or close the tag itself, whatever the case, spacing
+    or nesting trick ("</ques</question>tion>" is stripped until nothing is left to strip)."""
     text = text or ""
-    for t in tags:
-        text = text.replace(f"</{t}>", "").replace(f"<{t}>", "")
-    return text
+    if not tags:
+        return text
+    pat = re.compile(r"<\s*/?\s*(?:%s)\s*>" % "|".join(re.escape(t) for t in tags), re.I)
+    while True:
+        new = pat.sub("", text)
+        if new == text:
+            return text
+        text = new

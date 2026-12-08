@@ -18,11 +18,14 @@ const ACCEPT = [".png", ".jpg", ".jpeg", ".webp"];
 
 /** Anything that must never be in a screenshot: password fields, fields marked data-private, and this panel. */
 function keepNode(node: Node) {
-  if (!(node instanceof HTMLElement)) return true;
-  if (node.dataset.helpPanel != null || node.dataset.private != null) return false;
+  if (!(node instanceof Element)) return true;
+  if (node.hasAttribute("data-help-panel") || node.hasAttribute("data-private")) return false;
   if (node instanceof HTMLInputElement && node.type === "password") return false;
   return true;
 }
+
+/** Pages that show other people's accounts or emails: no screenshots there. */
+const NO_SCREENSHOT = ["/admin", "/support-inbox"];
 
 /** The part of the app the user is looking at, as a PNG. Runs only in the browser, only when the user presses the button. */
 async function captureScreen(): Promise<Blob> {
@@ -45,7 +48,8 @@ export function HelpAssistant() {
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    // a dialog opened from the panel (Email support) handles its own Escape first
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("[aria-modal=true]")) setOpen(false); };
     document.addEventListener("keydown", onKey);
     setTimeout(() => panelRef.current?.querySelector<HTMLElement>("[role=tab][aria-selected=true]")?.focus(), 10);
     return () => { document.removeEventListener("keydown", onKey); opener.current?.focus(); };
@@ -147,6 +151,7 @@ function AskTab() {
   useEffect(() => () => { if (shot) URL.revokeObjectURL(shot.url); }, [shot]);
 
   const setImage = (blob: Blob, name: string) => {
+    if (!["image/png", "image/jpeg", "image/webp"].includes(blob.type)) { toast.error("Use a PNG, JPG or WebP image."); return; }
     if (blob.size > 6 * 1024 * 1024) { toast.error("That image is over 6 MB. Take a smaller screenshot."); return; }
     setShot({ blob, url: URL.createObjectURL(blob), name });
   };
@@ -195,6 +200,7 @@ function AskTab() {
 
   const canSend = (text.trim().length > 0 || !!shot) && !ask.isPending;
   const noShots = usage?.screenshots_left === 0;
+  const blocked = NO_SCREENSHOT.some((p) => path === p || path.startsWith(p + "/"));
 
   return (
     <div className="flex h-full flex-col">
@@ -209,7 +215,7 @@ function AskTab() {
                 <li key={q}><button className="text-left text-lav-ink hover:underline" onClick={() => setText(q)}>{q}</button></li>
               ))}
             </ul>
-            <p className="mt-3">Press <span className="font-medium text-ink">Show my screen</span> and the assistant will look at the page you&apos;re on. Password fields are left out, and the picture isn&apos;t saved.</p>
+            <p className="mt-3">Press <span className="font-medium text-ink">Show my screen</span> and the assistant will look at the page you&apos;re on. What&apos;s on the page, including lead details, goes to the AI service to answer you. Passwords, keys and secret links are left out, and the picture isn&apos;t saved.</p>
           </div>
         )}
         <div className="space-y-3">
@@ -230,7 +236,7 @@ function AskTab() {
           <div className="mb-2 flex items-center gap-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={shot.url} alt="Screenshot to send" className="h-14 w-24 rounded border border-line object-cover object-top" />
-            <span className="text-[12px] text-muted">Only you and the assistant see this. It isn&apos;t saved.</span>
+            <span className="text-[12px] text-muted">Sent to the AI service to answer you. It isn&apos;t saved.</span>
             <button onClick={() => setShot(null)} aria-label="Remove screenshot" className="ml-auto rounded p-1 text-muted hover:bg-sunken"><X className="size-4" /></button>
           </div>
         )}
@@ -239,8 +245,8 @@ function AskTab() {
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && canSend) { e.preventDefault(); ask.mutate(); } }} />
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <Button size="sm" variant="ghost" icon={<Camera className="size-3.5" />} loading={capturing} disabled={noShots || !!shot}
-            onClick={takeShot} title={noShots ? "No screenshot checks left today" : undefined}>Show my screen</Button>
+          {!blocked && <Button size="sm" variant="ghost" icon={<Camera className="size-3.5" />} loading={capturing} disabled={noShots || !!shot}
+            onClick={takeShot} title={noShots ? "No screenshot checks left today" : undefined}>Show my screen</Button>}
           <Button size="sm" variant="ghost" icon={<ImagePlus className="size-3.5" />} disabled={noShots || !!shot}
             onClick={() => fileRef.current?.click()} aria-label="Attach a screenshot">Attach</Button>
           <input ref={fileRef} type="file" accept={ACCEPT.join(",")} className="hidden"

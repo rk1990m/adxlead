@@ -349,14 +349,21 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 - Help assistant (`helpbot.py`, `components/help-assistant.tsx`, "Help" button in the top bar, panel in a portal): tab
   "Setup guide" = `helpbot.steps` from real account state (mailbox, DNS health, business details + postal address, link
   domain, active campaign, leads, first email sent; optional inbound link, bulk domain) `GET /help/guide`; tab "Ask the
-  assistant" = AI chat `POST /help/ask` (JSON or multipart, `llm.task("replies")`, prompt = `support.knowledge` + account
-  facts + page path, question fenced in `<question>`; it only explains, never acts). "Show my screen" captures the visible
-  app in the browser (html-to-image; password inputs, `data-private` and the panel left out; preview before sending) or the
-  user attaches/pastes an image -> vault purpose `help_screenshot` (redrawn <= 1600 px) -> `llm.ask(image=)` (Claude /
-  OpenAI / OpenRouter / Gemini image input) -> never stored. Tenant table `help_messages` (text only, 2 days shown);
-  limits per day `helpbot.LIMITS` (trial 15 questions / 3 screenshots ... agency 150/40, owner none). "Email support" =
-  `POST /help/escalate` -> platform `support_messages` (category help_chat, escalated, verified) + platform owner alert,
-  3 a day per account. Tests `tests/test_helpbot.py`.
+  assistant" = AI chat `POST /help/ask` (JSON or multipart, `llm.task("replies")`, 25 s timeout, at most 2 providers;
+  prompt = `support.knowledge` + account facts + page path + the user's own earlier questions only, fenced with
+  `guard.fence`; it only explains, never acts). Order in the route: `helpbot.allowed` (customers: active + not expired,
+  else 403; guide and Email support still work) -> `helpbot.slot()` (2 answers at once per process, else 429) ->
+  `helpbot.reserve` (counted BEFORE any work in `help_usage` per person + 'account' (2x a person) under BEGIN IMMEDIATE,
+  platform cap `PLATFORM_DAILY` in platform `help_platform_usage`; Clear chat never resets it) -> vault -> AI. Answers with
+  any link or email address (`helpbot.unsafe`, screen text could plant one) are replaced by `FALLBACK`. "Show my screen"
+  captures the visible app in the browser (html-to-image; password inputs, anything with `data-private` - 2FA QR/key/codes,
+  calendar secret addresses, bank text, capture/sign-up links - and the panel are left out; hidden on /admin and
+  /support-inbox; preview first) or the user attaches/pastes an image -> vault purpose `help_screenshot` (16 MP max, shrunk
+  before converting, JPEG <= 1600 px) -> `llm.ask(image=)` -> never stored. Mark any new secret on screen `data-private`.
+  Tables `help_messages` (text only, 30 days) and `help_usage` (in `db.SCHEMA`); user key `u<id>.<created stamp>` so a
+  reused user id never sees an old teammate's chat. "Email support" = `POST /help/escalate` -> platform `support_messages`
+  (category help_chat, escalated, user text quoted with "    | ", AI lines labelled) + platform owner alert without
+  customer text, 3 a day per account. Tests `tests/test_helpbot.py`.
 - Greeting (`optout.first_name/greeting_name`, `writer.greeting`, `formats.values`): a real first name ("Hi Priya,"), titles
   dropped; never a role word, the company's own name or a non-word ("Info", "Sales Team"); a shared inbox with no name gets
   "Hi <Company> team," (legal suffixes dropped, <= 4 words), else "Hi there,". Spam words (`quality.SPAM`, incl. risk-free,

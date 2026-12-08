@@ -651,11 +651,13 @@ def radar_list():
 
 
 def _help_user():
-    """(user_key, user id, email) of the signed-in person, for the help chat."""
+    """(user_key, user id, email) of the signed-in person, for the help chat. A customer's key includes when the login
+    was made, so a new teammate who gets a reused user id never sees an old teammate's chat."""
     uid = session.get("uid")
     if uid:
-        row = _app().platform_conn().execute("SELECT email FROM users WHERE id=?", (uid,)).fetchone()
-        return f"u{uid}", uid, (row["email"] if row else "")
+        row = _app().platform_conn().execute("SELECT email, created_at FROM users WHERE id=?", (uid,)).fetchone()
+        stamp = re.sub(r"\D", "", row["created_at"] or "")[:14] if row else "0"
+        return f"u{uid}.{stamp}", uid, (row["email"] if row else "")
     with account_env(None):
         return "owner", None, env("OWNER_EMAIL")
 
@@ -682,20 +684,32 @@ def help_chat():
 @bp.post("/help/ask")
 @api_login_required
 def help_ask():
-    """One help question (JSON or multipart). A screenshot (field `screenshot`) goes through the vault first, is redrawn,
+    """One help question (JSON or multipart). The question is counted first (limits can't be beaten by parallel
+    requests or by clearing the chat), then a screenshot (field `screenshot`) goes through the vault, is redrawn,
     shown to the AI once and never stored."""
     from .. import helpbot
     data = request.form if request.files or request.form else (request.get_json(silent=True) or {})
-    image = None
     f = request.files.get("screenshot")
-    if f:
-        try:
-            (image, _w, _h), _name = vault.receive(conn(), f, "help_screenshot", session.get("user"), notify.owner)
-        except vault.Rejected as exc:
-            return jsonify(error="file_refused", message=exc.message), 400
     key = _help_user()[0]
+    c, pc = conn(), _app().platform_conn()
     try:
-        out = helpbot.ask(conn(), _app().platform_conn(), cfg(), key, data.get("question", ""), data.get("page", ""), image)
+        helpbot.allowed(c, _account_status(), cfg=cfg())
+        if not (data.get("question") or "").strip() and not f:
+            raise ValueError("Type a question or add a screenshot.")
+        with helpbot.slot():
+            token = helpbot.reserve(c, pc, key, bool(f), cfg=cfg())
+            image = None
+            if f:
+                try:
+                    (image, _w, _h), _name = vault.receive(c, f, "help_screenshot", session.get("user"), notify.owner)
+                except vault.Rejected as exc:
+                    helpbot.release(c, pc, token)
+                    return jsonify(error="file_refused", message=exc.message), 400
+            out = helpbot.ask(c, pc, cfg(), key, data.get("question", ""), data.get("page", ""), image, reserved=token)
+    except helpbot.NotAllowed as exc:
+        return jsonify(error="not_allowed", message=str(exc)), 403
+    except helpbot.Busy as exc:
+        return jsonify(error="busy", message=str(exc)), 429
     except helpbot.LimitReached as exc:
         return jsonify(error="limit", message=str(exc)), 429
     except ValueError as exc:

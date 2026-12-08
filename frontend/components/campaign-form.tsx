@@ -444,7 +444,7 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
                 {f.provider === "stripe" && <Field label="Secret key" htmlFor="p-ss" hint={campaign?.payment.stripe_secret_set ? "Saved. Leave empty to keep it." : "Dashboard, Developers, API keys. A restricted key with Payment Links and Checkout access works."}>
                   <PasswordInput id="p-ss" autoComplete="new-password" value={f.stripe_secret} onChange={set("stripe_secret")} placeholder="sk_live_..." /></Field>}
                 {f.provider === "link" && <Field label="Payment page" htmlFor="p-link"><Input id="p-link" inputMode="url" value={f.link_url} onChange={set("link_url")} placeholder="https://paypal.me/yourbusiness" /></Field>}
-                {f.provider === "manual" && <Field label="How to pay" htmlFor="p-ins" hint="Shown on the proposal and in the email."><Textarea id="p-ins" value={f.instructions} onChange={set("instructions")} className="min-h-24" placeholder={"Bank: ...\nAccount name: ...\nIBAN / account number: ..."} /></Field>}
+                {f.provider === "manual" && <Field label="How to pay" htmlFor="p-ins" hint="Shown on the proposal and in the email."><Textarea data-private="" id="p-ins" value={f.instructions} onChange={set("instructions")} className="min-h-24" placeholder={"Bank: ...\nAccount name: ...\nIBAN / account number: ..."} /></Field>}
                 {(f.provider === "stripe" || f.provider === "razorpay") && <WebhookSetup provider={f.provider} campaign={campaign}
                   value={f.provider === "stripe" ? f.stripe_webhook_secret : f.razorpay_webhook_secret}
                   onChange={(v) => setF((x) => (f.provider === "stripe" ? { ...x, stripe_webhook_secret: v } : { ...x, razorpay_webhook_secret: v }))} />}

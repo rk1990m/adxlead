@@ -528,6 +528,13 @@ CREATE INDEX IF NOT EXISTS ix_master_kw ON master_keywords(keyword, location);
 CREATE INDEX IF NOT EXISTS ix_master_email_co ON master_emails(company_id);
 CREATE INDEX IF NOT EXISTS ix_messages_due ON messages(status, scheduled_at);
 CREATE INDEX IF NOT EXISTS ix_leads_status ON leads(status);
+CREATE TABLE IF NOT EXISTS help_messages (    -- the in-app help chat (helpbot.py, which keeps the same DDL); never a screenshot
+    id INTEGER PRIMARY KEY, user_key TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, page TEXT,
+    had_image INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_help_messages_user ON help_messages(user_key, created_at);
+CREATE TABLE IF NOT EXISTS help_usage (user_key TEXT NOT NULL, day TEXT NOT NULL, questions INTEGER NOT NULL DEFAULT 0,
+    screenshots INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_key, day));
 """
 
 

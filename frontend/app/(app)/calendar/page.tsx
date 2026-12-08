@@ -251,7 +251,7 @@ function Connect({ status }: { status: Status }) {
           <p className="text-muted">A private address you add once in Google Calendar (Other calendars, plus, From URL). Booked calls, calls you add and time off then show there. Google checks it every few hours.</p>
           {status.feed_url ? <>
             <div className="flex gap-2">
-              <Input readOnly value={status.feed_url} aria-label="Private calendar address" onFocus={(e) => e.currentTarget.select()} className="text-[12.5px]" />
+              <Input data-private="" readOnly value={status.feed_url} aria-label="Private calendar address" onFocus={(e) => e.currentTarget.select()} className="text-[12.5px]" />
               <Button size="sm" variant="ghost" aria-label="Copy address" icon={<Copy className="size-4" />} onClick={() => copy(status.feed_url!)} />
             </div>
             <p className="text-[12.5px] text-muted">Anyone with this address can see your calls. Keep it private.</p>
@@ -278,7 +278,7 @@ function Connect({ status }: { status: Status }) {
           </> : (
             <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); busy.mutate(); }}>
               <Field label="Secret calendar address" htmlFor="busy-url">
-                <Input id="busy-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://calendar.google.com/calendar/ical/.../basic.ics" autoComplete="off" />
+                <Input data-private="" id="busy-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://calendar.google.com/calendar/ical/.../basic.ics" autoComplete="off" />
               </Field>
               <Button size="sm" variant="primary" type="submit" loading={busy.isPending} disabled={!url.trim()}>Connect calendar</Button>
             </form>

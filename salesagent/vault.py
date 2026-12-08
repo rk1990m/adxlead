@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import secrets
+import time
 import shutil
 import subprocess
 import zipfile
@@ -36,7 +37,8 @@ PURPOSES = {
     "logo": {"types": {".png", ".jpg", ".jpeg", ".webp"}, "max_bytes": 1024 * 1024, "label": "a PNG, JPG or WebP image"},
     # a screenshot for the help assistant: redrawn smaller, read by the AI once, never saved or served
     "help_screenshot": {"types": {".png", ".jpg", ".jpeg", ".webp"}, "max_bytes": 6 * 1024 * 1024,
-                        "label": "a PNG, JPG or WebP image", "box": (1600, 1600)},
+                        "label": "a PNG, JPG or WebP image", "box": (1600, 1600), "max_pixels": 16_000_000,
+                        "out": "jpeg"},
 }
 # no SVG (it can carry scripts) and no GIF; images are decoded and drawn again, so nothing hidden in the file survives
 IMAGE_MAGIC = {".png": (b"\x89PNG\r\n\x1a\n",), ".jpg": (b"\xff\xd8\xff",), ".jpeg": (b"\xff\xd8\xff",), ".webp": (b"RIFF",)}
@@ -63,6 +65,23 @@ class Rejected(Exception):
         self.message, self.malware = message, malware
 
 
+_swept = set()
+
+
+def _sweep(d):
+    """Delete quarantine files left behind by a crash (once per folder per process)."""
+    if str(d) in _swept:
+        return
+    _swept.add(str(d))
+    cutoff = time.time() - 3600
+    for f in d.iterdir():
+        try:
+            if f.is_file() and f.stat().st_mtime < cutoff:
+                f.unlink()
+        except OSError:
+            pass
+
+
 def vault_dir(conn=None):
     """data/vault/quarantine next to the platform database (customer databases live in data/accounts/)."""
     main = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "") if conn is not None else ""
@@ -71,6 +90,7 @@ def vault_dir(conn=None):
         base = base.parent
     d = base / "vault" / "quarantine"
     d.mkdir(parents=True, exist_ok=True)
+    _sweep(d)
     try:
         d.parent.chmod(0o700)
         d.chmod(0o700)
@@ -139,31 +159,52 @@ def check_xlsx(data):
                     raise Rejected("This file contains a virus signature.", malware=True)
 
 
-def clean_image(data, ext, box=None):
-    """Check an image by its content and draw it again as a small PNG without any metadata. Returns
-    (png bytes, width, height). The original bytes are never kept, so anything hidden in them is gone."""
+def clean_image(data, ext, box=None, max_pixels=None, out_format="png"):
+    """Check an image by its content and draw it again, smaller, without any metadata. Returns (bytes, width, height).
+    The original bytes are never kept, so anything hidden in them is gone. Logos come back as PNG; screenshots as JPEG
+    (`out_format`), shrunk before converting so a big picture never sits in memory at full size in RGBA."""
     from PIL import Image, ImageOps
+    limit = max_pixels or IMAGE_MAX_PIXELS
     if not data.startswith(IMAGE_MAGIC[ext]) or (ext == ".webp" and data[8:12] != b"WEBP"):
-        raise Rejected("This isn't a real PNG, JPG or WebP image. Export your logo as PNG and try again.")
+        raise Rejected("This isn't a real PNG, JPG or WebP image. Export it again as PNG and try again.")
     try:
         with Image.open(io.BytesIO(data)) as probe:
             w, h = probe.size
-            if w * h > IMAGE_MAX_PIXELS or w > 6000 or h > 6000:
-                raise Rejected("This image is far too large.", malware=w * h > 4 * IMAGE_MAX_PIXELS)
+            side = 8000 if out_format == "jpeg" else 6000          # wide screens yes, absurd logo sizes no
+            if w * h > limit or w > side or h > side:
+                raise Rejected("This image is far too large. Take a smaller screenshot or export it smaller.",
+                               malware=w * h > 4 * IMAGE_MAX_PIXELS)
             if (probe.format or "").lower() not in ("png", "jpeg", "webp"):
                 raise Rejected("Upload a PNG, JPG or WebP image.")
             probe.verify()
+        target = box or LOGO_BOX
         with Image.open(io.BytesIO(data)) as im:
+            if out_format == "jpeg" and (im.format or "").lower() == "jpeg":
+                im.draft("RGB", target)                  # decode a JPEG straight at a smaller size
             im = ImageOps.exif_transpose(im)
+            if out_format == "jpeg":
+                im.thumbnail(target, Image.LANCZOS, reducing_gap=3.0)
+                if im.mode in ("RGBA", "LA", "P"):
+                    im = im.convert("RGBA")
+                    bg = Image.new("RGB", im.size, (255, 255, 255))
+                    bg.paste(im, mask=im.split()[-1])
+                    im = bg
+                else:
+                    im = im.convert("RGB")
+                buf = io.BytesIO()
+                im.save(buf, "JPEG", quality=85, optimize=True)
+                return buf.getvalue(), im.width, im.height
             im = im.convert("RGBA")
-            im.thumbnail(box or LOGO_BOX, Image.LANCZOS)
-            out = io.BytesIO()
-            im.save(out, "PNG", optimize=True)
-            return out.getvalue(), im.width, im.height
+            im.thumbnail(target, Image.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, "PNG", optimize=True)
+            return buf.getvalue(), im.width, im.height
     except Rejected:
         raise
+    except Image.DecompressionBombError:
+        raise Rejected("This image is far too large.", malware=True)
     except Exception:
-        raise Rejected("This image can't be read. Export your logo again as PNG and try again.")
+        raise Rejected("This image can't be read. Export it again as PNG and try again.")
 
 
 def clamav_command():
@@ -232,7 +273,7 @@ def receive(conn, upload, purpose, user=None, alert=None):
         elif ext == ".xlsx":
             check_xlsx(data)
         else:
-            image = clean_image(data, ext, rule.get("box"))
+            image = clean_image(data, ext, rule.get("box"), rule.get("max_pixels"), rule.get("out", "png"))
         verdict = clamav_scan(spot)
         if verdict:
             scanner = "built-in+clamav"

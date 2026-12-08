@@ -241,7 +241,7 @@ document.querySelectorAll("form[data-adxlead-subscribe]").forEach(function (f) {
         : !sub.has_link ? <Button className="mt-2" size="sm" variant="primary" loading={save.isPending} onClick={() => save.mutate({})}>Make my sign-up link</Button>
         : sub.url && (<div className="mt-2 space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <code className="break-all rounded bg-sunken px-2 py-1 text-[12.5px]">{sub.url}</code>
+            <code data-private="" className="break-all rounded bg-sunken px-2 py-1 text-[12.5px]">{sub.url}</code>
             <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => copy(sub.url!)}>Copy link</Button>
             <Button size="sm" variant="ghost" loading={renew.isPending} onClick={async () => {
               if (await confirm({ title: "Make a new link?", body: "The old link stops working at once, and so do confirmation emails not clicked yet. Forms using it will need the new one.", confirm: "New link" })) renew.mutate();
@@ -258,7 +258,7 @@ document.querySelectorAll("form[data-adxlead-subscribe]").forEach(function (f) {
             <div><Button type="submit" size="sm" loading={save.isPending} disabled={wording.trim().length < 10}>Save</Button></div>
           </form>
           <details><summary className="cursor-pointer text-pine">Copy a ready form</summary>
-            <pre className="mt-2 overflow-x-auto rounded bg-sunken p-3 text-[12px]">{snippet}</pre>
+            <pre data-private="" className="mt-2 overflow-x-auto rounded bg-sunken p-3 text-[12px]">{snippet}</pre>
             <Button className="mt-2" size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => copy(snippet)}>Copy form</Button>
           </details>
         </div>)}

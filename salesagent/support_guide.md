@@ -263,8 +263,10 @@ account is closed without a refund.
 
 - Every app page has a Help button in the top bar. "Setup guide" shows which setup steps are done and opens the page
   for the next one. "Ask the assistant" answers how-to questions in the app.
-- "Show my screen" lets the assistant look at the page the user is on; password fields are left out, the user sees the
-  picture before sending, and it isn't saved. A screenshot can also be attached or pasted.
+- "Show my screen" lets the assistant look at the page the user is on. What's on the page goes to the AI service to
+  answer; passwords, keys and secret links are left out, the user sees the picture before sending, and it isn't saved.
+  A screenshot can also be attached or pasted. It isn't offered on Admin pages.
+- The assistant works once the account is approved and while the plan is active; the setup guide always works.
 - Each plan has a daily number of help questions and screenshot checks (the trial has fewer). The account owner's
   plan has no limit.
 - "Email support" in the help chat sends the recent questions and answers (not screenshots) to the AdxLead team, who

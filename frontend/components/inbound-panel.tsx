@@ -57,14 +57,14 @@ document.querySelectorAll("form[data-adxlead]").forEach(function (f) {
             <h3 className="font-medium">Your form or Zapier / n8n</h3>
             {d.needs_domain ? <p className="mt-1 text-muted">Set your own link domain first (Settings, Integrations). The link always uses your domain.</p> : d.url && (<>
               <div className="mt-1 flex flex-wrap items-center gap-2">
-                <code className="break-all rounded bg-sunken px-2 py-1 text-[12.5px]">{d.url}</code>
+                <code data-private="" className="break-all rounded bg-sunken px-2 py-1 text-[12.5px]">{d.url}</code>
                 <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => copy(d.url!)}>Copy link</Button>
                 <Button size="sm" variant="ghost" loading={renew.isPending}
                   onClick={async () => { if (await confirm({ title: "Make a new link?", body: "The old link stops working at once. Forms using it will need the new one.", confirm: "New link" })) renew.mutate(); }}>New link</Button>
               </div>
               <p className="mt-2 text-muted">Send fields named name, email, company, website, phone and message (form post or JSON); other fields are kept as form answers. Add a hidden redirect field with a page on your own site to send people back there. A form on your own website shows as Verified.</p>
               <details className="mt-2"><summary className="cursor-pointer text-pine">Copy a ready form</summary>
-                <pre className="mt-2 overflow-x-auto rounded bg-sunken p-3 text-[12px]">{snippet}</pre>
+                <pre data-private="" className="mt-2 overflow-x-auto rounded bg-sunken p-3 text-[12px]">{snippet}</pre>
                 <Button className="mt-2" size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => copy(snippet)}>Copy form</Button>
               </details>
             </>)}
@@ -108,7 +108,7 @@ function GoogleAds({ campaignId, info }: { campaignId: number; info: InboundInfo
     <div>
       <h3 className="flex items-center gap-2 font-medium">Google Ads lead forms {info.google_key_set && <Badge tone="bg-pine-tint text-pine">Key saved</Badge>}</h3>
       <p className="mt-1 max-w-[72ch] text-muted">In Google Ads: your lead form, Lead delivery, Webhook integration. Paste this URL, type a key of your own (8+ characters) there and the same key here, then press Send test data. Leads with the right key show as Verified.</p>
-      <code className="mt-1 block break-all rounded bg-sunken px-2 py-1 text-[12.5px]">{info.google_url}</code>
+      <code data-private="" className="mt-1 block break-all rounded bg-sunken px-2 py-1 text-[12.5px]">{info.google_url}</code>
       <div className="mt-2 flex max-w-xl items-end gap-2">
         <Field label="Key" htmlFor={`gk-${campaignId}`}><PasswordInput id={`gk-${campaignId}`} value={key} onChange={(e) => setKey(e.target.value)} /></Field>
         <Button size="sm" variant="primary" disabled={key.trim().length < 8} loading={save.isPending} onClick={() => save.mutate(key.trim())}>Save key</Button>

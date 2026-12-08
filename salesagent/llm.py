@@ -87,40 +87,44 @@ def _b64(image):
     return base64.b64encode(image).decode("ascii")
 
 
-def _claude(prompt, system, model, max_tokens, image=None):
+def _mime(image):
+    return "image/jpeg" if image[:3] == b"\xff\xd8\xff" else "image/png"
+
+
+def _claude(prompt, system, model, max_tokens, image=None, timeout=60):
     content = prompt if not image else [
-        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _b64(image)}},
+        {"type": "image", "source": {"type": "base64", "media_type": _mime(image), "data": _b64(image)}},
         {"type": "text", "text": prompt}]
     r = net.post(API_URL, headers={"x-api-key": env("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01",
                                    "content-type": "application/json"},
                  json={"model": model, "max_tokens": max_tokens, "system": system,
-                       "messages": [{"role": "user", "content": content}]}, timeout=60)
+                       "messages": [{"role": "user", "content": content}]}, timeout=timeout)
     if r.status_code != 200:
         raise LLMError(f"Claude API error {r.status_code}: {r.text[:300]}")
     return "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
 
 
-def _openai_style(url, key, prompt, system, model, max_tokens, extra_headers=None, image=None):
+def _openai_style(url, key, prompt, system, model, max_tokens, extra_headers=None, image=None, timeout=60):
     content = prompt if not image else [
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + _b64(image)}},
+        {"type": "image_url", "image_url": {"url": f"data:{_mime(image)};base64," + _b64(image)}},
         {"type": "text", "text": prompt}]
     msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": content}]
     r = net.post(url, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", **(extra_headers or {})},
-                 json={"model": model, "messages": msgs, "max_completion_tokens": max_tokens}, timeout=60)
+                 json={"model": model, "messages": msgs, "max_completion_tokens": max_tokens}, timeout=timeout)
     if r.status_code != 200:
         raise LLMError(f"API error {r.status_code}: {r.text[:300]}")
     choices = r.json().get("choices") or []
     return (choices[0].get("message") or {}).get("content") or "" if choices else ""
 
 
-def _gemini(prompt, system, model, max_tokens, image=None):
-    parts = ([{"inline_data": {"mime_type": "image/png", "data": _b64(image)}}] if image else []) + [{"text": prompt}]
+def _gemini(prompt, system, model, max_tokens, image=None, timeout=60):
+    parts = ([{"inline_data": {"mime_type": _mime(image), "data": _b64(image)}}] if image else []) + [{"text": prompt}]
     body = {"contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"maxOutputTokens": max_tokens}}
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
     r = net.post(GEMINI_URL.format(model=re.sub(r"[^a-zA-Z0-9.\-]", "", model)),
-                 headers={"x-goog-api-key": env("GEMINI_API_KEY"), "Content-Type": "application/json"}, json=body, timeout=60)
+                 headers={"x-goog-api-key": env("GEMINI_API_KEY"), "Content-Type": "application/json"}, json=body, timeout=timeout)
     if r.status_code != 200:
         raise LLMError(f"Gemini API error {r.status_code}: {r.text[:300]}")
     cands = r.json().get("candidates") or []
@@ -128,10 +132,12 @@ def _gemini(prompt, system, model, max_tokens, image=None):
     return "".join(p.get("text", "") for p in parts)
 
 
-def call(provider, prompt, system="", model=None, max_tokens=800, image=None):
-    """`image`: PNG bytes shown to the model with the prompt (help screenshots); text-only when None."""
+def call(provider, prompt, system="", model=None, max_tokens=800, image=None, timeout=None):
+    """`image`: PNG/JPEG bytes shown to the model with the prompt (help screenshots); text-only when None."""
     m = _model(provider, model)
     kw = {"image": image} if image else {}
+    if timeout:
+        kw["timeout"] = timeout
     if provider == "claude":
         return _claude(prompt, system, m, max_tokens, **kw)
     if provider == "openai":
@@ -144,7 +150,8 @@ def call(provider, prompt, system="", model=None, max_tokens=800, image=None):
     raise LLMError(f"unknown AI provider {provider}")
 
 
-def ask(prompt, system="", model="claude-haiku-5-5", max_tokens=800, provider=None, prefer=None, image=None):
+def ask(prompt, system="", model="claude-haiku-5-5", max_tokens=800, provider=None, prefer=None, image=None,
+        timeout=None, max_providers=None):
     """Ask the first working provider (or exactly `provider`; `prefer` = try this one first, then the rest).
     `model` is the Claude model; the others use the model set for them in Settings."""
     tried = [provider] if provider else order()
@@ -152,10 +159,13 @@ def ask(prompt, system="", model="claude-haiku-5-5", max_tokens=800, provider=No
         tried = [prefer] + [p for p in tried if p != prefer]
     if not tried:
         raise LLMError("No AI key is set (Claude, OpenAI, Gemini or OpenRouter)")
+    if max_providers:
+        tried = tried[:max_providers]
     errors = []
     for p in tried:
         try:
-            text = call(p, prompt, system, model, max_tokens, **({"image": image} if image else {}))
+            extra = {**({"image": image} if image else {}), **({"timeout": timeout} if timeout else {})}
+            text = call(p, prompt, system, model, max_tokens, **extra)
             if text.strip():
                 _last.provider = p
                 return text
