@@ -219,7 +219,7 @@ Summary
 
 You can start here: {url}
 Once paid, your Technical Project Manager is assigned within 24 hours and work starts within 48 hours.
-You're also covered by our 7-day risk-free trial.
+The first 7 days are a trial: if it isn't a fit, you get your money back.
 
 This offer is valid until {q['valid_until']}. Happy to answer any questions."""
     return f"Your {cfg['offer']['company']} proposal", body + short_signature(cfg["offer"])

@@ -3,6 +3,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleDashed, Copy, PauseCircle } from "lucide-react";
 import { api } from "@/lib/api";
+import type { Job } from "@/lib/api";
+import { useJob } from "@/lib/hooks";
 import { Badge, Button, Checkbox, EmptyState, ErrorState, Field, Input, Panel, Select, SkeletonRows, Textarea, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { ago } from "@/lib/format";
@@ -18,10 +20,12 @@ type Overview = {
   allowance: { monthly: number | null; used: number; monthly_left: number | null; credits: number; left: number | null };
   audiences: { id: string; label: string }[]; audience_counts: Record<string, number>; campaigns: NewsCampaign[];
   link_domain: boolean; postal_address: boolean; list: { active: number; pending: number; unsubscribed: number; bounced: number };
-  subscribe: Subscribe;
+  subscribe: Subscribe; crm: CrmList;
 };
+type CrmList = { provider: string | null; label: string | null; who: string | null; on: boolean; last_run: string | null;
+  last: { added: number; pending: number; unsubscribed: number; skipped: number; seen: number } | null; error: string | null };
 type Subscribe = { url: string | null; has_link: boolean; wording: string; thanks_url: string; pending: number;
-  by_source: Record<"website" | "ad" | "form" | "csv", number> };
+  by_source: Record<"website" | "ad" | "form" | "csv" | "crm", number> };
 
 const STATUS: Record<string, string> = { draft: "Draft", sending: "Sending", waiting: "Waiting", sent: "Sent", stopped: "Stopped" };
 const fmt = (n: number) => n.toLocaleString("en-IN");
@@ -169,11 +173,12 @@ function ListStep({ o, onChange, inv }: { o: Overview; onChange: (o: Overview) =
       help="People who said yes to your emails: sign-ups on your website, people who ticked 'email me' on an ad or website form, and lists you upload. Never bought, rented or copied lists: those bounce and get reported, and sending stops for your account.">
       <p className="mb-1 text-[13px]">{fmt(o.list.active)} subscribers{o.list.pending ? `, ${fmt(o.list.pending)} waiting to confirm their email` : ""}{o.list.unsubscribed ? `, ${fmt(o.list.unsubscribed)} unsubscribed` : ""}{o.list.bounced ? `, ${fmt(o.list.bounced)} bounced` : ""}.</p>
       {o.list.active > 0 && <p className="mb-3 text-[12.5px] text-muted">
-        {[["website", "from your website"], ["ad", "from ad forms"], ["form", "from your other forms"], ["csv", "uploaded"]]
+        {[["website", "from your website"], ["ad", "from ad forms"], ["form", "from your other forms"], ["crm", "from your CRM"], ["csv", "uploaded"]]
           .filter(([k]) => o.subscribe.by_source[k as keyof Subscribe["by_source"]] > 0)
           .map(([k, label]) => `${fmt(o.subscribe.by_source[k as keyof Subscribe["by_source"]])} ${label}`).join(", ")}</p>}
       <SignupForm o={o} onChange={onChange} />
       <AdTick />
+      <CrmContacts o={o} onChange={onChange} />
       <h4 className="mb-2 mt-5 text-[13px] font-semibold">Upload a list</h4>
       <form className="grid max-w-2xl gap-3" onSubmit={(e) => { e.preventDefault(); up.mutate(); }}>
         <Field label="CSV file" htmlFor="nl-csv" hint="Columns: email (needed), name, company. Up to 20,000 rows, 5 MB.">
@@ -257,6 +262,50 @@ document.querySelectorAll("form[data-adxlead-subscribe]").forEach(function (f) {
             <Button className="mt-2" size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => copy(snippet)}>Copy form</Button>
           </details>
         </div>)}
+    </div>
+  );
+}
+
+function CrmContacts({ o, onChange }: { o: Overview; onChange: (o: Overview) => void }) {
+  const toast = useToast();
+  const [agreed, setAgreed] = useState(false);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const job = useJob(jobId, [["newsletter"]]);
+  const crm = o.crm;
+  const sw = useMutation({
+    mutationFn: (on: boolean) => api.post<{ crm: CrmList }>("/newsletter/crm", { on, confirm: on ? agreed : undefined }),
+    onSuccess: (r, on) => { onChange({ ...o, crm: r.crm }); toast.success(on ? "Switched on. Contacts come in once a day; press Bring in now for the first time." : "Switched off."); },
+    onError: toast.error,
+  });
+  const run = useMutation({ mutationFn: () => api.post<{ job: Job }>("/newsletter/crm/sync", {}), onSuccess: (r) => setJobId(r.job.id), onError: toast.error });
+  const res = job?.status === "done" ? (job.result as CrmList["last"]) : null;
+  return (
+    <div className="mb-2 rounded-lg border border-line p-3 text-[13px]">
+      <h4 className="font-semibold">Contacts from your CRM</h4>
+      {!crm.provider ? (
+        <p className="mt-1 max-w-[72ch] text-muted">Connect HubSpot, Pipedrive or Zoho CRM in <a className="text-pine underline" href="/settings?tab=crm">Settings, CRM</a> to bring in the people there who agreed to get your emails.</p>
+      ) : (<>
+        <p className="mt-1 max-w-[72ch] text-muted">From {crm.label}, only {crm.who}. Anyone who opts out in {crm.label} is removed here, and anyone who unsubscribes from your newsletter is marked opted out in {crm.label}. People who unsubscribed or bounced before never come back. Synced once a day.</p>
+        {crm.on ? (
+          <div className="mt-2 space-y-2">
+            <p>{crm.last_run ? <>Last synced {ago(crm.last_run)}{crm.last ? `: ${crm.last.added} added, ${crm.last.pending} asked to confirm, ${crm.last.unsubscribed} removed` : ""}.</> : "Not synced yet."}</p>
+            {crm.error && <p className="text-danger">{crm.error}</p>}
+            {job && job.status === "running" && <p className="text-muted">{job.progress || "Bringing in contacts..."}</p>}
+            {job && job.status === "failed" && <p className="text-danger">{job.error}</p>}
+            {res && <p className="text-pine">{res.added} added, {res.pending} asked to confirm, {res.unsubscribed} removed, out of {res.seen} contacts checked.</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="primary" loading={run.isPending || job?.status === "running"} onClick={() => run.mutate()}>Bring in now</Button>
+              <Button size="sm" variant="ghost" loading={sw.isPending} onClick={() => sw.mutate(false)}>Switch off</Button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-2 space-y-2">
+            <Checkbox checked={agreed} onChange={(e) => setAgreed(e.target.checked)}
+              label={`The people ${crm.label} marks this way agreed to get emails from my business.`} />
+            <Button size="sm" variant="primary" disabled={!agreed} loading={sw.isPending} onClick={() => sw.mutate(true)}>Switch on</Button>
+          </div>
+        )}
+      </>)}
     </div>
   );
 }

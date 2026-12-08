@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 
-from . import db, optout, plans, ses, subscribe
+from . import crm_list, db, optout, plans, ses, subscribe
 from .config import env
 
 log = logging.getLogger(__name__)
@@ -363,6 +363,7 @@ def unsubscribe_contact(conn, contact):
     conn.execute("UPDATE news_contacts SET status='unsubscribed' WHERE id=?", (contact["id"],))
     db.suppress(conn, contact["email"], "newsletter unsubscribe", contact["account_id"])
     conn.commit()
+    crm_list.push_optout(conn, contact["email"])       # opted out in their CRM too, when CRM contacts are on
 
 
 # ---------------------------------------------------------------- campaigns
@@ -665,6 +666,7 @@ def record_event(conn, send_id, kind, permanent=True, now=None):
         conn.execute("UPDATE news_sends SET status='complained', event_at=? WHERE id=?", (n, row["id"]))
         conn.execute("UPDATE news_contacts SET status='unsubscribed' WHERE email=?", (row["email"],))
         db.suppress(conn, row["email"], "bulk spam complaint", row["account_id"])
+        crm_list.push_optout(conn, row["email"])
         try:
             from . import master
             master.signal(conn, row["email"], "spam", account_id=row["account_id"])
@@ -694,4 +696,4 @@ def overview(conn, cfg):
             "stage_left": _stage_cap(conn, s), "audiences": [{"id": k, "label": v} for k, v in AUDIENCES.items()],
             "audience_counts": audience_counts(conn), "campaigns": out, "list": list_summary(conn),
             "link_domain": bool(env("PUBLIC_BASE_URL")), "postal_address": bool((cfg.get("offer") or {}).get("postal_address")),
-            "subscribe": subscribe.overview(conn)}
+            "subscribe": subscribe.overview(conn), "crm": crm_list.overview(conn)}

@@ -195,7 +195,12 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   webhook, hubspot, sheet); a tick through the public `/in/<token>` link (form, Zapier/Make JSON) goes in as pending and gets
   the same confirmation email (double opt-in), since anyone can post any address there; leads without
   it stay only in audience "inbound", unticked in the app with a warning. Routes `/newsletter/subscribe-link[/renew {confirm}]`.
-  Tests `tests/test_subscribe.py`. Repeats: `news_campaigns.repeat_days` (60/90/180, chosen at create) -> on finish
+  Tests `tests/test_subscribe.py`. CRM contacts (`crm_list.py`, setting `news_crm`, owner-only switch `POST /newsletter/crm
+  {on, confirm}`, `POST /newsletter/crm/sync` = background job): from the connected CRM only HubSpot marketing contacts not opted
+  out / Pipedrive marketing status Subscribed (active) / Zoho contacts not on Email Opt Out (pending + confirmation email);
+  `crm.<Client>.subscribers/unsubscribe`; CRM opt-outs unsubscribe + suppress here, newsletter unsubscribes and complaints
+  `push_optout` to the CRM; earlier AdxLead opt-outs/bounces never come back; `work` -> `crm_list.daily` once a day; source `crm`.
+  Tests `tests/test_crm_list.py`. Repeats: `news_campaigns.repeat_days` (60/90/180, chosen at create) -> on finish
   `next_run_at`; `tick` -> `newsletter.repeat_due` makes a copy (parent_id, status sending) for today's audience minus anyone
   who got any newsletter in the last N days; `/newsletter/campaigns/<id>/repeat-stop` (and Stop) end the whole chain. Own list: `news_contacts` (CSV via vault purpose `newsletter_csv`, `POST /newsletter/contacts`
   multipart file + `consent` text (>= 10 chars) + `confirm=yes`, 20,000 rows; `/newsletter/contacts/clear {confirm}`),
@@ -219,7 +224,8 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   left of 100, paid 1000, owner 2000). Campaign `hunter.daily_leads` (form "New leads per day", 0-2000): the daily `find` run
   searches that campaign until that many new leads (capped by `find_cap`), auditor/qualifier limit grows to match.
   Or `hunter.daily_auto` ("As many as my mailboxes can email"): `hunter.auto_goal` = (2 days x the campaign mailboxes' daily
-  caps - leads already waiting) / the campaign's fit rate (`hunter.fit_rate`, 0.3 until 20 checked); 0 = no search that day. "Start sending" = `POST /campaigns/<id>/start-sending {confirm}`: campaign active,
+  caps - leads already waiting) / the campaign's fit rate (`hunter.fit_rate`, 0.3 until 20 checked); 0 = no search that day. "Start sending" = `POST /campaigns/<id>/start-sending {confirm}` (the dialog first offers a preview:
+  `POST /campaigns/<id>/sending-preview` -> `sequencer.preview` writes up to 3 first emails as drafts, never sends, and returns them): campaign active,
   sequencer writes first emails, every draft/escalated cold email of the campaign approved (the user's explicit approval;
   `abuse` still holds prohibited ones). State `GET /campaigns/<id>/sending`. Pacing (`mailer._send_pass`): one cold email per
   mailbox per `sending.gap_minutes` (campaign, 1-30, default 3; tests set 0); `sending.window` morning|workday
@@ -335,11 +341,22 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   403 for customers too, `api._customer_paused`). Tests: `tests/test_abuse.py`.
 - Across accounts a company is protected by `master.blocked` (open conversation 60 days, recent pitch 30 days), not by `sequencer.busy_elsewhere` (per account).
 
+- Worker (`worker.py`, `python -m salesagent worker`, systemd `salesagent-worker.service`, platform table `job_queue`): Find leads
+  (`campaign_find`, `find_all`) goes to the queue when the worker's heartbeat (setting `worker_seen`, every 20 s from its own
+  thread) is under 90 s old, else runs in a dashboard thread as before (`api.start_job(queued=...)`). Only `worker.JOBS` types
+  run; each job runs as its account; `/jobs` merges queue rows (ids start with q); stuck jobs fail after 3 h, finished ones are
+  kept 2 days. Tests `tests/test_worker.py`.
+- Greeting (`optout.first_name/greeting_name`, `writer.greeting`, `formats.values`): a real first name ("Hi Priya,"), titles
+  dropped; never a role word, the company's own name or a non-word ("Info", "Sales Team"); a shared inbox with no name gets
+  "Hi <Company> team," (legal suffixes dropped, <= 4 words), else "Hi there,". Spam words (`quality.SPAM`, incl. risk-free,
+  guarantee) cost 45 points in a cold email (so it is rewritten or templated) and 10 each in a reply; the writer prompt lists them.
+
 ## Commands
 ```bash
 python -m salesagent find            # Hunter + Auditor + Qualifier (cron: daily, every active campaign)
 python -m salesagent work            # inbox + deals + sequence + send (cron: every 15 min)
 python -m salesagent send            # paced sending only, every account (cron: every 3 min)
+python -m salesagent worker          # long jobs (Find leads) outside the dashboard (systemd salesagent-worker)
 python -m salesagent audit acme.com  # audit one domain
 python -m salesagent propose 42 --role full-stack-developer:2 --package growth --billing monthly --notes "..." [--send]
 python -m salesagent stats | report | pause | resume | export leads.csv | backup | forget a@b.com

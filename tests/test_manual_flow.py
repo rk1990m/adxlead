@@ -169,3 +169,28 @@ def test_auto_goal_follows_the_mailboxes(conn, cfg):
     conn.execute("UPDATE campaigns SET mailbox_ids=? WHERE id=?", (f"[{a}, {b}]", cid))
     conn.commit()
     assert hunter.auto_goal(conn, cfg, campaigns.get(conn, cid)) > 0                   # more mailboxes, more leads
+
+
+def test_start_sending_preview_writes_drafts_and_sends_nothing(conn, cfg):
+    from salesagent import sequencer
+    campaigns.ensure_default(conn, cfg)
+    mailboxes.ensure_main(conn)
+    cid = campaigns.default_id(conn)
+    for i in range(5):
+        make_lead(conn, status="ready", company=f"P{i}", domain=f"p{i}.example", email=f"x@p{i}.example", campaign_id=cid)
+    cfg["autopilot"] = True                                       # even on autopilot the preview only writes drafts
+    out = sequencer.preview(conn, cfg, cid, want=2, now=TUE_9AM_CHICAGO)
+    assert len(out["emails"]) == 2 and all(e["status"] == "draft" and e["subject"] and e["to"] for e in out["emails"])
+    assert out["ready_leads"] == 3 and out["waiting"] == 2
+    assert mailer.send_due(conn, cfg, TUE_9AM_CHICAGO, sender=lambda *a, **k: "<id>", sleep=lambda *_: None) == 0
+    again = sequencer.preview(conn, cfg, cid, want=2, now=TUE_9AM_CHICAGO)
+    assert [e["id"] for e in again["emails"]] == [e["id"] for e in out["emails"]]   # no new emails written twice
+
+
+def test_preview_route(client, monkeypatch):  # noqa: F811
+    from salesagent.web import app as webapp
+    a = Api(client)
+    c = webapp.conn()
+    cid = campaigns.default_id(c)
+    assert a.post(f"/campaigns/{cid}/sending-preview", {}).get_json() == {"emails": [], "waiting": 0, "ready_leads": 0}
+    assert a.post("/campaigns/99999/sending-preview", {}).status_code == 404

@@ -69,6 +69,13 @@ if ! cmp -s "$APP/deploy/adxlead-scraper-net.service" /etc/systemd/system/adxlea
   systemctl enable adxlead-scraper-net >/dev/null 2>&1 || true
 fi
 systemctl restart salesagent-dashboard
+# the worker runs long jobs (Find leads) outside the dashboard; the app falls back to threads if it is down
+if ! cmp -s "$APP/deploy/salesagent-worker.service" /etc/systemd/system/salesagent-worker.service; then
+  cp "$APP/deploy/salesagent-worker.service" /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable salesagent-worker >/dev/null 2>&1 || true
+fi
+systemctl restart salesagent-worker || echo "Worker did not start; Find leads runs inside the dashboard" >&2
 # the dashboard creates its database (and first password) on the first request
 ok=""
 for i in $(seq 1 15); do curl -sf -o /dev/null http://127.0.0.1:43140/api/v1/auth/me && { ok=1; break; }; sleep 1; done

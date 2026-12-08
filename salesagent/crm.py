@@ -203,6 +203,32 @@ class HubSpot:
     def erase(self, email, link=None):
         self.call("POST", "/crm/v3/objects/contacts/gdpr-delete", {"objectId": email, "idProperty": "email"}, ok=(200, 204, 404))
 
+    def subscribers(self, limit=20000):
+        """(email, name, company, verdict) for contacts with an email. verdict: 'yes' = marketing contact and not
+        opted out of email; 'no' = opted out; None = no marketing consent recorded (left out)."""
+        after, seen = None, 0
+        props = ["email", "firstname", "lastname", "company", "hs_email_optout", "hs_marketable_status"]
+        while seen < limit:
+            body = {"filterGroups": [{"filters": [{"propertyName": "email", "operator": "HAS_PROPERTY"}]}],
+                    "properties": props, "limit": 100, "sorts": [{"propertyName": "hs_object_id", "direction": "ASCENDING"}]}
+            if after:
+                body["after"] = after
+            res = self.call("POST", "/crm/v3/objects/contacts/search", body)
+            for r in res.get("results") or []:
+                p = r.get("properties") or {}
+                seen += 1
+                verdict = ("no" if str(p.get("hs_email_optout")).lower() == "true"
+                           else "yes" if str(p.get("hs_marketable_status")).lower() == "true" else None)
+                yield p.get("email") or "", " ".join(x for x in (p.get("firstname"), p.get("lastname")) if x), p.get("company") or "", verdict
+            after = ((res.get("paging") or {}).get("next") or {}).get("after")
+            if not after:
+                return
+
+    def unsubscribe(self, email):
+        cid = self.find("contacts", "email", email)
+        if cid:
+            self.call("PATCH", f"/crm/v3/objects/contacts/{cid}", {"properties": {"adxlead_opted_out": "true"}})
+
     def closed(self, since, m):
         closed = {m["won"]: "won", m["lost"]: "lost"}
         out, after = [], None
@@ -330,6 +356,33 @@ class Pipedrive:
         if pid:
             self.call("DELETE", f"/persons/{pid}", ok=(200, 404))
 
+    def subscribers(self, limit=20000):
+        """verdict from the person's marketing status (Pipedrive Campaigns): subscribed = 'yes', unsubscribed = 'no'."""
+        start, seen = 0, 0
+        while seen < limit:
+            res = self.call("GET", "/persons", params={"start": start, "limit": 500})
+            for p in res.get("data") or []:
+                seen += 1
+                mails = p.get("email") or []
+                email = next((m.get("value") for m in mails if isinstance(m, dict) and m.get("primary")), None) or \
+                    next((m.get("value") for m in mails if isinstance(m, dict) and m.get("value")), "")
+                status = str(p.get("marketing_status") or "").lower()
+                verdict = {"subscribed": "yes", "unsubscribed": "no"}.get(status)
+                org = p.get("org_name") or ((p.get("org_id") or {}).get("name") if isinstance(p.get("org_id"), dict) else "")
+                yield email or "", p.get("name") or "", org or "", verdict
+            more = ((res.get("additional_data") or {}).get("pagination") or {})
+            if not more.get("more_items_in_collection"):
+                return
+            start = more.get("next_start") or start + 500
+
+    def unsubscribe(self, email):
+        pid = self._search("persons", email, "email")
+        if pid:
+            try:
+                self.call("PUT", f"/persons/{pid}", {"marketing_status": "unsubscribed"})
+            except CRMError:                       # Campaigns not on this Pipedrive plan: leave a note instead
+                self.note({"contact_id": pid, "deal_id": None}, "AdxLead: this person unsubscribed from your newsletter.")
+
     def closed(self, since, m):
         """Deals marked won/lost since `since` (ISO). Pipedrive keeps won/lost as the deal status."""
         cutoff = since.replace("T", " ")[:19]
@@ -450,6 +503,27 @@ class Zoho:
         cid = (link["contact_id"] if link else None) or self._find("Contacts", {"email": email})
         if cid:
             self.call("DELETE", f"/Contacts/{cid}")
+
+    def subscribers(self, limit=20000):
+        """Zoho has no marketing-consent field everyone uses: Email Opt Out = 'no'; everyone else is 'ask' (they get
+        the confirmation email first, double opt-in)."""
+        page, seen = 1, 0
+        while seen < limit:
+            res = self.call("GET", "/Contacts", params={"fields": "Email,First_Name,Last_Name,Account_Name,Email_Opt_Out",
+                                                        "per_page": 200, "page": page}, ok=(200, 204))
+            for c in res.get("data") or []:
+                seen += 1
+                acc = c.get("Account_Name")
+                yield (c.get("Email") or "", " ".join(x for x in (c.get("First_Name"), c.get("Last_Name")) if x),
+                       (acc.get("name") if isinstance(acc, dict) else acc) or "", "no" if c.get("Email_Opt_Out") else "ask")
+            if not (res.get("info") or {}).get("more_records"):
+                return
+            page += 1
+
+    def unsubscribe(self, email):
+        cid = self._find("Contacts", {"email": email})
+        if cid:
+            self.call("PUT", f"/Contacts/{cid}", {"data": [{"Email_Opt_Out": True}]})
 
     def closed(self, since, m):
         closed = {m["won"]: "won", m["lost"]: "lost"}

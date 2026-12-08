@@ -521,3 +521,24 @@ def test_customers_cannot_run_the_platform_ai_key_test(client, world, monkeypatc
         r = client.post(f"/api/v1/settings/test/{what}", headers=h)
         assert r.status_code == 403 and "sk-ant" not in r.get_data(as_text=True)
     assert called == []
+
+
+def test_worker_jobs_stay_in_their_account(world, client):  # noqa: F811
+    from salesagent import worker
+    pc = webapp.platform_conn()
+    job = worker.enqueue(pc, 1, "hunt", "find_all", "Owner search", {})
+    h = sign_in_as(client, 2)
+    assert client.get(f"/api/v1/jobs/{job['id']}").status_code == 404
+    assert all(j["id"] != job["id"] for j in client.get("/api/v1/jobs").get_json()["items"])
+    assert h
+
+
+def test_crm_contacts_switch_stays_in_its_account(world, client, monkeypatch):  # noqa: F811
+    from salesagent import crm, crm_list
+    owner = webapp.conn()
+    monkeypatch.setattr(crm, "provider", lambda c: "hubspot")
+    monkeypatch.setattr(crm, "connected", lambda c: True)
+    crm_list.turn_on(owner, True)
+    sign_in_as(client, 2)
+    assert client.get("/api/v1/newsletter").get_json()["crm"]["on"] is False      # the owner's switch never shows
+    assert crm_list.settings(world["tc"]) == {}

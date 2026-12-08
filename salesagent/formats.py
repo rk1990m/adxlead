@@ -111,8 +111,8 @@ def signal_phrase(lead):
 
 def values(lead, cfg, audit_link=None, role=None):
     offer = cfg.get("offer", {})
-    first = (lead["contact_name"] or "").split()
-    return {"first_name": first[0] if first else "there", "company": lead["company"] or "your team",
+    from .optout import greeting_name
+    return {"first_name": greeting_name(lead) or "there", "company": lead["company"] or "your team",
             "city": lead["city"] or "your area", "business_type": lead["niche"] or "your business",
             "role": role or "developer", "signal": signal_phrase(lead), "audit_link": audit_link or "", "my_name": offer.get("sender_name") or "",
             "my_company": offer.get("company") or ""}

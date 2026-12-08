@@ -186,6 +186,16 @@ CREATE TABLE IF NOT EXISTS news_domain_owners (  -- platform: one sending domain
     account_id INTEGER NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS job_queue (     -- platform: long jobs (Find leads) run by the worker process (worker.py)
+    id TEXT PRIMARY KEY,
+    account_id INTEGER NOT NULL,
+    kind TEXT NOT NULL, job_type TEXT NOT NULL, label TEXT,
+    payload TEXT,
+    status TEXT NOT NULL DEFAULT 'queued',   -- queued | running | done | failed
+    progress TEXT, result TEXT, error TEXT,
+    created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_job_queue_status ON job_queue(status, created_at);
 CREATE TABLE IF NOT EXISTS sheet_owners (  -- platform: one Google Sheet belongs to one account (sheets.py)
     sheet_id TEXT PRIMARY KEY,
     account_id INTEGER NOT NULL,
@@ -549,7 +559,7 @@ def connect(path=None):
 PLATFORM_TABLES = {"master_companies", "master_keywords", "master_sources", "master_emails", "master_audits",
                    "master_searches", "master_signals", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log",
                    "saas_events", "invites", "support_messages", "telegram_links", "telegram_chats",
-                   "news_domain_owners", "news_events", "sheet_owners"}
+                   "news_domain_owners", "news_events", "sheet_owners", "job_queue"}
 
 
 def tenant_schema():

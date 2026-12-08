@@ -1,0 +1,32 @@
+[Unit]
+Description=Cloudesk Work Sales Agent worker (long jobs such as Find leads, outside the dashboard)
+After=network.target docker.service
+
+[Service]
+User=salesagent
+WorkingDirectory=/opt/cloudesk-sales-agent
+EnvironmentFile=/opt/cloudesk-sales-agent/.env
+ExecStart=/opt/cloudesk-sales-agent/venv/bin/python -m salesagent worker
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/cloudesk-sales-agent/data
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

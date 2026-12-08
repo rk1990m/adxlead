@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 MIN_SCORE = 60
 APPROVE_FIRST = 10
 PLACEHOLDER = re.compile(r"\[(?:first ?name|name|company|your name|city|x|insert[^\]]*)\]|\{\{?\s*\w+\s*\}?\}|<(?:name|company)>", re.I)
+# Words spam filters (and readers) treat as a pitch. In a cold email they sink the score below MIN_SCORE, so the
+# draft is rewritten once and then templated; in a reply to someone who asked they only cost a little.
 SPAM = ("act now", "limited time", "risk-free", "risk free", "100% guaranteed", "guarantee", "click here", "buy now",
         "$$$", "no obligation", "winner", "urgent", "once in a lifetime", "cheap", "double your")
 GENERIC = re.compile(r"\b(dear sir|dear madam|to whom it may concern|dear business owner|hello friend)\b", re.I)
@@ -57,7 +59,8 @@ def rule_check(subject, body, lead=None, kind="first", max_words=120):
     spam = [w for w in SPAM if w in text.lower()]
     if spam:
         issues.append(f"spammy words: {', '.join(spam[:3])}")
-        score -= min(30, 10 * len(spam))
+        score -= 10 * len(spam) if kind == "reply" else 45
+
     if text.count("!") > 2:
         issues.append("too many exclamation marks")
         score -= 10

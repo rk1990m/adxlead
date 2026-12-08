@@ -61,6 +61,52 @@ def kind(email):
     return "person" if 3 <= len(flat) <= 12 else "shared"   # rohit, priya, jsmith
 
 
+TITLES = {"mr", "mrs", "ms", "miss", "dr", "prof", "sir", "madam", "shri", "smt"}
+_SUFFIXES = re.compile(r"[,.]?\s+(pvt\.?\s*ltd\.?|private\s+limited|llc|l\.l\.c\.|inc\.?|ltd\.?|limited|llp|corp\.?|"
+                       r"corporation|co\.?|gmbh|plc|pty\.?\s*ltd\.?)$", re.I)
+
+
+def first_name(lead):
+    """A real person's first name to greet, or None. Not when the saved "name" is really an inbox or the business:
+    info@ saved as "Info", "Sales Team", the company's own name, or something that isn't a word."""
+    def get(k):
+        try:
+            return lead[k] or ""
+        except (KeyError, IndexError):
+            return ""
+    raw = " ".join(get("contact_name").split())
+    parts = [p.strip(".,") for p in raw.split()]
+    while parts and parts[0].lower().rstrip(".") in TITLES:
+        parts.pop(0)
+    if not parts:
+        return None
+    first, low = parts[0], parts[0].lower()
+    email = get("email").lower()
+    local = email.split("@")[0].split("+")[0]
+    company = " ".join(get("company").split()).lower()
+    if (low in _ROLE or low in SENIOR or len(first) < 2 or not first.replace("-", "").replace("'", "").isalpha()
+            or raw.lower() == company or (low == local and kind(email) == "shared")
+            or any(w in low for w in ("team", "office", "admin", "support", "sales"))):
+        return None
+    return first[0].upper() + first[1:]
+
+
+def greeting_name(lead):
+    """Who an email opens with: the person's first name; for a shared inbox with no name, "<Company> team";
+    else None (the writer then says "Hi there")."""
+    name = first_name(lead)
+    if name:
+        return name
+    try:
+        email, company = lead["email"] or "", " ".join((lead["company"] or "").split())
+    except (KeyError, IndexError):
+        return None
+    company = _SUFFIXES.sub("", company).strip(" ,.")
+    if email and kind(email) == "shared" and company and len(company.split()) <= 4 and len(company) <= 40:
+        return f"{company} team"
+    return None
+
+
 def is_role(email):
     return kind(email) == "shared"
 

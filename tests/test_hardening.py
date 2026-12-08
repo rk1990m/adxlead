@@ -183,3 +183,25 @@ def test_google_tag_manager_only_on_the_landing_page(client):
     assert "googletagmanager.com" in client.get("/solutions/b2b-outreach").headers.get("Content-Security-Policy", "")
     assert "googletagmanager.com" not in client.get("/overview").headers.get("Content-Security-Policy", "")
     assert "googletagmanager.com" not in app_page and "googletagmanager.com" not in api
+
+
+def test_greeting_never_says_hi_info():
+    from salesagent import optout, writer
+    row = lambda **k: {"contact_name": "", "email": "", "company": "", **k}
+    assert writer.greeting(row(contact_name="Priya Shah", email="priya@shop.example")) == "Hi Priya,"
+    assert writer.greeting(row(contact_name="Dr. Anil Kumar", email="anil@clinic.example")) == "Hi Anil,"
+    assert writer.greeting(row(contact_name="Info", email="info@smiledental.example", company="Smile Dental Pvt Ltd")) == "Hi Smile Dental team,"
+    assert writer.greeting(row(contact_name="Sales Team", email="sales@acme.example", company="Acme")) == "Hi Acme team,"
+    assert writer.greeting(row(contact_name="Smile Dental", email="hello@smiledental.example", company="Smile Dental")) == "Hi Smile Dental team,"
+    assert writer.greeting(row(email="rohit@acme.example", company="Acme")) == "Hi there,"
+    assert writer.greeting(row(email="info@x.example", company="The Very Long Name Of A Business Group")) == "Hi there,"
+    assert optout.first_name(row(contact_name="123")) is None
+
+
+def test_spam_words_sink_a_cold_email_but_not_a_reply():
+    from salesagent import quality
+    body = ("Hi Priya,\n\nI looked at Smile Dental's website and saw the booking page is slow on phones. We fix that, "
+            "and it's completely risk-free for you. Worth a short call next week?")
+    cold, _ = quality.rule_check("idea for Smile Dental", body, None, "first")
+    reply, _ = quality.rule_check("", body, None, "reply")
+    assert cold < quality.MIN_SCORE <= reply

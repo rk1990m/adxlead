@@ -148,6 +148,12 @@ them first and people who booked a call.
 - Own list on the Bulk email page: CSV with email (needed), name, company, up to 20,000 rows, plus how these people
   agreed (required) and a tick that everyone agreed. Bought, rented or copied lists are not allowed (acceptable use).
   Each person gets their own unsubscribe link; unsubscribed and bounced people are never added again.
+- Contacts from a CRM: Bulk email page, "Contacts from your CRM" (after connecting HubSpot, Pipedrive or Zoho CRM in
+  Settings, CRM). Only the account owner can switch it on, with a tick that these people agreed. HubSpot brings marketing
+  contacts not opted out, Pipedrive people with marketing status Subscribed, Zoho everyone not on Email Opt Out but each of
+  them gets a confirmation email first. Syncs once a day; "Bring in now" runs it at once. Opt-outs go both ways.
+- Start sending: the dialog can show the first emails before anything is approved ("See the first emails before sending");
+  those emails are written as drafts and nothing is sent until Start is pressed.
 - Repeating newsletters: when writing one, "How often" can be every 2, 3 or 6 months. Each repeat goes only to people
   who got no newsletter from the customer in that time (people who joined later included). "Stop repeating" ends it.
 - Website sign-ups: Bulk email page, "Your subscribers", "Make my sign-up link" (needs the customer's link domain).

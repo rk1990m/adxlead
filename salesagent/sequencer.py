@@ -109,6 +109,47 @@ def held_for_everyone(conn, cfg, lead):
     return bool(why)
 
 
+def _first_email(conn, cfg, lead, now):
+    """Write step 1 for one ready lead after every check. True when an email was queued."""
+    if db.is_suppressed(conn, lead["email"], db.account_of(conn, lead)):
+        db.set_status(conn, lead["id"], "unsubscribed")
+        return False
+    if busy_elsewhere(conn, lead):
+        return False   # another campaign is talking to this company right now; start when it's done
+    if held_for_everyone(conn, cfg, lead):
+        return False   # what any user learned says not now (spam, a recent "no", another user's conversation)
+    from . import verify
+    if not verify.gate(conn, campaigns.for_lead(conn, cfg, lead), lead, now):
+        return False   # the address check said no (and no other address of the company passed)
+    lead = db.get_lead(conn, lead["id"])
+    return queue_step(conn, lead, 1, cfg, now) is not False      # False = plan limit for this month reached
+
+
+def preview(conn, cfg, campaign_id, want=3, now=None):
+    """Start sending's preview: make sure a few first emails of this campaign are written (as drafts, so nothing
+    goes out) and return the cold emails waiting to go, with how many ready leads still get one on Start."""
+    now = now or datetime.now(timezone.utc)
+    cold = ("first", "followup", "nurture")
+    marks = ",".join("?" * len(cold))
+    q = (f"SELECT m.*, l.company, l.contact_name, l.email AS lead_email FROM messages m JOIN leads l ON l.id=m.lead_id WHERE l.campaign_id=? "
+         f"AND m.kind IN ({marks}) AND m.status IN ('draft','escalated','approved') ORDER BY m.id LIMIT ?")
+    have = conn.execute(q, (campaign_id, *cold, want)).fetchall()
+    if len(have) < want:
+        draft_cfg = {**cfg, "autopilot": False}           # written as drafts: Start sending approves them
+        for lead in conn.execute("SELECT * FROM leads WHERE status='ready' AND campaign_id=? "
+                                 "ORDER BY fits IS NULL, fits DESC, score DESC LIMIT ?", (campaign_id, want * 3)).fetchall():
+            if _first_email(conn, draft_cfg, lead, now):
+                have = conn.execute(q, (campaign_id, *cold, want)).fetchall()
+                if len(have) >= want:
+                    break
+    waiting = conn.execute(f"SELECT COUNT(*) FROM messages m JOIN leads l ON l.id=m.lead_id WHERE l.campaign_id=? "
+                           f"AND m.kind IN ({marks}) AND m.status IN ('draft','escalated','approved')", (campaign_id, *cold)).fetchone()[0]
+    ready = conn.execute("SELECT COUNT(*) FROM leads WHERE status='ready' AND campaign_id=?", (campaign_id,)).fetchone()[0]
+    return {"emails": [{"id": m["id"], "to": m["lead_email"], "company": m["company"], "name": m["contact_name"] or "",
+                        "subject": m["subject"], "body": m["body"], "status": m["status"]} for m in have],
+            "waiting": waiting, "ready_leads": ready}
+
+
 def tick(conn, cfg, now=None, write_when_paused=False):
     """Queue every email that is due. Returns number queued. The global pause stops this too, except for the
     Start sending button (write_when_paused): writing emails is harmless, the sender still waits for the switch."""
@@ -128,20 +169,8 @@ def tick(conn, cfg, now=None, write_when_paused=False):
                              "ORDER BY fits IS NULL, fits DESC, score DESC").fetchall():
         if lead["campaign_id"] in paused:
             continue
-        if db.is_suppressed(conn, lead["email"], db.account_of(conn, lead)):
-            db.set_status(conn, lead["id"], "unsubscribed")
-            continue
-        if busy_elsewhere(conn, lead):
-            continue   # another campaign is talking to this company right now; start when it's done
-        if held_for_everyone(conn, cfg, lead):
-            continue   # what any user learned says not now (spam, a recent "no", another user's conversation)
-        from . import verify
-        if not verify.gate(conn, campaigns.for_lead(conn, cfg, lead), lead, now):
-            continue   # the address check said no (and no other address of the company passed)
-        lead = db.get_lead(conn, lead["id"])
-        if queue_step(conn, lead, 1, cfg, now) is False:
-            continue          # plan limit for this month reached
-        queued += 1
+        if _first_email(conn, cfg, lead, now):
+            queued += 1
 
     for lead in conn.execute("SELECT * FROM leads WHERE status='in_sequence'").fetchall():
         if lead["campaign_id"] in paused:

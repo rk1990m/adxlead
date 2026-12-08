@@ -168,8 +168,18 @@ _jobs = {}
 _jobs_lock = threading.Lock()
 
 
-def start_job(kind, label, fn):
-    """Run fn(progress) in a thread. One job of each kind at a time."""
+def start_job(kind, label, fn, queued=None):
+    """Run fn(progress) in a thread. One job of each kind at a time. queued=(job_type, payload): when the worker
+    process is alive the job goes to its queue instead (worker.py), so long searches don't slow the dashboard."""
+    from .. import worker
+    pc, acct = _app().platform_conn(), _app().current_account()
+    if worker.busy(pc, acct, kind):
+        return None
+    if queued and worker.alive(pc):
+        with _jobs_lock:
+            if any(j["kind"] == kind and j["status"] == "running" and j.get("account") == acct for j in _jobs.values()):
+                return None
+        return worker.enqueue(pc, acct, kind, queued[0], label, queued[1])
     with _jobs_lock:
         for j in _jobs.values():
             if j["kind"] == kind and j["status"] == "running" and j.get("account") == _app().current_account():
@@ -208,7 +218,9 @@ def start_job(kind, label, fn):
 @bp.get("/jobs")
 @api_login_required
 def jobs_list():
+    from .. import worker
     mine = [j for j in _jobs.values() if j.get("account") == _app().current_account()]
+    mine += worker.jobs_for(_app().platform_conn(), _app().current_account())
     items = sorted(mine, key=lambda j: j["started_at"], reverse=True)[:30]
     return jsonify(items=items)
 
@@ -216,7 +228,8 @@ def jobs_list():
 @bp.get("/jobs/<jid>")
 @api_login_required
 def job_get(jid):
-    job = _jobs.get(jid)
+    from .. import worker
+    job = _jobs.get(jid) or (worker.get(_app().platform_conn(), jid, _app().current_account()) if jid.startswith("q") else None)
     if not job or job.get("account") != _app().current_account():
         abort(404)
     return jsonify(job)
@@ -1308,7 +1321,8 @@ def run_now(what):
     if what == "work":
         job = start_job("work", "Check inbox + send due emails", lambda p: cli.work(conn(), cfg()))
     elif what == "find":
-        job = start_job("hunt", "Find + audit + qualify (all sources)", lambda p: cli.find_and_prepare(conn(), cfg()))
+        job = start_job("hunt", "Find + audit + qualify (all sources)", lambda p: cli.find_and_prepare(conn(), cfg()),
+                        queued=("find_all", {}))
     else:
         abort(404)
     if not job:
@@ -1930,7 +1944,8 @@ def campaign_find(cid):
         db.set_setting(conn(), "last_run:find", db.now())
         return {"new_leads": found, "audited": audited, "ready": ready, "asked": count}
 
-    job = start_job("hunt", f"Find {count} leads for {camp['name']}", work)
+    job = start_job("hunt", f"Find {count} leads for {camp['name']}", work,
+                    queued=("campaign_find", {"campaign_id": cid, "count": count}))
     if not job:
         return jsonify(error="busy", message="A search is already running. Wait for it to finish."), 409
     return jsonify(job=job, count=count, cap=cap), 202
@@ -1972,6 +1987,16 @@ def _sending_state(c, camp):
 def campaign_sending(cid):
     c = conn()
     return jsonify(**_sending_state(c, campaigns.get(c, cid) or abort(404)))
+
+
+@bp.post("/campaigns/<int:cid>/sending-preview")
+@api_login_required
+def campaign_sending_preview(cid):
+    """What Start sending would send: a few first emails written as drafts (nothing goes out) plus the counts."""
+    from .. import sequencer
+    c = conn()
+    campaigns.get(c, cid) or abort(404)
+    return jsonify(sequencer.preview(c, cfg(), cid))
 
 
 @bp.post("/campaigns/<int:cid>/start-sending")
@@ -2829,6 +2854,37 @@ def newsletter_subscribe_link():
     except subscribe.SubscribeError as exc:
         return _news_error(exc)
     return jsonify(subscribe=subscribe.overview(conn()))
+
+
+@bp.post("/newsletter/crm")
+@account_owner_required
+def newsletter_crm_switch():
+    """Switch CRM contacts for newsletters on (needs the customer's confirmation that these people agreed) or off."""
+    from .. import crm_list
+    if plans.rules(conn(), db.account_id_of(conn()), cfg()).get("bulk") is False:
+        return _news_error(newsletter.NewsError("Bulk email isn't part of the trial."))
+    b = body()
+    try:
+        if b.get("on"):
+            crm_list.turn_on(conn(), b.get("confirm"))
+        else:
+            crm_list.turn_off(conn())
+    except crm_list.CrmListError as exc:
+        return _news_error(exc)
+    return jsonify(crm=crm_list.overview(conn()))
+
+
+@bp.post("/newsletter/crm/sync")
+@api_login_required
+def newsletter_crm_sync():
+    """Sync now, in the background (a big CRM takes a while)."""
+    from .. import crm_list
+    if not crm_list.overview(conn())["on"]:
+        return _news_error(newsletter.NewsError("Switch CRM contacts on first."))
+    job = start_job("crm_contacts", "Bring in contacts from your CRM", lambda p: crm_list.sync(conn()))
+    if not job:
+        return jsonify(error="busy", message="Already bringing in contacts. Wait a moment."), 409
+    return jsonify(job=job), 202
 
 
 @bp.post("/newsletter/subscribe-link/renew")

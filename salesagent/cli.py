@@ -71,6 +71,11 @@ def work(conn, cfg, send=True):
         out["crm"] = crm.tick(conn)
     except Exception as exc:
         log.warning("CRM sync failed: %s", exc)
+    try:   # AdxLead Bulk: consented contacts from the user's CRM, once a day when switched on (crm_list.py)
+        from . import crm_list
+        out["crm_contacts"] = crm_list.daily(conn)
+    except Exception as exc:
+        log.warning("CRM contacts sync failed: %s", exc)
     try:   # new clients to the user's Mailchimp / Brevo list, when turned on
         from . import bulk
         out["bulk_added"] = bulk.sync_clients(conn)
@@ -190,6 +195,7 @@ def main(argv=None):
     f = sub.add_parser("find", help="Hunter + Auditor + Qualifier")
     f.add_argument("--source", action="append", choices=SOURCES)
     sub.add_parser("work", help="Inbox + deals + sequence + send (run every 15 min)")
+    sub.add_parser("worker", help="Run queued long jobs (Find leads) in this process (systemd salesagent-worker)")
     pr = sub.add_parser("propose", help="Create a proposal for a lead")
     pr.add_argument("lead_id", type=int)
     pr.add_argument("--role", action="append", required=True, help="role-slug[:seats], e.g. full-stack-developer:2")
@@ -247,6 +253,10 @@ def main(argv=None):
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
+    if args.cmd == "worker":
+        from . import worker
+        worker.run_forever(args.config)
+        return 0
     conn = db.connect()
     settings_store.migrate_plaintext(conn)
     settings_store.apply_env(conn)

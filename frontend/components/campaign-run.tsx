@@ -11,6 +11,9 @@ import { useToast } from "@/components/ui/feedback";
 type SendingState = { status: string; autopilot_paused: boolean; ready_leads: number; waiting_approval: number; queued: number; sent_today: number;
   per_day: number; mailboxes: number; gap_minutes: number; window: "morning" | "workday"; find_today: number | null };
 
+type Preview = { emails: { id: number; to: string; company: string; name: string; subject: string; body: string; status: string }[];
+  waiting: number; ready_leads: number };
+
 const REFRESH = [["campaigns"], ["leads"], ["overview"], ["today"], ["meta"]];
 
 /** The campaign's Find leads button: how many, then a background search + quality check with progress. */
@@ -85,6 +88,8 @@ function SendDialog({ campaignId, name, onClose }: { campaignId: number; name: s
   const q = useQuery({ queryKey: ["sending", campaignId], queryFn: () => api.get<SendingState>(`/campaigns/${campaignId}/sending`) });
   const [jobId, setJobId] = useState<string | null>(null);
   const job = useJob(jobId, [...REFRESH, ["sending", String(campaignId)]]);
+  const [seen, setSeen] = useState(0);
+  const pv = useMutation({ mutationFn: () => api.post<Preview>(`/campaigns/${campaignId}/sending-preview`, {}), onError: toast.error });
   const go = useMutation({
     mutationFn: () => api.post<{ job: Job }>(`/campaigns/${campaignId}/start-sending`, { confirm: true }),
     onSuccess: (r) => setJobId(r.job.id),
@@ -114,7 +119,27 @@ function SendDialog({ campaignId, name, onClose }: { campaignId: number; name: s
             <p>{total ? "Every waiting email is approved. Then one" : "One"} email goes from each mailbox every {s.gap_minutes} minute{s.gap_minutes === 1 ? "" : "s"}, {s.window === "workday" ? "during the lead's working day (9:00 to 17:30)" : "in the lead's morning (9:00 to 11:30)"} on weekdays, up to {s.per_day.toLocaleString()} a day{s.mailboxes > 1 ? ` across ${s.mailboxes} mailboxes` : ""}.</p>
             {s.find_today !== null && <p className="text-muted">{s.find_today ? `Tomorrow morning's search will look for about ${s.find_today.toLocaleString()} new leads to keep these mailboxes busy.` : "Enough leads are waiting for these mailboxes, so the morning search will skip until they are sent."}</p>}
             {days > 1 && <p className="text-muted">At that pace these take about {days} working days. Add mailboxes to send more each day.</p>}
-            <p className="text-[12.5px] text-muted">Read a few emails on the Emails page first if you haven&apos;t. Follow-ups are written and sent the same way later. You can pause the campaign at any time.</p>
+            {total > 0 && (!pv.data ? (
+              <Button size="sm" loading={pv.isPending} onClick={() => pv.mutate()}>See the first emails before sending</Button>
+            ) : pv.data.emails.length === 0 ? <p className="text-muted">No email could be written yet (the leads may be waiting for a check). Nothing was sent.</p> : (
+              <div className="rounded-[var(--radius-control)] border border-line">
+                <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2 text-[12.5px]">
+                  <span>Email {seen + 1} of {pv.data.emails.length} shown{pv.data.waiting > pv.data.emails.length ? ` (${pv.data.waiting.toLocaleString()} written so far)` : ""}</span>
+                  <span className="flex gap-1">
+                    <Button size="sm" variant="ghost" disabled={seen === 0} onClick={() => setSeen(seen - 1)}>Previous</Button>
+                    <Button size="sm" variant="ghost" disabled={seen >= pv.data.emails.length - 1} onClick={() => setSeen(seen + 1)}>Next</Button>
+                  </span>
+                </div>
+                {(() => { const e = pv.data.emails[Math.min(seen, pv.data.emails.length - 1)]; return (
+                  <div className="space-y-1 px-3 py-2">
+                    <p className="text-[12.5px] text-muted">To {e.name ? `${e.name}, ` : ""}{e.company} &lt;{e.to}&gt;</p>
+                    <p className="font-medium">{e.subject}</p>
+                    <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap font-[inherit] text-[13px]">{e.body}</pre>
+                  </div>); })()}
+                <p className="border-t border-line px-3 py-2 text-[12.5px] text-muted">Nothing has been sent. To change an email, edit it on the Emails page; the campaign&apos;s email formats change all of them.</p>
+              </div>
+            ))}
+            <p className="text-[12.5px] text-muted">Follow-ups are written and sent the same way later. You can pause the campaign at any time.</p>
           </>}
         </div>
       ) : (

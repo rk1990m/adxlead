@@ -1,7 +1,7 @@
 """Agent 4 - Writer: writes each email of the sequence for one lead.
 
 Step 1: first email with the free audit report link
-Step 2: short follow-up with one new reason (7-day risk-free trial)
+Step 2: short follow-up with one new reason (the 7-day trial)
 Step 3: different angle (how the pod works / what we'd fix first)
 Step 4: polite breakup
 Step 5: nurture check-in after ~90 days
@@ -29,7 +29,8 @@ STEP_GOALS = {
        "name the problem that creates for them in one sentence; give the one most relevant way we help, using only "
        "the facts above; mention you made a free audit of their website and include the audit link exactly as given; "
        "end with ONE call to action. Short lines that read well on a phone.",
-    2: "Follow-up 1 (they did not reply). 2-3 sentences. Add ONE new reason: the 7-day risk-free trial. "
+    2: "Follow-up 1 (they did not reply). 2-3 sentences. Add ONE new reason: the 7-day trial, so they can see the "
+       "work before committing (say it in plain words, never \"risk-free\" or \"guarantee\"). "
        "Do not repeat the first email.",
     3: "Follow-up 2. A different angle: explain in plain words what the first week would look like "
        "(PM assigned within 24 hours, work starts within 48 hours, weekly staging QC). Under 80 words.",
@@ -81,8 +82,10 @@ def signature(offer, lead=None):
 
 
 def greeting(lead):
-    name = (lead["contact_name"] or "").split()
-    return f"Hi {name[0]}," if name else "Hi,"
+    """"Hi Priya," for a person; "Hi Smile Dental team," for info@ with no name; never "Hi Info,"."""
+    from .optout import greeting_name
+    name = greeting_name(lead)
+    return f"Hi {name}," if name else "Hi there,"
 
 
 def build_prompt(lead, audit, step, offer, max_words, previous, cloudesk=True, pb=None):
@@ -122,6 +125,7 @@ Rules:
 - Call to action, worded naturally: {offer.get('call_to_action')}
 - No signature, no unsubscribe line (added automatically).
 - Never use: {', '.join(offer.get('banned_phrases', []))}.
+- Never use words spam filters dislike: {', '.join(quality.SPAM)}. Say the same thing in plain words.
 - Subject (step 1 and 5 only): under 7 words, no clickbait.
 Return JSON: {{"subject": "...", "body": "..."}}"""
 
@@ -182,7 +186,7 @@ def template(lead, audit, step, offer, cloudesk=True, pb=None):
         body = (f"{opener}{link_line}\n\n{offer.get('company')} gives you a dedicated developer on a simple weekly or "
                 f"monthly plan, with a project manager assigned within 24 hours.\n\n{offer.get('call_to_action')}")
     elif step == 2:
-        subject, body = None, ("Just bumping this in case it got buried. If it helps, there's a 7-day risk-free trial, "
+        subject, body = None, ("Just bumping this in case it got buried. If it helps, there's a 7-day trial, "
                                f"so you can see the work before committing. {offer.get('call_to_action')}")
     elif step == 3:
         subject, body = None, ("A quick picture of how it works: a project manager is assigned within 24 hours, "
