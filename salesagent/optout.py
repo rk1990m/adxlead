@@ -31,7 +31,11 @@ ROLE = {"info", "contact", "contacts", "hello", "hi", "hey", "sales", "admin", "
         "bookings", "appointments", "service", "services", "customerservice", "care", "marketing", "accounts", "billing",
         "hr", "jobs", "careers", "noreply", "no-reply", "webmaster", "web", "studio", "clinic", "shop", "store", "orders",
         "privacy", "legal", "abuse", "press", "media", "news", "newsletter", "feedback", "security", "compliance", "gdpr",
-        "dpo", "partners", "partnerships", "events", "editor", "editorial", "hiring", "recruitment", "finance", "invoices"}
+        "dpo", "partners", "partnerships", "events", "editor", "editorial", "hiring", "recruitment", "finance", "invoices",
+        "recruiting", "recruiter", "recruiters", "talent", "people", "job", "career", "customercare", "apply"}
+# Parts of a local part that mean a shared or hiring inbox, not a person (recruiting@, talentteam@, dliapps@,
+# applicantaccom@, hrteam@): a greeting never uses them as a first name.
+ROLE_PARTS = ("recruit", "talent", "career", "applicant", "apps", "hiring", "hrteam", "jobs", "customercare")
 
 
 SENIOR = {"ceo", "founder", "cofounder", "owner", "director", "md", "president", "cto", "coo", "cfo", "cmo", "cio",
@@ -54,7 +58,7 @@ def kind(email):
         return "person"
     if flat in _ROLE or not flat.isalpha() or (len(label) >= 4 and (label in flat or flat in label)):
         return "shared"
-    if any(w in flat for w in BUSINESS):
+    if any(w in flat for w in BUSINESS) or any(w in flat for w in ROLE_PARTS):
         return "shared"
     if len(tokens) == 2 and all(t.isalpha() for t in tokens):
         return "person"                       # john.smith, j.smith, john_s
