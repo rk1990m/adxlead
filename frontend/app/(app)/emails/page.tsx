@@ -30,7 +30,7 @@ export default function EmailsPage() {
 
   return (
     <>
-      <PageHeader title="Emails" description="Your outreach sequence: one personal first email with the audit report, two follow-ups, a polite breakup, and a check-in months later." actions={<CampaignFilter />} />
+      <PageHeader title="Emails" description="Your outreach sequence: one personal first email with the audit report, a follow-up, a last follow-up, and a check-in months later." actions={<CampaignFilter />} />
       {error ? <ErrorState error={error} retry={refetch} /> : isLoading || !data ? <SkeletonRows rows={10} /> : (
         <>
           <div className="grid gap-px overflow-hidden rounded-[var(--radius-panel)] border border-line bg-line sm:grid-cols-4 lg:grid-cols-7">
@@ -63,7 +63,7 @@ export default function EmailsPage() {
                       <span className="num grid size-6 shrink-0 place-items-center rounded-full border border-line text-[12px] text-muted">{s.step}</span>
                       <div className="min-w-0 flex-1">
                         <div className="text-[13.5px] font-medium">{s.label}</div>
-                        <div className="text-[12px] text-muted">{i === 0 ? "When the lead is qualified" : i < 4 ? `${data.sending.followup_days[i - 1] ?? "–"} days after the previous email` : "About 90 days later"}</div>
+                        <div className="text-[12px] text-muted">{i === 0 ? "When the lead is qualified" : i < 3 ? `${data.sending.followup_days[i - 1] ?? "–"} days after the previous email` : "About 90 days later"}</div>
                       </div>
                       <div className="text-right text-[12px]"><div className="num">{s.sent} sent</div>{s.queued > 0 && <div className="num text-muted">{s.queued} queued</div>}</div>
                     </li>

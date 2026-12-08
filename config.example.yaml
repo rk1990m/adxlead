@@ -94,7 +94,7 @@ qualifier:
 autopilot: true             # true = emails go out automatically; false = every email waits for approval
 model: claude-haiku-5-5     # used by all agents
 sequence:                   # days after the previous email
-  followup_days: [3, 4, 7]  # step 2 at +3d, step 3 at +4d after that, breakup at +7d
+  followup_days: [3, 7]     # follow-up at +3d, last follow-up 7 days after that (two follow-ups)
   nurture_after_days: 90    # "not now" and no-reply leads get one check-in after this
   max_words: 120
 sending:

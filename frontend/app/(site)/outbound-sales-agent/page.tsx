@@ -13,7 +13,7 @@ const FAQ: [string, string][] = [
   ["Where does AdxLead find leads?", "Google Maps by business type and city, job boards by role and country, hiring threads, funding news, and any list you import. Every company is saved once, so the same business is never found twice."],
   ["Does it guess email addresses?", "No. It only uses addresses published on the company's own website, its Google Maps listing or a job post, and checks the domain can receive mail before anything is sent."],
   ["Which mailbox sends the emails?", "Your own. Connect Google Workspace, Zoho or any SMTP mailbox. Emails go one at a time in each lead's morning on weekdays, inside each mailbox's daily limit."],
-  ["How many follow-ups does it send?", "A first email and up to three follow-ups, then a gentle nurture email later. Any reply stops the sequence for that person."],
+  ["How many follow-ups does it send?", "A first email and two follow-ups, then a gentle check-in months later. Any reply stops the sequence for that person."],
   ["Can I approve emails before they go?", "Yes, and new campaigns start that way. Every email waits for you to approve, edit or skip it until you turn on autopilot."],
 ];
 
@@ -48,7 +48,7 @@ export default function OutboundAgent() {
           <p>If you prefer your own words, approve up to five email formats per step with placeholders like the person&apos;s first name, company and city, and the agent uses those instead.</p>
         </> },
         { h2: "Automated cold email follow-up that stops at the right time", body: <>
-          <p>Each lead gets a first email and up to three follow-ups, then a gentle nurture later. Emails go one at a time from your mailboxes, in the lead&apos;s own morning on weekdays, with a pause between sends. New mailboxes warm up slowly, SPF, DKIM and DMARC are checked every day, and a mailbox pauses itself if too many emails bounce.</p>
+          <p>Each lead gets a first email and two follow-ups, then a gentle check-in months later. Emails go one at a time from your mailboxes, in the lead&apos;s own morning on weekdays, with a pause between sends. New mailboxes warm up slowly, SPF, DKIM and DMARC are checked every day, and a mailbox pauses itself if too many emails bounce.</p>
           <p>Any reply stops the sequence. Replies are sorted as interested, question, later, not interested or unsubscribe, and the answer goes from your hot leads email in the same thread. Read our guide to <Link href="/blog/cold-email-follow-up">cold email follow-up</Link> for the reasoning behind the timing.</p>
         </> },
         { h2: "A cold email tool with payment links built in", body: <>

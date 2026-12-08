@@ -28,7 +28,7 @@ type Form = {
   price_list: PriceItem[];
   provider: string; link_url: string; instructions: string; razorpay_key_id: string; razorpay_key_secret: string; stripe_secret: string; stripe_webhook_secret: string; razorpay_webhook_secret: string;
   markets: string; niches: string; cities: string; search_terms: string; countries: string; hiring_keywords: string; funding: boolean; agency_reviews: boolean;
-  ideal_customer: string; min_score: string; d1: string; d2: string; d3: string;
+  ideal_customer: string; min_score: string; d1: string; d2: string;
   mailbox_ids: number[]; from_name: string; checks: string[]; reply_mailbox_ids: number[]; window: string; gap_minutes: string; verify_strict: boolean; daily_leads: string; daily_auto: boolean;
   pb_type: string; contact_roles: string; angle: string; report: boolean; answers: BusinessProfile;
   interest: Interest;
@@ -54,7 +54,7 @@ function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
     countries: (h.job_boards?.countries || []).join(", "), hiring_keywords: lines(h.hiring?.keywords), funding: !!h.funding?.enabled,
     agency_reviews: !!h.agency_reviews?.enabled, ideal_customer: s.qualifier?.ideal_customer || "",
     min_score: s.qualifier?.min_score != null ? String(s.qualifier.min_score) : "",
-    d1: d[0] ? String(d[0]) : "", d2: d[1] ? String(d[1]) : "", d3: d[2] ? String(d[2]) : "",
+    d1: d[0] ? String(d[0]) : "", d2: d.length ? String(d[d.length - 1]) : "",
     mailbox_ids: c?.mailbox_ids || [], from_name: s.sending?.from_name || "", checks: s.auditor?.checks || [],
     daily_leads: h.daily_leads ? String(h.daily_leads) : "", daily_auto: !!h.daily_auto, window: s.sending?.window || "morning", gap_minutes: s.sending?.gap_minutes ? String(s.sending.gap_minutes) : "3", verify_strict: !!s.sending?.verify_strict,
     reply_mailbox_ids: s.sending?.reply_mailbox_ids?.length ? s.sending.reply_mailbox_ids : s.sending?.reply_mailbox_id ? [s.sending.reply_mailbox_id] : [],
@@ -82,7 +82,7 @@ function toPayload(f: Form) {
       hunter: { maps: { niches: split(f.niches), cities: byLine(f.cities) }, job_boards: { search_terms: split(f.search_terms), countries: split(f.countries) },
         hiring: { keywords: split(f.hiring_keywords) }, funding: { enabled: f.funding }, agency_reviews: { enabled: f.agency_reviews }, daily_leads: f.daily_auto ? "0" : f.daily_leads || "0", daily_auto: f.daily_auto },
       qualifier: { ideal_customer: f.ideal_customer, min_score: f.min_score },
-      sequence: { followup_days: f.d1 && f.d2 && f.d3 ? [f.d1, f.d2, f.d3] : [] },
+      sequence: { followup_days: f.d1 && f.d2 ? [f.d1, f.d2] : [] },
       sending: { from_name: f.from_name, reply_mailbox_ids: f.reply_mailbox_ids, window: f.window, gap_minutes: f.gap_minutes || "3", verify_strict: f.verify_strict },
       auditor: { checks: f.checks },
       interest: f.interest,
@@ -555,8 +555,8 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
             {chosenHot.some((b) => b.role !== "replies") && <p className="mt-2 text-[12.5px] text-amber">A cold email mailbox is picked for hot leads. In this campaign it answers hot leads only.</p>}
           </div>
           <More label="Follow-up timing">
-            <Row label="Days between follow-ups" hint="After email 1, follow-up 1 and follow-up 2. Empty: Settings.">
-              <div className="flex items-center gap-2">{(["d1", "d2", "d3"] as const).map((k) => <div key={k} className="w-20"><Input aria-label={`Gap ${k.slice(1)}`} type="number" min={1} max={60} value={f[k]} onChange={set(k)} placeholder={{ d1: "3", d2: "4", d3: "7" }[k]} /></div>)}</div>
+            <Row label="Days before each follow-up" hint="Two follow-ups: days after email 1, then days after the follow-up. Empty: 3 and 7.">
+              <div className="flex items-center gap-2">{(["d1", "d2"] as const).map((k) => <div key={k} className="w-20"><Input aria-label={k === "d1" ? "Days to the follow-up" : "Days to the last follow-up"} type="number" min={1} max={60} value={f[k]} onChange={set(k)} placeholder={{ d1: "3", d2: "7" }[k]} /></div>)}</div>
             </Row>
           </More>
         </Panel>}

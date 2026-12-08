@@ -154,7 +154,7 @@ def test_full_sequence_on_autopilot(conn, cfg):
     assert "https://leads.example.com/audit/tok" in body and "unsubscribe" in body.lower()
     # nothing more until 3 days later
     assert sequencer.tick(conn, cfg, now + timedelta(days=1)) == 0
-    for step, day in ((2, 3), (3, 7), (4, 14)):
+    for step, day in ((2, 3), (4, 10)):           # two follow-ups: +3 days, then +7
         now = TUE_9AM_CHICAGO + timedelta(days=day)
         while now.weekday() >= 5:
             now += timedelta(days=1)
@@ -337,3 +337,9 @@ def test_opt_outs_and_declines_are_remembered_for_everyone(conn, cfg):
     assert "Please remove me" not in str(conn.execute("SELECT * FROM master_signals").fetchall())   # never the text
     master.erase(conn, "no@nope.com")
     assert master.signals_for(conn, email="no@nope.com") == []
+
+
+def test_two_follow_ups_and_old_three_gap_settings():
+    assert sequencer.gaps_of(None) == [3, 7]
+    assert sequencer.gaps_of([3, 4, 7]) == [3, 7]
+    assert sequencer.gaps_of([2, 5]) == [2, 5]

@@ -1,7 +1,9 @@
 """Agent 5 - Sequencer: moves every lead through the email sequence on autopilot.
 
 ready         -> step 1 scheduled in the prospect's next send window
-in_sequence   -> steps 2, 3, 4 after the configured gaps, if no reply
+in_sequence   -> step 2 (follow-up), then step 4 (last follow-up) after the configured gaps, if no reply.
+                 Owner 2026-12-08: two follow-ups, three cold emails per lead; step 3 is no longer queued (a lead
+                 already sent step 3 still gets step 4).
 after step 4  -> nurture (one check-in after ~90 days), then lost
 Replies, bounces and unsubscribes stop the sequence (handled by the inbox/closer).
 """
@@ -14,6 +16,17 @@ from .schedule import iso, lead_tz, next_send_time, parse
 log = logging.getLogger(__name__)
 
 SEQ_KINDS = ("first", "followup", "nurture")
+DEFAULT_GAPS = [3, 7]          # days: email 1 -> follow-up, follow-up -> last follow-up
+
+
+def gaps_of(days):
+    """[to follow-up, to last follow-up]. Old campaigns saved three gaps (3 follow-ups): first and last are used."""
+    d = [int(x) for x in (days or []) if str(x).strip()]
+    if len(d) >= 3:
+        return [d[0], d[-1]]
+    if len(d) == 2:
+        return d
+    return list(DEFAULT_GAPS)
 
 
 def _last_seq_message(conn, lead_id):
@@ -162,7 +175,7 @@ def tick(conn, cfg, now=None, write_when_paused=False):
 
     def settings(lead):
         c = campaigns.for_lead(conn, cfg, lead)
-        return (c.get("sequence", {}).get("followup_days", [3, 4, 7]) or [3, 4, 7],
+        return (gaps_of(c.get("sequence", {}).get("followup_days")),
                 int(c.get("sequence", {}).get("nurture_after_days", 90)))
 
     for lead in conn.execute("SELECT * FROM leads WHERE status='ready' "
@@ -182,12 +195,12 @@ def tick(conn, cfg, now=None, write_when_paused=False):
         sent = parse(last["sent_at"])
         step = last["step"]
         if step in (1, 2, 3):
-            if now >= sent + timedelta(days=gaps[min(step - 1, len(gaps) - 1)]):
-                queue_step(conn, lead, step + 1, cfg, now)
+            if now >= sent + timedelta(days=gaps[0] if step == 1 else gaps[1]):
+                queue_step(conn, lead, 2 if step == 1 else 4, cfg, now)
                 queued += 1
         elif step == 4 and now >= sent + timedelta(days=7):
             db.update_lead(conn, lead["id"], next_action_at=iso(sent + timedelta(days=nurture_days)))
-            db.set_status(conn, lead["id"], "nurture", "no reply after 4 emails")
+            db.set_status(conn, lead["id"], "nurture", "no reply after the follow-ups")
         elif step == 5 and now >= sent + timedelta(days=14):
             db.update_lead(conn, lead["id"], lost_reason="no_reply")
             db.set_status(conn, lead["id"], "lost", "no reply after nurture check-in")

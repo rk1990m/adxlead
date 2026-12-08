@@ -18,7 +18,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
-from .. import abuse, insights, newsletter, ses, goals, inbound, account_data, accounts, bookcal, mailer, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
+from .. import abuse, insights, sequencer, newsletter, ses, goals, inbound, account_data, accounts, bookcal, mailer, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from .. import words as _words
 from ..config import account_env, env
@@ -1374,7 +1374,7 @@ def campaign():
     p = (cp,) if cp else ()
     one = lambda sql, params=(): c.execute(sql, (*params, *p)).fetchone()[0]
     steps = []
-    for step, label in ((1, "Email 1 (audit)"), (2, "Follow-up 1"), (3, "Follow-up 2"), (4, "Breakup"), (5, "Check-in")):
+    for step, label in ((1, "Email 1 (audit)"), (2, "Follow-up"), (4, "Last follow-up"), (5, "Check-in")):
         sent = one(f"SELECT COUNT(*) FROM messages WHERE step=? AND kind IN ('first','followup','nurture') AND status='sent'{ins}", (step,))
         steps.append({"step": step, "label": label, "sent": sent,
                       "queued": one(f"SELECT COUNT(*) FROM messages WHERE step=? AND kind IN ('first','followup','nurture') "
@@ -1401,7 +1401,7 @@ def campaign():
                  "mailboxes": [{"id": b["id"], "label": b["label"] or mailboxes.address(b), "sent_today": mailboxes.sent_today(c, b),
                                 "cap_today": mailboxes.daily_cap(c, b, cfg()), "status": b["status"]} for b in boxes],
                  "window": f"{sc.get('window_start', '09:00')}-{sc.get('window_end', '11:30')}", "weekdays_only": sc.get("weekdays_only", True),
-                 "followup_days": conf.get("sequence", {}).get("followup_days", [3, 4, 7])},
+                 "followup_days": sequencer.gaps_of(conf.get("sequence", {}).get("followup_days"))},
         queue=_message_rows(qw, p, limit=200),
     )
 
@@ -1728,7 +1728,7 @@ def _clean_settings(data):
     days = [_num(d, 1, 60) for d in (seq.get("followup_days") or []) if d not in (None, "")][:3]
     return {"offer": offer, "hunter": hunter,
             "qualifier": {"ideal_customer": str(q.get("ideal_customer") or "").strip()[:1500], "min_score": _num(q.get("min_score"), 0, 100)},
-            "sequence": {"followup_days": days if len(days) == 3 else []},
+            "sequence": {"followup_days": days if len(days) == 2 else []},
             "sending": {"daily_limit": _num(snd.get("daily_limit"), 1, 500), "from_name": str(snd.get("from_name") or "").strip()[:100],
                         "gap_minutes": _num(snd.get("gap_minutes"), 1, 30),
                         "verify_strict": bool(snd.get("verify_strict")),
