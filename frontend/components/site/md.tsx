@@ -20,8 +20,8 @@ function Table({ rows, k }: { rows: string[]; k: number }) {
   return (
     <div key={k} className="not-prose my-8 overflow-x-auto">
       <table className="mx-auto w-full max-w-2xl border-collapse text-[15px]">
-        <thead><tr className="border-b border-line-strong">{head.map((h, i) => <th key={i} scope="col" className={`px-3 py-2.5 font-semibold ${i ? "text-center" : "text-left"}`}>{inline(h)}</th>)}</tr></thead>
-        <tbody>{body.map((r, j) => <tr key={j} className="border-b border-line">{r.map((c, i) => i ? <td key={i} className="px-3 py-2.5 text-center">{inline(c)}</td> : <th key={i} scope="row" className="px-3 py-2.5 text-left font-medium">{inline(c)}</th>)}</tr>)}</tbody>
+        <thead><tr className="border-b border-line-strong">{head.map((h, i) => <th key={i} scope="col" className={`px-3 py-2.5 font-semibold ${i ? "!text-center" : "!text-left"}`}>{inline(h)}</th>)}</tr></thead>
+        <tbody>{body.map((r, j) => <tr key={j} className="border-b border-line">{r.map((c, i) => i ? <td key={i} className="px-3 py-2.5 !text-center">{inline(c)}</td> : <th key={i} scope="row" className="px-3 py-2.5 !text-left font-medium">{inline(c)}</th>)}</tr>)}</tbody>
       </table>
     </div>
   );

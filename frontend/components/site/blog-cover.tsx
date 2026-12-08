@@ -19,11 +19,11 @@ export function BlogCover({ title, kicker }: { title: string; kicker: string }) 
       <path d="M760 520 L1080 200" stroke="#b9a7ff" strokeWidth="34" strokeLinecap="round" opacity="0.9" />
       <path d="M960 200 H1080 V320" stroke="#b9a7ff" strokeWidth="34" strokeLinecap="round" strokeLinejoin="round" fill="none" opacity="0.9" />
       <path d="M760 240 L900 380" stroke="#f5f5fa" strokeWidth="34" strokeLinecap="round" opacity="0.18" />
-      <text x="80" y="110" fill="#b9a7ff" fontFamily="Sora, sans-serif" fontSize="26" fontWeight="600">{kicker}</text>
+      <text x="80" y="110" fill="#b9a7ff" fontFamily="Sora Variable, Sora, sans-serif" fontSize="26" fontWeight="600">{kicker}</text>
       {ls.map((l, i) => (
-        <text key={i} x="80" y={190 + i * (size + 14)} fill="#ffffff" fontFamily="Sora, sans-serif" fontSize={size} fontWeight="600">{l}</text>
+        <text key={i} x="80" y={190 + i * (size + 14)} fill="#ffffff" fontFamily="Sora Variable, Sora, sans-serif" fontSize={size} fontWeight="600">{l}</text>
       ))}
-      <text x="80" y="570" fill="#f5f5fa" fontFamily="Sora, sans-serif" fontSize="26" fontWeight="600" opacity="0.85">AdxLead</text>
+      <text x="80" y="570" fill="#f5f5fa" fontFamily="Sora Variable, Sora, sans-serif" fontSize="26" fontWeight="600" opacity="0.85">AdxLead</text>
     </svg>
   );
 }
