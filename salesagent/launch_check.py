@@ -45,3 +45,43 @@ def report(conn):
     for name, ok, hint in rows:
         print(f"{'ok     ' if ok else 'MISSING'}  {name}" + ("" if ok else f"  ({hint})"))
     return 0 if all(ok for name, ok, _ in rows[:5]) else 1
+
+
+WATCH = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "SAAS_STRIPE_SECRET_KEY",
+         "SAAS_RAZORPAY_KEY_ID", "SAAS_RAZORPAY_KEY_SECRET", "BACKUP_S3_BUCKET", "REOON_API_KEY", "PLATFORM_RESEND_API_KEY")
+
+
+def keys_report(conn):
+    """Where did saved keys go? Names and yes/no only - never a value."""
+    import os
+    import sqlite3
+    from pathlib import Path
+    from . import crypto, settings_store
+    print("Saved in this database (env:NAME): readable / UNREADABLE (master key changed)")
+    rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE 'env:%' ORDER BY key").fetchall()
+    for key, raw in rows:
+        name = key[4:]
+        if not raw:
+            continue
+        print(f"  {'UNREADABLE' if settings_store.unreadable(conn, name) else 'readable  '}  {name}")
+    print(f"  ({len([r for r in rows if r[1]])} saved)")
+    print("In the .env file / process (name only):", ", ".join(n for n in WATCH if os.environ.get(n)) or "none of the watched keys")
+    print("Older copies of the database that hold watched keys:")
+    folder = Path(db.db_path()).parent
+    found = False
+    for f in sorted(folder.rglob("*.db*"))[-60:]:
+        if f.suffix not in (".db",) and not f.name.endswith(".db"):
+            continue
+        try:
+            c = sqlite3.connect(f"file:{f}?mode=ro", uri=True)
+            names = [k[4:] for (k,) in c.execute("SELECT key FROM settings WHERE key LIKE 'env:%' AND value != ''")
+                     if k[4:] in WATCH]
+            c.close()
+        except sqlite3.Error:
+            continue
+        if names:
+            found = True
+            print(f"  {f.relative_to(folder)}: {', '.join(names)}")
+    if not found:
+        print("  none")
+    return 0

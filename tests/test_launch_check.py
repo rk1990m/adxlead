@@ -14,3 +14,12 @@ def test_launch_check_never_prints_values(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "SECRETVALUE" not in out and "example.com" not in out
     assert "MISSING" in out
+
+
+def test_keys_report_names_only(tmp_path, capsys):
+    from salesagent import settings_store
+    conn = db.connect(tmp_path / "t.db")
+    settings_store.set_env_value(conn, "ANTHROPIC_API_KEY", "sk-ant-SECRETVALUE")
+    launch_check.keys_report(conn)
+    out = capsys.readouterr().out
+    assert "ANTHROPIC_API_KEY" in out and "SECRETVALUE" not in out
