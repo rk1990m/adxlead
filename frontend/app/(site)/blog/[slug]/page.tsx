@@ -16,7 +16,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const p = POSTS.find((x) => x.slug === slug);
-  return p ? { title: { absolute: p.title }, description: p.description, alternates: { canonical: `/blog/${p.slug}` },
+  return p ? { title: { absolute: p.seo || p.title }, description: p.description, alternates: { canonical: `/blog/${p.slug}` },
     openGraph: { type: "article", title: p.title, description: p.description, publishedTime: p.date, siteName: "AdxLead", url: `/blog/${p.slug}`,
       images: [{ url: "/og.png", width: 1200, height: 630, alt: "AdxLead" }] },
     twitter: { card: "summary_large_image", title: p.title, description: p.description, images: ["/og.png"] } } : {};

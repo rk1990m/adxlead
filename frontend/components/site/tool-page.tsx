@@ -25,9 +25,11 @@ export function ToolPage({ slug, title, intro, tool, sections, faq, cta }: {
       <JsonLd data={breadcrumbs([["Home", "/"], ["Free tools", "/tools"], [title, `/tools/${slug}`]])} />
       <PageIntro title={title}>{intro}</PageIntro>
       <section className="border-b border-line">
-        <div className="mx-auto max-w-4xl px-5 py-12 sm:px-8">{tool}</div>
+        <div className="mx-auto max-w-4xl px-5 py-12 sm:px-8">{tool}
+          <p className="print-only mt-6 border-t border-line pt-3 text-[13px]">Audited by AdxLead, the AI sales agent that finds and emails your next clients: adxlead.com/tools/{slug}</p>
+        </div>
       </section>
-      <section className="border-b border-line">
+      <section className="no-print border-b border-line">
         <div className="mx-auto max-w-6xl px-5 py-14 sm:px-8">
           <div className="divide-y divide-line border-y border-line">
             {sections.map(([t, d]) => (

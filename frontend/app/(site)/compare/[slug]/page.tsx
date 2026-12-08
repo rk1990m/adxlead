@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { CHECKED, COMPARES } from "@/components/site/compare-data";
 import { LandingPage } from "@/components/site/landing";
 import { pageMeta } from "@/components/site/meta";
+import { MicroOffer } from "@/components/site/micro-offer";
+import { VideoSlot } from "@/components/site/video";
 
 export function generateStaticParams() {
   return COMPARES.map((c) => ({ slug: c.slug }));
@@ -53,7 +55,7 @@ export default async function ComparePage({ params }: { params: Promise<{ slug: 
       crumbs={[["Compare", "/compare"], [`AdxLead vs ${c.name}`, `/compare/${c.slug}`]]}
       intro={<p>{c.intro}</p>}
       faq={c.faq}
-      extra={table}
+      extra={<>{table}<VideoSlot slot="compare" className="mx-auto max-w-4xl px-5 py-10 sm:px-8" /><MicroOffer /></>}
       sections={[...c.sections.map((s) => ({ h2: s.h2, body: <>{s.paras.map((p) => <p key={p.slice(0, 40)}>{p}</p>)}</> })),
         { h2: "Try it on your own buyers", body: <p>Start a 14-day trial with your business email: up to 100 leads and 100 cold emails, with every email waiting for your approval. See <Link href="/features">every feature</Link> or <Link href="/pricing">compare plans</Link>.</p> }]}
     />

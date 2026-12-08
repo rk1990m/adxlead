@@ -1,5 +1,6 @@
 export type Post = { slug: string; title: string; description: string; date: string; minutes: number; body: string;
-  /** Short label on the cover, e.g. "Outbound playbook". */ kicker?: string; faq?: [string, string][] };
+  /** Short label on the cover, e.g. "Outbound playbook". */ kicker?: string; faq?: [string, string][];
+  /** Shorter title for search results (<= 60 chars) when the headline is long. */ seo?: string };
 
 // Blog posts. Body uses the same simple markdown as the help guides (## / ### headings, - lists, 1. steps,
 // `code`, [links](/path), "> " quoted emails with \\n for line breaks). Facts only: no invented numbers or clients.
@@ -171,7 +172,8 @@ Before Postmaster Tools has any data, you can check the same technical requireme
   {
     slug: "cold-email-to-payment-link",
     title: "From first cold email to payment link: the outbound closure playbook",
-    description: "A step-by-step outbound playbook for agencies: pick buyers with a reason to talk, write the first email, follow up, handle the yes, and send a proposal with a payment link.",
+    seo: "Cold email to payment link: outbound closure playbook",
+    description: "An outbound playbook for agencies: pick buyers with a reason to talk, write the first email, follow up, handle the yes and send a proposal with a payment link.",
     date: "2026-12-08",
     minutes: 13,
     kicker: "Outbound playbook",
@@ -295,6 +297,7 @@ This playbook works by hand for twenty leads. At two hundred, the handovers star
   {
     slug: "approval-mode-vs-autopilot",
     title: "Approval mode vs autopilot: running AI outbound without burning your domain",
+    seo: "Approval mode vs autopilot for safe AI outbound",
     description: "When to approve every AI-written cold email, when to let it run on autopilot, and the safety rules that protect your domain and reputation either way.",
     date: "2026-12-08",
     minutes: 11,
@@ -408,6 +411,7 @@ If you see any of these, switch the campaign back to approval mode, pause the af
   {
     slug: "inbound-forms-to-proposals",
     title: "Connect inbound forms, reply sorting and proposals into one closing pipeline",
+    seo: "Inbound forms to proposals: one closing pipeline",
     description: "How to wire website forms, ad lead forms and email inquiries into one pipeline that answers in minutes, sorts replies and sends proposals with payment links.",
     date: "2026-12-08",
     minutes: 12,
@@ -517,6 +521,7 @@ Before you send anything from a new domain, check SPF, DKIM and DMARC with the [
   {
     slug: "inbound-objections-pricing-nda-scope",
     title: "Handling pricing, NDA and scope objections in inbound B2B sales",
+    seo: "Pricing, NDA and scope objections in inbound sales",
     description: "What to say when an inbound lead pushes back on price, asks for an NDA or changes the scope, which replies to automate and which must always reach a person.",
     date: "2026-12-08",
     minutes: 12,

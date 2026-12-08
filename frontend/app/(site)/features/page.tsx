@@ -4,6 +4,7 @@ import { CtaBand, PageIntro } from "@/components/site/chrome";
 import { btn, btnGhost } from "@/components/site/styles";
 import { FAQ, FEATURES, INBOUND_FEATURES } from "@/components/site/content";
 import { pageMeta } from "@/components/site/meta";
+import { VideoSlot } from "@/components/site/video";
 import { JsonLd, breadcrumbs, faqPage, softwareApp } from "@/components/site/schema";
 
 export const metadata = pageMeta({
@@ -72,6 +73,7 @@ export default function Features() {
       </section>
       <Steps steps={INBOUND_FEATURES} label="Inbound" />
 
+      <VideoSlot slot="features" className="mx-auto max-w-4xl px-5 py-14 sm:px-8" />
       <section className="border-b border-line bg-white">
         <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8">
           <h2 className="text-[2rem]">And around it</h2>

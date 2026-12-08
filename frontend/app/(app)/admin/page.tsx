@@ -21,7 +21,7 @@ type Overview = {
     bulk: { stage: "test1" | "test2" | "full" | "paused"; paused_reason: string | null; sent_month: number; credits: number; monthly: number | null } | null }[];
   plans: { id: string; name: string; price_usd: number; for: string; limits: Limits; features?: string[] }[];
   ai: { order: string[]; ready: boolean; writer: string | null; reviewer: string | null };
-  platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string; customers_paused: boolean; signup_auto_approve: boolean; platform_mail: boolean; platform_mail_via: "resend" | "smtp" | "fallback";
+  platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string; customers_paused: boolean; signup_auto_approve: boolean; tool_leads_campaign_id: string | null; platform_mail: boolean; platform_mail_via: "resend" | "smtp" | "fallback";
     offsite: { configured: boolean; last_at: string | null; ok: boolean; result: string | null } };
   limits: { bounce: number; unsubscribe: number; min_sent: number; days: number };
 };
@@ -57,6 +57,24 @@ function PlatformMailTest() {
 }
 
 /** One switch that stops every customer account from finding and sending; your own work keeps running. */
+function ToolLeadsPicker({ value }: { value: string | null }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const camps = useQuery({ queryKey: ["campaigns"], queryFn: () => api.get<{ items: { id: number; name: string }[] }>("/campaigns") });
+  const m = useMutation({
+    mutationFn: (v: string) => api.post("/admin/tool-leads", { campaign_id: v ? Number(v) : "" }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["admin"] }); toast.success("Saved"); },
+    onError: (e: Error) => toast.error(e),
+  });
+  return (
+    <select aria-label="Campaign for free-tool leads" className="rounded-md border border-line bg-surface px-2 py-1.5 text-[13px]"
+      value={value || ""} disabled={m.isPending} onChange={(e) => m.mutate(e.target.value)}>
+      <option value="">Tool leads: don&apos;t add</option>
+      {camps.data?.items.map((c) => <option key={c.id} value={c.id}>Tool leads to: {c.name}</option>)}
+    </select>
+  );
+}
+
 function AutoApproveSwitch({ on }: { on: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -252,6 +270,10 @@ export default function AdminPage() {
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <AutoApproveSwitch on={d.platform.signup_auto_approve} />
               <p className="text-[12.5px] text-muted">{d.platform.signup_auto_approve ? "Open sign-up: a confirmed business email starts the 14-day trial at once." : "New accounts wait for you to approve them below."}</p>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <ToolLeadsPicker value={d.platform.tool_leads_campaign_id} />
+              <p className="text-[12.5px] text-muted">Free-tool report requests from adxlead.com become inbound leads in this campaign.</p>
             </div>
             {(stale(d.platform.last_work, 30) || stale(d.platform.last_find, 26 * 60)) &&
               <p className="mt-3 text-[12.5px] text-amber">A job hasn&apos;t run on time. On the server, check the schedule with: crontab -l</p>}

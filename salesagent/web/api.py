@@ -2889,6 +2889,54 @@ def tool_spam():
     return _tool("spam", key, lambda: tools.spam_check(subj, text))
 
 
+@bp.post("/public/tools/report-email")
+def tool_report_email():
+    """Free tools: email the visitor their report + checklist (platform mailbox) and, if the owner picked a campaign,
+    add them as an inbound lead. CSRF-protected like every API write; limited per IP and per address."""
+    from .. import tool_leads
+    d = body()
+    pc = _app().platform_conn()
+    ip = request.remote_addr or "?"
+
+    def lead(c, camp, data, ip_, conf):        # the inbound reply may call AI and send: keep it off the request
+        threading.Thread(target=lambda: _owner_lead(camp, data, ip_), daemon=True).start()
+    try:
+        with account_env(None):                # the platform's own mailbox, never the signed-in customer's
+            out = tool_leads.request(pc, str(d.get("tool") or ""), d.get("target"), d.get("email"), ip,
+                                     honeypot=str(d.get("website_url") or ""), lead_sink=lead, cfg=cfg())
+    except tool_leads.Refused as exc:
+        return jsonify(error=exc.code, message=exc.message), exc.status
+    except Exception:
+        log.exception("tool report email failed")
+        return jsonify(error="failed", message="We couldn't send it just now. Try again in a minute."), 500
+    return jsonify(out)
+
+
+def _owner_lead(camp, data, ip):
+    from .. import tool_leads
+    from ..config import load_config
+    try:
+        with account_env(None):
+            tool_leads._to_inbound(_app().platform_conn(), camp, data, ip, load_config())
+    except Exception as exc:
+        log.warning("tool lead failed: %s", exc)
+
+
+@bp.post("/admin/tool-leads")
+@admin_required
+def admin_tool_leads():
+    """Which of the owner's campaigns receives free-tool report requests as inbound leads (empty = none)."""
+    cid = body().get("campaign_id")
+    pc = _app().platform_conn()
+    if cid in (None, "", 0):
+        db.set_setting(pc, "tool_leads_campaign_id", "")
+        return jsonify(campaign_id=None)
+    if not campaigns.get(pc, int(cid)):
+        return jsonify(error="not_found"), 404
+    db.set_setting(pc, "tool_leads_campaign_id", str(int(cid)))
+    return jsonify(campaign_id=int(cid))
+
+
 @bp.get("/waitlist")
 @admin_required
 def waitlist_list():
@@ -3214,7 +3262,7 @@ def admin_overview():
         platform={"server_ips": server, "scraper_concurrency": ((conf.get("hunter") or {}).get("maps") or {}).get("scraper", {}).get("concurrency"),
                   "last_find": db.get_setting(c, "last_run:find"), "last_work": db.get_setting(c, "last_run:work"),
                   "autopilot_paused": db.autopilot_paused(c), "public_address": env("PUBLIC_BASE_URL") or "",
-                  "customers_paused": abuse.platform_paused(c), "signup_auto_approve": (db.get_setting(_app().platform_conn(), "signup_auto_approve") or "1") != "0", "platform_mail": platform_mail.configured(), "platform_mail_via": platform_mail.provider(),
+                  "customers_paused": abuse.platform_paused(c), "signup_auto_approve": (db.get_setting(_app().platform_conn(), "signup_auto_approve") or "1") != "0", "tool_leads_campaign_id": db.get_setting(_app().platform_conn(), "tool_leads_campaign_id") or None, "platform_mail": platform_mail.configured(), "platform_mail_via": platform_mail.provider(),
                   "offsite": _offsite_status(c)},
         limits={"bounce": abuse.MAX_BOUNCE_RATE, "unsubscribe": abuse.MAX_UNSUB_RATE, "min_sent": abuse.MIN_SENT, "days": abuse.HEALTH_DAYS})
 

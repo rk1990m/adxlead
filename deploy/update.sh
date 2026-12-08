@@ -41,6 +41,7 @@ rsync -a --delete --exclude .git --exclude data --exclude venv --exclude .env --
 # Markdown copies of the public pages + /llms.txt + /sitemap.md, made from the build that was just copied in
 if [ -f "$APP/frontend/out/index.html" ]; then
   "$APP"/venv/bin/python -m salesagent.site_markdown "$APP/frontend/out" || echo "Markdown pages not generated." >&2
+  "$APP"/venv/bin/python -m salesagent.indexnow || true       # new public pages to Bing and other IndexNow engines
 fi
 
 # Master key for encrypting saved secrets (created once, never overwritten)

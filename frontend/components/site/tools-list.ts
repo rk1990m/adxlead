@@ -10,4 +10,6 @@ export const TOOLS = [
     summary: "18 quick checks on any homepage: security, speed, mobile, Google basics and how visitors get in touch." },
   { slug: "sales-roi-calculator", name: "Sales ROI calculator", menu: "Sales ROI calculator",
     summary: "Work out what slow inbound replies cost you and what an outbound pipeline could be worth, with your own numbers." },
+  { slug: "sales-email-generator", name: "Sales email and inbound reply generator", menu: "Sales email generator",
+    summary: "Write a spam-safe first cold email, a reply to an inbound lead and a proposal outline from what you sell." },
 ] as const;

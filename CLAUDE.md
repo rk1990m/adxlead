@@ -450,7 +450,20 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
   until real testimonials exist), outbound-sales-agent, inbound-sales-agent, proposal-and-payments, compare + compare/[slug]
   (`compare-data.ts`, only facts from vendors' own pages), tools/sales-roi-calculator (client-side), long pages via
   `landing.tsx`; every page's metadata via `meta.ts::pageMeta` (canonical + OG/Twitter); new top-level marketing routes must
-  be added to `web/app.py::SITE_PREFIXES`; button styles live in `styles.ts` (plain module: server pages can't use strings
+  be added to `web/app.py::SITE_PREFIXES`. Growth pages (2026-12-08): /templates (+[slug], `templates-data.ts`, 26),
+  /integrations (+[slug], `integrations-data.ts`; Outlook/M365 page says honestly it doesn't connect: no IMAP password
+  sign-in), /glossary (+[slug], `glossary-data.ts`, DefinedTerm schema), /demo and /tools/sales-email-generator (both
+  `email-generator.tsx` + `email-gen.ts`: client-side templates, no AI, nothing sent), /partners (10% recurring commission,
+  terms in the partner agreement, tracking TODO), /changelog (`changelog-data.ts`: add an entry when something ships),
+  /security = trust center. `MicroOffer` (pricing, compare) points to /demo. `VideoSlot` + VideoObject only when
+  `video.tsx::VIDEOS` has a real video. Tool results: `ShareBar` (share link re-runs the check, print/PDF with an
+  "Audited by AdxLead" print-only line, email form) -> `POST /api/v1/public/tools/report-email` (`tool_leads.py`: report
+  rebuilt server-side from the tool's own answer, never visitor text; 3/IP/hour, 1/email/day, honeypot; platform mailbox;
+  inbound lead in the owner's campaign set in Admin `POST /admin/tool-leads`, setting `tool_leads_campaign_id`).
+  `/llms-full.txt` (every page's Markdown) next to `/llms.txt`. IndexNow (`indexnow.py`, key file `public/<KEY>.txt`
+  in BOTH_HOSTS, run by deploy/update.sh, sends only URLs new in sitemap.xml). hreflang via `meta.ts::LOCALES`
+  (docs/I18N_SPEC.md). Docs: ANALYTICS_GSC_SETUP.md, CHROME_EXTENSION_SPEC.md, OFF_PAGE_SEO_MASTERPLAN.md.
+  Button styles live in `styles.ts` (plain module: server pages can't use strings
   exported from the "use client" chrome). Also features, solutions/[slug] (5 targets), pricing (USD + INR toggle, numbers
   from `/public/plans`), agencies, safety, security, help + help/[slug] guides, about, contact (early-access form),
   terms, acceptable-use, cookies, refunds; sitemap.ts/robots.ts. ONE theme everywhere - website, app, sign-in pages and

@@ -170,7 +170,7 @@ def cfg():
 # everything stays on one host. Read from the process environment (the owner's), never a customer's settings.
 BOTH_HOSTS = ("/api/v1/public/", "/api/v1/auth/me", "/audit/", "/proposal/", "/pay/", "/u/", "/book/", "/in/", "/s/", "/cal/",
               "/webhooks/", "/static/", "/privacy", "/_next/", "/favicon", "/icon", "/apple-icon", "/og.png",
-              "/robots.txt", "/sitemap", "/llms.txt", "/maps/", "/health")
+              "/robots.txt", "/sitemap", "/llms.txt", "/llms-full.txt", "/maps/", "/health", "/" + __import__("salesagent.indexnow", fromlist=["KEY"]).KEY + ".txt")
 
 
 def split_hosts():
@@ -296,7 +296,8 @@ CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 
 LANDING_PATHS = ("/", "/index.html")
 SITE_PREFIXES = ("/features", "/solutions", "/pricing", "/agencies", "/safety", "/security", "/help", "/about",
                  "/contact", "/terms", "/acceptable-use", "/cookies", "/refunds", "/tools", "/blog", "/trial", "/dpa", "/welcome",
-                 "/outbound-sales-agent", "/inbound-sales-agent", "/proposal-and-payments", "/compare")
+                 "/outbound-sales-agent", "/inbound-sales-agent", "/proposal-and-payments", "/compare",
+                 "/templates", "/integrations", "/glossary", "/demo", "/partners", "/changelog")
 
 
 def _is_site_page(path):
@@ -308,7 +309,7 @@ _GOOGLE = ("https://www.googletagmanager.com https://*.googletagmanager.com http
            "https://www.google.com https://*.google.co.in")
 CSP_LANDING = ("default-src 'self'; script-src 'self' 'unsafe-inline' " + _GOOGLE + "; style-src 'self' 'unsafe-inline'; "
                "img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' " + _GOOGLE + "; "
-               "frame-src https://www.googletagmanager.com https://td.doubleclick.net; frame-ancestors 'none'; "
+               "frame-src https://www.googletagmanager.com https://td.doubleclick.net https://www.youtube-nocookie.com; frame-ancestors 'none'; "
                "base-uri 'self'; form-action 'self'; object-src 'none'")
 
 
@@ -1115,7 +1116,7 @@ def frontend(path):
             resp = send_from_directory(root, cand)
             if cand.startswith("_next/static/"):
                 resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-            elif cand.endswith(".md") or cand == "llms.txt":
+            elif cand.endswith(".md") or cand in ("llms.txt", "llms-full.txt"):
                 # Markdown copies of public pages (salesagent/site_markdown.py): UTF-8 text, pointing at the HTML page
                 resp.mimetype = "text/markdown" if cand.endswith(".md") else "text/plain"
                 resp.charset = "utf-8"

@@ -128,6 +128,8 @@ Swap the tool and line per target:
 | Email spam checker | /tools/email-spam-checker | Finds spam words, risky links and missing opt-outs in a cold email, with calmer rewrites. |
 | Website audit | /tools/website-audit | 18 quick checks on any homepage, useful for agencies pitching redesigns. |
 | Sales ROI calculator | /tools/sales-roi-calculator | Estimates what slow inbound replies cost and what an outbound pipeline is worth. |
+| Sales email generator | /tools/sales-email-generator | Writes a spam-safe first cold email, an inbound reply and a proposal outline; runs in the browser. |
+| Template library | /templates | 26 free cold email, inbound reply, proposal and objection templates. |
 
 Send at most 10 a day, personalise every first line, and never follow up more than once.
 

@@ -6,6 +6,7 @@ import { HeroDemo } from "@/components/site/hero-demo";
 import { pageMeta } from "@/components/site/meta";
 import { PricingTable } from "@/components/site/pricing";
 import { Proof } from "@/components/site/proof";
+import { VideoSlot } from "@/components/site/video";
 import { JsonLd, faqPage, softwareApp } from "@/components/site/schema";
 import { StackCompare } from "@/components/site/stack-compare";
 
@@ -140,6 +141,7 @@ export default function Home() {
         </div>
       </section>
       <Proof />
+      <section className="border-b border-line empty:hidden"><VideoSlot slot="home" className="mx-auto max-w-4xl px-5 py-14 sm:px-8" /></section>
 
       <section className="border-b border-line">
         <div className="mx-auto max-w-6xl px-5 py-20 sm:px-8">

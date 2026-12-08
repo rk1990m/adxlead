@@ -2,6 +2,7 @@ import { pageMeta } from "@/components/site/meta";
 import Link from "next/link";
 import { CtaBand, PageIntro } from "@/components/site/chrome";
 import { PlanCompare, PricingTable } from "@/components/site/pricing";
+import { MicroOffer } from "@/components/site/micro-offer";
 
 export const metadata = pageMeta({
   title: "AdxLead pricing in US dollars and Indian rupees",
@@ -46,6 +47,7 @@ export default function Pricing() {
           </dl>
         </div>
       </section>
+      <MicroOffer />
       <CtaBand />
     </>
   );

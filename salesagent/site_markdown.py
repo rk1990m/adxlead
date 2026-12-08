@@ -19,11 +19,17 @@ from bs4 import BeautifulSoup, NavigableString, Tag
 
 SITE = "https://adxlead.com"
 TOPICS = [  # (slug, title, what readers find there, path test)
-    ("product", "Product", "what AdxLead does, how it works, pricing, safety and security", lambda p: p in ("/", "/features", "/pricing", "/agencies", "/safety", "/security")),
+    ("product", "Product", "what AdxLead does (outbound and inbound sales agents, proposals and payments), pricing, safety, security and changes",
+     lambda p: p in ("/", "/features", "/pricing", "/agencies", "/safety", "/security", "/outbound-sales-agent", "/inbound-sales-agent",
+                     "/proposal-and-payments", "/demo", "/changelog", "/partners")),
+    ("compare", "Comparisons", "how AdxLead compares with 11x, Artisan and an Apollo + Instantly stack", lambda p: p == "/compare" or p.startswith("/compare/")),
     ("who-its-for", "Who it's for", "how AdxLead finds clients for each kind of business", lambda p: p.startswith("/solutions/")),
-    ("free-tools", "Free tools", "SPF, DKIM and DMARC checker, blacklist checker, email spam checker and website audit", lambda p: p == "/tools" or p.startswith("/tools/")),
+    ("integrations", "Integrations", "mailboxes, payments, forms, CRMs and email tools AdxLead connects to", lambda p: p == "/integrations" or p.startswith("/integrations/")),
+    ("free-tools", "Free tools", "SPF, DKIM and DMARC checker, blacklist checker, email spam checker, website audit, sales ROI calculator and sales email generator", lambda p: p == "/tools" or p.startswith("/tools/")),
+    ("templates", "Templates", "cold email, inbound reply, proposal follow-up and objection templates", lambda p: p == "/templates" or p.startswith("/templates/")),
+    ("glossary", "Glossary", "short definitions of sales and email deliverability terms", lambda p: p == "/glossary" or p.startswith("/glossary/")),
     ("guides", "Help guides", "step-by-step setup: mailboxes, DNS records, link domain, first campaign, sending limits, bulk email", lambda p: p == "/help" or p.startswith("/help/")),
-    ("blog", "Blog", "articles on cold email follow-ups, SPF, DKIM, DMARC and Google Postmaster Tools", lambda p: p == "/blog" or p.startswith("/blog/")),
+    ("blog", "Blog", "articles on outbound and inbound sales, cold email follow-ups, deliverability and objections", lambda p: p == "/blog" or p.startswith("/blog/")),
     ("company", "Company and policies", "about AdxLead, contact, terms, acceptable use, cookies and refunds", lambda p: True),
 ]
 SKIP_TAGS = {"script", "style", "noscript", "form", "button", "svg", "input", "textarea", "select", "iframe", "template", "img"}
@@ -249,16 +255,30 @@ def build(root, updated=None):
     (root / "sitemap.md").write_text("\n".join(smap), encoding="utf-8")
 
     home = next((p for p in pages if p["path"] == "/"), None)
-    llms = [f"# AdxLead\n\n> {home['description'] if home else 'Lead generation and cold email software.'}\n",
-            "AdxLead is lead generation and cold email software for agencies and B2B sellers, built in India and used for "
-            "outreach to the US, the UK, Australia and beyond. Prices are on the pricing page in US dollars and Indian rupees.\n",
+    llms = [f"# AdxLead\n\n> {home['description'] if home else 'AI sales agent for outbound and inbound leads.'}\n",
+            "AdxLead is an AI sales agent for agencies and small B2B teams, built in India and used for outreach to the US, the UK, "
+            "Australia and beyond. It has two engines: an outbound agent that finds businesses on Google Maps, job boards and hiring "
+            "and funding news, uses only email addresses published on their own sites and writes from the user's own mailbox; and an "
+            "inbound agent that answers website, ad-form and email leads, usually within minutes. Both sort replies and send proposals "
+            "with Stripe or Razorpay payment links. New campaigns start in approval mode. Prices are on the pricing page in US dollars "
+            "(Stripe) and Indian rupees (Razorpay), with a 14-day free trial.\n",
             LLMS_NAV + "\n",
-            f"## Maps\n\n- [Full site map]({SITE}/sitemap.md): every public page with its Markdown version\n" +
+            f"## Maps\n\n- [Full site map]({SITE}/sitemap.md): every public page with its Markdown version\n- [Everything in one file]({SITE}/llms-full.txt): "
+            "all public pages as Markdown\n" +
             "\n".join(f"- [{t}]({SITE}/maps/{s}.md): {a}" for s, t, a, _ in TOPICS if (root / "maps" / f"{s}.md").exists()) + "\n"]
-    key = ["/", "/features", "/pricing", "/agencies", "/tools", "/help", "/blog", "/about"]
+    key = ["/", "/features", "/outbound-sales-agent", "/inbound-sales-agent", "/proposal-and-payments", "/pricing", "/agencies",
+           "/compare", "/integrations", "/tools", "/templates", "/glossary", "/demo", "/security", "/help", "/blog", "/about"]
     llms.append("## Key pages\n\n" + "\n".join(f"- [{label(p['title'])}]({md_url(p['path'])}): {p['description']}"
                                                 for k in key for p in pages if p["path"] == k) + "\n")
     (root / "llms.txt").write_text("\n".join(llms), encoding="utf-8")
+    full = [llms[0], llms[1], f"This file holds every public page of {SITE} as Markdown, one after another. Each page starts with its "
+            "canonical URL. For a shorter guide, read /llms.txt.\n"]
+    for p in pages:
+        if p.get("file"):
+            body = (root / p["file"]).read_text(encoding="utf-8")
+            body = body.split("\n---\n", 1)[1] if body.startswith("---\n") and "\n---\n" in body else body
+            full.append(f"\n---\n\nSource: {p['canonical']}\n\n{body.strip()}\n")
+    (root / "llms-full.txt").write_text("\n".join(full), encoding="utf-8")
 
     _patch_robots(root)
     _patch_sitemap(root)

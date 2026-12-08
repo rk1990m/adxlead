@@ -1,5 +1,10 @@
 import type { Metadata } from "next";
 
+/** Languages the site is published in. Add "de", "es" or "fr" here (and their routes) when a translation ships;
+ *  every page then gets matching hreflang links. See docs/I18N_SPEC.md. */
+export const LOCALES = ["en"] as const;
+const languages = (path: string) => ({ ...Object.fromEntries(LOCALES.map((l) => [l, l === "en" ? path : `/${l}${path === "/" ? "" : path}`])), "x-default": path });
+
 /** Metadata for one public page: title, description, canonical, and the same text for share cards
  *  (Open Graph + Twitter), so a shared link never falls back to the site-wide title. */
 export function pageMeta({ title, description, path, absolute = false, type = "website" }: {
@@ -10,7 +15,7 @@ export function pageMeta({ title, description, path, absolute = false, type = "w
   return {
     title: absolute ? { absolute: title } : title,
     description,
-    alternates: { canonical: path },
+    alternates: { canonical: path, languages: languages(path) },
     openGraph: { title: shareTitle, description, url: path, siteName: "AdxLead", type, locale: "en_US", images: [image] },
     twitter: { card: "summary_large_image", title: shareTitle, description, images: ["/og.png"] },
   };

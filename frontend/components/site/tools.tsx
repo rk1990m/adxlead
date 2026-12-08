@@ -3,7 +3,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { cx } from "@/components/ui";
-import { btn } from "./chrome";
+import { btn } from "./styles";
+import { track } from "./track";
 
 
 const field = "w-full rounded-lg border border-line-strong bg-white px-3.5 py-2.5 text-[16px] outline-none transition-colors duration-150 focus:border-lav-ink";
@@ -31,6 +32,7 @@ function useTool<T>(path: string, keys: string[]) {
     setBusy(true); setError(""); setData(null);
     const qs = new URLSearchParams(Object.entries(v).filter(([, x]) => x.trim()).map(([k, x]) => [k, x.trim()])).toString();
     window.history.replaceState(null, "", `?${qs}`);
+    track("tool_used", { tool: path.split("/").pop() || "" });
     try {
       setData(await api.get<T>(`${path}?${qs}`));
     } catch (e) {
@@ -78,11 +80,56 @@ function Copy({ text }: { text: string }) {
   );
 }
 
-function NextStep({ text }: { text: string }) {
+function NextStep({ text, tool, target }: { text: string; tool: string; target: string }) {
   return (
-    <p className="border-t border-line px-5 py-4 text-[15px] text-muted sm:px-6">
-      {text} <Link href="/features" className="text-lav-ink underline underline-offset-4">See how AdxLead does it</Link>.
-    </p>
+    <>
+      <p className="border-t border-line px-5 py-4 text-[15px] text-muted sm:px-6">
+        {text} <Link href="/features" className="text-lav-ink underline underline-offset-4">See how AdxLead does it</Link>.
+      </p>
+      <ShareBar tool={tool} target={target} />
+    </>
+  );
+}
+
+/** Share the result (the link re-runs the check; nothing is stored), print or save it as a PDF, or get it by email. */
+function ShareBar({ tool, target }: { tool: string; target: string }) {
+  const [copied, setCopied] = useState(false);
+  const [email, setEmail] = useState("");
+  const [hp, setHp] = useState("");
+  const [state, setState] = useState<"idle" | "busy" | "sent">("idle");
+  const [err, setErr] = useState("");
+  const canLink = tool !== "email-spam-checker";
+  const small = "inline-flex min-h-12 items-center rounded-lg border border-line-strong bg-white px-4 text-[15px] font-medium hover:border-ink";
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr(""); setState("busy");
+    try {
+      await api.post("/public/tools/report-email", { tool, target, email, website_url: hp });
+      setState("sent"); track("generate_lead", { form: "tool_report", tool });
+    } catch (x) { setErr(x instanceof ApiError ? x.message : "Couldn't send it. Try again."); setState("idle"); }
+  };
+  return (
+    <div className="no-print border-t border-line px-5 py-5 sm:px-6">
+      <div className="flex flex-wrap gap-3">
+        {canLink && <button type="button" className={small} onClick={() => navigator.clipboard?.writeText(window.location.href).then(() => {
+          setCopied(true); setTimeout(() => setCopied(false), 1500); track("report_shared", { tool, how: "link" }); })}>{copied ? "Link copied" : "Copy share link"}</button>}
+        <button type="button" className={small} onClick={() => { track("report_shared", { tool, how: "print" }); window.print(); }}>Print or save as PDF</button>
+      </div>
+      {canLink && <p className="mt-2 text-[13px] text-muted">The link runs the same check again when it&apos;s opened. Nothing is stored.</p>}
+      {state === "sent" ? <p role="status" className="mt-4 text-[15px]">Sent. Check your inbox for the report and the checklist.</p> : (
+        <form onSubmit={send} className="mt-5">
+          <label className="block text-[15px] font-medium">Email me this report and a 10-point deliverability checklist
+            <span className="mt-1.5 flex flex-col gap-2 sm:flex-row">
+              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" autoComplete="email"
+                className="min-h-12 flex-1 rounded-lg border border-line-strong bg-white px-3 text-[16px] font-normal outline-none focus:border-ink" />
+              <button type="submit" className={btn} disabled={state === "busy"}>{state === "busy" ? "Sending…" : "Email it to me"}</button>
+            </span>
+          </label>
+          <div aria-hidden className="absolute -left-[9999px] h-0 w-0 overflow-hidden"><label>Website<input tabIndex={-1} autoComplete="off" value={hp} onChange={(e) => setHp(e.target.value)} /></label></div>
+          <p className="mt-2 text-[13px] text-muted">We&apos;ll email the report once. AdxLead may follow up about finding clients; reply STOP any time and we won&apos;t write again.</p>
+          {err && <p role="alert" className="mt-2 text-[14px] text-danger">{err}</p>}
+        </form>
+      )}
+    </div>
   );
 }
 
@@ -158,7 +205,7 @@ export function DnsTool() {
               <p className="mt-3 text-[14px] text-muted">Step by step: <Link href="/help/spf-dkim-dmarc" className="text-lav-ink underline underline-offset-4">Set up SPF, DKIM and DMARC</Link>.</p>
             </div>
           )}
-          <NextStep text="AdxLead checks these records on every mailbox you connect, every day, and slows sending until they're right." />
+          <NextStep tool="dmarc-checker" target={d.domain} text="AdxLead checks these records on every mailbox you connect, every day, and slows sending until they're right." />
         </Result>
       )}
     </>
@@ -206,7 +253,7 @@ export function BlacklistTool() {
             );
           })}
           {d.unknown > 0 && <p className="border-t border-line px-5 py-3 text-[14px] text-muted sm:px-6">"Couldn't check" means the list didn't answer in time or limits lookups. It is not a listing.</p>}
-          <NextStep text="AdxLead watches bounces on every mailbox and pauses one before its reputation is damaged." />
+          <NextStep tool="blacklist-checker" target={t.values.q} text="AdxLead watches bounces on every mailbox and pauses one before its reputation is damaged." />
         </Result>
       )}
     </>
@@ -249,7 +296,7 @@ export function AuditTool() {
             </div>
           ))}
           <p className="border-t border-line px-5 py-3 text-[13px] text-muted sm:px-6">Checks the homepage only, as a first look. Speed is measured from our server, once.</p>
-          <NextStep text="Web agencies use this same audit in AdxLead to start cold emails with something specific about each prospect's site." />
+          <NextStep tool="website-audit" target={t.values.url} text="Web agencies use this same audit in AdxLead to start cold emails with something specific about each prospect's site." />
         </Result>
       )}
     </>
@@ -269,6 +316,7 @@ export function SpamTool() {
   async function run() {
     if (body.trim().length < 20) { setError("Paste the email body (at least a sentence) to check it."); return; }
     setBusy(true); setError(""); setData(null);
+    track("tool_used", { tool: "spam" });
     try { setData(await api.post<SpamResult>("/public/tools/spam", { subject, body })); }
     catch (e) { setError(e instanceof ApiError ? e.message : "Something went wrong. Try again."); }
     finally { setBusy(false); }
@@ -308,7 +356,7 @@ export function SpamTool() {
             </ul>
           )}
           <p className="border-t border-line px-5 py-3 text-[13px] text-muted sm:px-6">This checks the text only. Inboxes also weigh your domain setup and sender reputation: check those with the <Link href="/tools/dmarc-checker" className="text-lav-ink underline underline-offset-4">DMARC checker</Link> and <Link href="/tools/blacklist-checker" className="text-lav-ink underline underline-offset-4">blacklist checker</Link>.</p>
-          <NextStep text="AdxLead runs these checks, plus a second review, on every cold email before it goes out." />
+          <NextStep tool="email-spam-checker" target="" text="AdxLead runs these checks, plus a second review, on every cold email before it goes out." />
         </Result>
       )}
     </>

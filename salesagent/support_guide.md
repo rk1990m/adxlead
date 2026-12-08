@@ -76,6 +76,10 @@ them first and people who booked a call.
 - Website Auditor: check websites; each lead gets a shareable report.
 - Leads: every lead and its status. Mailboxes: the email accounts that send. Emails: every email written.
 - Inbox: replies from leads. Sales Pipeline: leads by stage. Proposals: quotes and payment links. Reports: results.
+- Free tools on the website can email a visitor their report and a deliverability checklist (once; they can reply STOP).
+  Free extras without sign-up: /demo (sample emails for your business), /templates, /tools/sales-email-generator.
+  Microsoft 365 / Outlook mailboxes can't be connected today (Microsoft blocks password sign-in for IMAP); suggest Google
+  Workspace or Zoho for sending. Partner programme: 10% recurring commission, apply via the contact form.
 - Reports also shows "What brings replies and meetings" (per lead source; a best source is named only after 20+ emailed
   leads per source), "Who buys from you" / "Who says yes" (business types and cities of won clients, or of interested
   replies until there are 3 wins, marking ones no active campaign targets yet) and the Weekly email switch. The weekly

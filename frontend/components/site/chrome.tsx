@@ -15,6 +15,7 @@ const NAV = [
   { href: "/features", label: "Features" },
   { href: "/pricing", label: "Pricing" },
   { href: "/tools", label: "Free tools" },
+  { href: "/templates", label: "Templates" },
   { href: "/blog", label: "Blog" },
 ];
 
@@ -24,6 +25,8 @@ export const AGENT_LINKS = [
   { href: "/inbound-sales-agent", title: "Inbound sales agent", note: "Answers and qualifies form and email leads in minutes." },
   { href: "/proposal-and-payments", title: "Proposals and payments", note: "Proposals with Stripe or Razorpay payment links." },
   { href: "/agencies", title: "For agencies", note: "One account for every client you sell for." },
+  { href: "/integrations", title: "Integrations", note: "Mailboxes, payments, forms and CRMs." },
+  { href: "/demo", title: "Try the demo", note: "Sample emails for your business, no sign-up." },
 ];
 
 /** Primary button style for the public site (solid airmail blue). */
@@ -72,7 +75,7 @@ export function SiteHeader() {
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 sm:px-8">
         <Link href="/" className="flex items-center text-post" aria-label="AdxLead home"><Wordmark className="text-[22px]" /></Link>
         <nav ref={navRef} aria-label="Main" className="hidden items-center gap-1 lg:flex">
-          <Dropdown id="solutions-menu" label="Solutions" active={["/solutions", "/outbound-sales-agent", "/inbound-sales-agent", "/proposal-and-payments", "/agencies", "/compare"].some(active)} open={menu === "solutions"}
+          <Dropdown id="solutions-menu" label="Solutions" active={["/solutions", "/outbound-sales-agent", "/inbound-sales-agent", "/proposal-and-payments", "/agencies", "/compare", "/integrations", "/demo"].some(active)} open={menu === "solutions"}
             onToggle={() => setMenu((m) => (m === "solutions" ? null : "solutions"))}
             items={[...AGENT_LINKS, ...SOLUTIONS.map((s) => ({ href: `/solutions/${s.slug}`, title: s.menu }))]} />
           {NAV.map((n) => n.href === "/tools" ? (
@@ -115,11 +118,11 @@ export function SiteHeader() {
 
 export function SiteFooter() {
   const cols: [string, [string, string][]][] = [
-    ["Product", [["/features", "Features"], ["/outbound-sales-agent", "Outbound sales agent"], ["/inbound-sales-agent", "Inbound sales agent"], ["/proposal-and-payments", "Proposals and payments"], ["/pricing", "Pricing"], ["/agencies", "For agencies"], ["/safety", "Safety and control"], ["/security", "Security"]]],
+    ["Product", [["/features", "Features"], ["/outbound-sales-agent", "Outbound sales agent"], ["/inbound-sales-agent", "Inbound sales agent"], ["/proposal-and-payments", "Proposals and payments"], ["/integrations", "Integrations"], ["/demo", "Demo"], ["/pricing", "Pricing"], ["/agencies", "For agencies"], ["/safety", "Safety and control"], ["/security", "Trust center"]]],
     ["Compare", [["/compare/adxlead-vs-11x", "AdxLead vs 11x"], ["/compare/adxlead-vs-artisan", "AdxLead vs Artisan"], ["/compare/adxlead-vs-apollo-instantly", "AdxLead vs Apollo + Instantly"]]],
     ["Who it's for", SOLUTIONS.map((s) => [`/solutions/${s.slug}`, s.menu] as [string, string])],
     ["Free tools", [...TOOLS.map((t) => [`/tools/${t.slug}`, t.menu] as [string, string]), ["/tools", "All tools"]]],
-    ["Help", [["/help", "Help centre"], ["/blog", "Blog"], ...GUIDE_LINKS, ["/contact", "Contact"]]],
+    ["Resources", [["/help", "Help centre"], ["/blog", "Blog"], ["/templates", "Email templates"], ["/glossary", "Glossary"], ["/changelog", "Changelog"], ["/partners", "Partners"], ["/contact", "Contact"]]],
     ["Company", [["/about", "About"], ["/terms", "Terms"], ["/privacy", "Privacy"], ["/acceptable-use", "Acceptable use"], ["/trial", "Free trial"], ["/refunds", "Refunds"], ["/dpa", "Data processing"], ["/cookies", "Cookies"]]],
   ];
   return (
@@ -150,7 +153,6 @@ export function SiteFooter() {
   );
 }
 
-const GUIDE_LINKS: [string, string][] = [["/help/connect-a-mailbox", "Connect a mailbox"], ["/help/spf-dkim-dmarc", "SPF, DKIM, DMARC"]];
 
 /** Page intro used by every inner page: title, one paragraph, optional actions. Left aligned. */
 export function PageIntro({ title, children, actions }: { title: string; children?: React.ReactNode; actions?: React.ReactNode }) {
@@ -167,7 +169,7 @@ export function PageIntro({ title, children, actions }: { title: string; childre
 
 export function CtaBand({ title = "See it work on your own buyers", text = "Start a 14-day free trial with your business email. No card needed, and every email waits for your approval until you say otherwise." }: { title?: string; text?: string }) {
   return (
-    <section className="border-t border-line bg-white">
+    <section className="no-print border-t border-line bg-white">
       <div className="mx-auto flex max-w-6xl flex-col gap-6 px-5 py-16 sm:px-8 md:flex-row md:items-end md:justify-between">
         <div>
           <h2 className="max-w-[24ch] text-[2rem]">{title}</h2>
