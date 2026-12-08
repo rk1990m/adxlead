@@ -9,6 +9,10 @@ Objects: adxlead-backups/<YYYY-MM-DD>/platform.db.gz.enc and .../accounts/<id>.d
 KEEP_DAYS are deleted. Restore: `python -m salesagent restore-offsite --date YYYY-MM-DD --to /tmp/restore`.
 
 Requests are signed with AWS Signature V4 by hand (no extra library). The endpoint must be https on a public host.
+
+BACKUP_LOCAL_DIR (owner's pick 2026-12-08): the same encrypted copies also go to a separate folder on this server
+(e.g. /var/backups/adxlead, outside the app folder, 0700). It survives a broken app folder or a bad update, not a lost
+server - the S3 bucket is still the real offsite copy. Either one counts as set up; with both, both are written.
 """
 import gzip
 import hashlib
@@ -29,7 +33,8 @@ log = logging.getLogger(__name__)
 
 PREFIX = "adxlead-backups"
 KEEP_DAYS = 30
-NAMES = ("BACKUP_S3_BUCKET", "BACKUP_S3_REGION", "BACKUP_S3_ENDPOINT", "BACKUP_S3_ACCESS_KEY", "BACKUP_S3_SECRET_KEY")
+NAMES = ("BACKUP_S3_BUCKET", "BACKUP_S3_REGION", "BACKUP_S3_ENDPOINT", "BACKUP_S3_ACCESS_KEY", "BACKUP_S3_SECRET_KEY",
+         "BACKUP_LOCAL_DIR")
 
 
 class OffsiteError(Exception):
@@ -58,9 +63,76 @@ def settings(db_file):
     return out
 
 
-def configured(s):
+def s3_configured(s):
     return bool(s.get("BACKUP_S3_BUCKET") and s.get("BACKUP_S3_ACCESS_KEY") and s.get("BACKUP_S3_SECRET_KEY")
                 and (s.get("BACKUP_S3_REGION") or s.get("BACKUP_S3_ENDPOINT")))
+
+
+def local_dir(s):
+    d = (s.get("BACKUP_LOCAL_DIR") or "").strip()
+    if not d:
+        return None
+    p = Path(d)
+    if not p.is_absolute() or ".." in p.parts:
+        raise OffsiteError("BACKUP_LOCAL_DIR must be an absolute folder path.")
+    return p
+
+
+def configured(s):
+    try:
+        return s3_configured(s) or bool(local_dir(s))
+    except OffsiteError:
+        return False
+
+
+def stores(s):
+    out = []
+    if local_dir(s):
+        out.append(LocalFolder(local_dir(s)))
+    if s3_configured(s):
+        out.append(Bucket(s))
+    return out
+
+
+class LocalFolder:
+    """The bucket interface on a folder of this server (keys = relative paths, files 0600, folders 0700)."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    def _path(self, key):
+        parts = [x for x in key.split("/") if x]
+        if not parts or any(x in (".", "..") for x in parts):
+            raise OffsiteError("bad backup key")
+        return self.root.joinpath(*parts)
+
+    def put(self, key, data):
+        p = self._path(key)
+        p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = p.with_name(p.name + ".part")
+        tmp.write_bytes(data)
+        tmp.chmod(0o600)
+        tmp.replace(p)
+
+    def get(self, key):
+        return self._path(key).read_bytes()
+
+    def delete(self, key):
+        p = self._path(key)
+        p.unlink(missing_ok=True)
+        for parent in p.parents:
+            if parent == self.root or not parent.is_relative_to(self.root):
+                break
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+
+    def list(self, prefix):
+        return sorted(str(f.relative_to(self.root)).replace(os.sep, "/") for f in self.root.rglob("*")
+                      if f.is_file() and not f.name.endswith(".part")
+                      and str(f.relative_to(self.root)).replace(os.sep, "/").startswith(prefix))
 
 
 # ---------------------------------------------------------------- S3 (Signature V4)
@@ -146,21 +218,21 @@ def unpack(blob):
 def upload(db_file, platform_copy, account_copies, bucket=None, today=None):
     """Upload tonight's copies and drop days older than KEEP_DAYS. Returns the number of files uploaded."""
     s = settings(db_file)
-    if bucket is None and not configured(s):
+    targets = [bucket] if bucket is not None else stores(s)
+    if not targets:
         return None
-    b = bucket or Bucket(s)
     day = (today or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
-    b.put(f"{PREFIX}/{day}/platform.db.gz.enc", pack(platform_copy))
-    n = 1
-    for acct_id, path in account_copies:
-        b.put(f"{PREFIX}/{day}/accounts/{int(acct_id)}.db.gz.enc", pack(path))
-        n += 1
+    files = [(f"{PREFIX}/{day}/platform.db.gz.enc", pack(platform_copy))]
+    files += [(f"{PREFIX}/{day}/accounts/{int(acct_id)}.db.gz.enc", pack(path)) for acct_id, path in account_copies]
     cutoff = ((today or datetime.now(timezone.utc)) - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
-    for key in b.list(f"{PREFIX}/"):
-        parts = key.split("/")
-        if len(parts) > 2 and parts[1] < cutoff:
-            b.delete(key)
-    return n
+    for b in targets:
+        for key, blob in files:
+            b.put(key, blob)
+        for key in b.list(f"{PREFIX}/"):
+            parts = key.split("/")
+            if len(parts) > 2 and parts[1] < cutoff:
+                b.delete(key)
+    return len(files)
 
 
 def record(db_file, status):
@@ -177,7 +249,13 @@ def record(db_file, status):
 
 def restore(db_file, day, dest, bucket=None):
     """Download and decrypt every database of one day into dest/. Returns the written paths."""
-    b = bucket or Bucket(settings(db_file))
+    if bucket is None:
+        found = stores(settings(db_file))
+        if not found:
+            raise OffsiteError("No offsite backup is set up.")
+        b = found[-1]            # the S3 bucket when there is one, else the local folder
+    else:
+        b = bucket
     dest = Path(dest)
     out = []
     for key in b.list(f"{PREFIX}/{day}/"):

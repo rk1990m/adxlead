@@ -212,7 +212,8 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
 - Backups: `python -m salesagent backup` (no migrations; also copies every `data/accounts/<id>.db`; then `offsite.upload`
   sends each copy gzipped + Fernet-encrypted with the master key to the owner's S3-compatible bucket - Admin group "Offsite
   backup" BACKUP_S3_*, SigV4 signed by hand, https public endpoint only, 30 days kept, status in settings `last_run:offsite`;
-  restore with `python -m salesagent restore-offsite --date YYYY-MM-DD --to <empty dir>`), nightly in cron, and `deploy/update.sh` copies the DB
+  restore with `python -m salesagent restore-offsite --date YYYY-MM-DD --to <empty dir>`); BACKUP_LOCAL_DIR (owner 2026-12-08:
+  /var/backups/adxlead, 0700, made by deploy/update.sh) gets the same encrypted copies on this server (`offsite.LocalFolder`), nightly in cron, and `deploy/update.sh` copies the DB
   before new code is installed.
 - AI providers (`llm.py`): Claude, OpenAI, Gemini, OpenRouter. Order from Settings `AI_PROVIDERS`; a provider
   without a key is skipped, a failing one falls through to the next. Models per provider in Settings.

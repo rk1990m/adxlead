@@ -110,3 +110,29 @@ def test_backup_command_records_offsite_failure(tmp_path, monkeypatch):
     assert cli.main(["backup"]) == 1
     val = sqlite3.connect(plat).execute("SELECT value FROM settings WHERE key='last_run:offsite'").fetchone()[0]
     assert "failed" in val and "403" in val
+
+
+def test_local_folder_copy_on_this_server(tmp_path, monkeypatch):
+    for n in offsite.NAMES:
+        monkeypatch.delenv(n, raising=False)
+    monkeypatch.setenv("BACKUP_LOCAL_DIR", str(tmp_path / "vault"))
+    plat = tmp_path / "sales.db"
+    make_db(plat, "Owner Secret Co")
+    copies = []
+    dest = db.backup(str(plat), copies=copies)
+    assert offsite.configured(offsite.settings(plat))
+    assert offsite.upload(plat, dest, copies) == 1
+    f = tmp_path / "vault" / "adxlead-backups"
+    blob = next(f.rglob("platform.db.gz.enc")).read_bytes()
+    assert b"Owner Secret" not in blob
+    assert (next(f.rglob("platform.db.gz.enc")).stat().st_mode & 0o777) == 0o600
+    day = next(f.iterdir()).name
+    out = offsite.restore(plat, day, tmp_path / "restore")
+    assert sqlite3.connect(out[0]).execute("SELECT company FROM leads").fetchone()[0] == "Owner Secret Co"
+
+
+def test_local_folder_rejects_relative_and_bad_keys(tmp_path):
+    assert not offsite.configured({"BACKUP_LOCAL_DIR": "backups/here"})
+    lf = offsite.LocalFolder(tmp_path / "v")
+    with pytest.raises(offsite.OffsiteError):
+        lf.put("../escape", b"x")

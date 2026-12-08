@@ -72,6 +72,7 @@ ENV_FIELDS = [
     ("BACKUP_S3_ENDPOINT", "Endpoint (not needed for Amazon S3)", "R2: https://<account id>.r2.cloudflarestorage.com  B2: https://s3.us-west-004.backblazeb2.com", False, "Offsite backup"),
     ("BACKUP_S3_ACCESS_KEY", "Access key ID", "A key that can only write to this bucket", False, "Offsite backup"),
     ("BACKUP_S3_SECRET_KEY", "Secret access key", "", True, "Offsite backup"),
+    ("BACKUP_LOCAL_DIR", "Second copy on this server (folder)", "e.g. /var/backups/adxlead - encrypted copies in a folder outside the app. Protects against a bad update, not a lost server.", False, "Offsite backup"),
     ("SES_REGION", "Amazon SES region", "Where your SES account is set up, e.g. ap-south-1 (Mumbai)", False, "Bulk email (Amazon SES)"),
     ("SES_ACCESS_KEY_ID", "Access key ID", "An IAM user that may only use SES (AmazonSESFullAccess or a smaller policy). Never your root keys.", False, "Bulk email (Amazon SES)"),
     ("SES_SECRET_ACCESS_KEY", "Secret access key", "", True, "Bulk email (Amazon SES)"),

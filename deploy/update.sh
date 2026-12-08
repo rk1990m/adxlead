@@ -19,6 +19,9 @@ build_frontend() {
     return 0
   fi
 }
+# Folder for the second, encrypted backup copy on this server (Admin > Offsite backup > BACKUP_LOCAL_DIR).
+id salesagent >/dev/null 2>&1 && install -d -m 700 -o salesagent -g salesagent /var/backups/adxlead
+
 build_frontend || echo "App build failed - the previous build (if any) is kept. See the output above." >&2
 
 # Back up the database BEFORE the new code is copied in (new code may upgrade the tables on its first run;
