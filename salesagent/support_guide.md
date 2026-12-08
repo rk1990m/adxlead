@@ -74,6 +74,9 @@ them first and people who booked a call.
 - Plans, prices, limits and team seats are in the plans list given with this guide. Use only those numbers.
 - Choose or change a plan: left menu, "Account and plan". Payment in US dollars (international card) or Indian
   rupees, through Razorpay (or Stripe for dollars when it is switched on). Plans renew monthly until cancelled.
+- Discount codes: entered on "Account and plan" above the plans ("Check the code for <plan>" shows the new price). Codes
+  come only from the AdxLead team; one per account, once. If a code is refused, the support answer never says why
+  (escalate questions about a code to the owner).
 - Cancel: "Account and plan", "Cancel plan". The plan stays active until the end of the paid month.
 - Only the account owner (the person who signed up) can change the plan or cancel.
 - Questions about refunds, charges or invoices go to a person (section 3).

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useAuth } from "@/components/providers";
-import { Button, ErrorState, PageHeader, Panel, SkeletonRows, cx } from "@/components/ui";
+import { Button, ErrorState, Field, Input, PageHeader, Panel, SkeletonRows, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 
 type Plan = { id: string; name: string; price_usd: number; price_inr: number | null; for: string; features: string[]; featured: boolean };
@@ -37,8 +37,16 @@ export default function BillingPage() {
     onSuccess: (r) => { window.location.href = r.url; },
     onError: (e: Error) => toast.error(e),
   });
+  const [code, setCode] = useState("");
+  const [deal, setDeal] = useState<{ plan: string; currency: string; percent: number; months: number; price: number; full: number } | null>(null);
+  const [codeError, setCodeError] = useState("");
+  const tryCode = useMutation({
+    mutationFn: (plan: string) => api.post<{ percent: number; months: number; price: number; full: number; currency: string }>("/billing/coupon", { code, plan, currency }),
+    onSuccess: (r, plan) => { setCodeError(""); setDeal({ plan, ...r }); },
+    onError: (e: Error) => { setDeal(null); setCodeError(e.message); },
+  });
   const pay = useMutation({
-    mutationFn: (plan: string) => api.post<{ url: string }>("/billing/checkout", { plan, currency }),
+    mutationFn: (plan: string) => api.post<{ url: string }>("/billing/checkout", { plan, currency, ...(code.trim() ? { coupon: code.trim() } : {}) }),
     onSuccess: (r) => { window.location.href = r.url; },
     onError: (e: Error) => toast.error(e),
   });
@@ -120,12 +128,23 @@ export default function BillingPage() {
       </div>
       {pending && <p className="text-[13.5px] text-muted">You can choose a plan once your account is approved.</p>}
       {!ready && !pending && <p className="text-[13.5px] text-muted">Payments in {currency === "INR" ? "rupees" : "US dollars"} aren&apos;t open yet. Write to us and we&apos;ll set up your plan.</p>}
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="w-64"><Field label="Discount code (optional)"><Input value={code} maxLength={40} autoComplete="off" spellCheck={false}
+          onChange={(e) => { setCode(e.target.value); setDeal(null); setCodeError(""); }} placeholder="ADX-XXXX-XXXX-XX" /></Field></div>
+        {codeError && <p className="pb-2 text-[13px] text-danger">{codeError}</p>}
+      </div>
       <div className="grid gap-3 md:grid-cols-3">
         {b.plans.map((p) => (
           <Panel key={p.id} className={cx(p.featured && "border-pine")}>
             <div className="flex items-baseline justify-between"><h3 className="text-[15px] font-semibold">{p.name}</h3><span className="num text-[18px] font-semibold">{price(p)}<span className="text-[12px] font-normal text-muted"> / month</span></span></div>
             <p className="mt-1 text-[13px] text-muted">{p.for}</p>
+            {deal && deal.plan === p.id && deal.currency === currency && (
+              <p className="mt-2 text-[13px] text-pine">{deal.percent}% off: {currency === "INR" ? `₹${deal.price.toLocaleString("en-IN")}` : `$${deal.price.toLocaleString("en-US")}`} a month
+                {deal.months ? ` for ${deal.months} month${deal.months === 1 ? "" : "s"}, then ${price(p)}` : ""}</p>)}
             <ul className="mt-3 space-y-1 text-[13px]">{p.features.map((f) => <li key={f}>{f}</li>)}</ul>
+            {code.trim() && !(deal && deal.plan === p.id && deal.currency === currency) && (
+              <button type="button" className="mt-3 text-[13px] font-medium text-pine hover:underline" disabled={tryCode.isPending || pending}
+                onClick={() => tryCode.mutate(p.id)}>Check the code for {p.name}</button>)}
             <Button className="mt-4 w-full" variant={p.featured ? "primary" : "secondary"} loading={pay.isPending && pay.variables === p.id}
               disabled={pending || !ready || (b.plan.id === p.id && b.status === "active")} onClick={() => pay.mutate(p.id)}>
               {b.plan.id === p.id && b.status === "active" ? "Your plan" : `Choose ${p.name}`}

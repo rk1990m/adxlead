@@ -566,7 +566,8 @@ def connect(path=None):
 PLATFORM_TABLES = {"master_companies", "master_keywords", "master_sources", "master_emails", "master_audits",
                    "master_searches", "master_signals", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log",
                    "saas_events", "invites", "support_messages", "telegram_links", "telegram_chats",
-                   "news_domain_owners", "news_events", "sheet_owners", "job_queue"}
+                   "news_domain_owners", "news_events", "sheet_owners", "job_queue",
+                   "saas_coupons", "saas_coupon_redemptions", "saas_coupon_tries"}
 
 
 def tenant_schema():

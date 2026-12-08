@@ -14,7 +14,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 
-from . import db, net, plans, webhooks
+from . import coupons, db, net, plans, webhooks
 from .config import env
 
 log = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ def minor_amount(plan, currency):
 
 
 # ------------------------------------------------------------------ checkout
-def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http_post=None):
+def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http_post=None, coupon=None, ip=None):
     """A payment page address for this account and plan. INR -> Razorpay; USD -> Stripe, or Razorpay (international
     cards, plan in USD) when Stripe isn't set up."""
     post = http_post or net.post
@@ -71,6 +71,12 @@ def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http
     plan = paid_plan(plan_id, cfg)
     currency = "INR" if str(currency).upper() == "INR" else "USD"
     amount = minor_amount(plan, currency)
+    red = None
+    if coupon:
+        try:
+            red = coupons.reserve(conn, account_id, coupon, plan["id"], currency, amount, ip=ip)
+        except coupons.CouponError as exc:
+            raise BillingError(str(exc))
     if currency == "USD" and env("SAAS_STRIPE_SECRET_KEY"):
         key = env("SAAS_STRIPE_SECRET_KEY")
         data = {
@@ -84,6 +90,15 @@ def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http
             "subscription_data[metadata][account_id]": str(account_id), "subscription_data[metadata][plan]": plan["id"],
             "allow_promotion_codes": "false",
         }
+        if red:
+            c = post(f"{STRIPE_API}/coupons", auth=(key, ""), timeout=30, data={
+                "percent_off": str(_coupon_percent(conn, red)), "max_redemptions": "1", "name": "AdxLead discount",
+                **({"duration": "repeating", "duration_in_months": str(red["months"])} if red["months"] else {"duration": "forever"})})
+            c.raise_for_status()
+            data["discounts[0][coupon]"] = c.json()["id"]
+            data.pop("allow_promotion_codes", None)          # Stripe refuses both together
+            data["metadata[coupon_rid]"] = str(red["id"])
+            data["subscription_data[metadata][coupon_rid]"] = str(red["id"])
         r = post(f"{STRIPE_API}/checkout/sessions", data=data, auth=(key, ""), timeout=30)
         r.raise_for_status()
         return r.json()["url"]
@@ -91,12 +106,16 @@ def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http
     if not (kid and ksecret):
         raise BillingError(("Card payments in US dollars" if currency == "USD" else "Payments in rupees")
                            + " aren't set up yet. Write to us.")
-    rzp_plan = _razorpay_plan(conn, plan, amount, (kid, ksecret), post, currency)
+    rzp_plan = _razorpay_plan(conn, plan, red["amount_minor"] if red else amount, (kid, ksecret), post, currency)
+    notes = {"account_id": str(account_id), "plan": plan["id"], "currency": currency}
+    if red:
+        notes["coupon_rid"] = str(red["id"])
     r = post(f"{RAZORPAY_API}/subscriptions", auth=(kid, ksecret), timeout=30,
-             json={"plan_id": rzp_plan, "total_count": 120, "quantity": 1, "customer_notify": 1,
-                   "notes": {"account_id": str(account_id), "plan": plan["id"], "currency": currency}})
+             json={"plan_id": rzp_plan, "total_count": 120, "quantity": 1, "customer_notify": 1, "notes": notes})
     r.raise_for_status()
     sub = r.json()
+    if red:
+        coupons.attach(conn, red["id"], sub["id"])
     conn.execute("UPDATE accounts SET billing_provider='razorpay', billing_subscription=? WHERE id=?", (sub["id"], account_id))
     conn.commit()
     return sub["short_url"]
@@ -170,6 +189,23 @@ def _razorpay_pack(conn, event, open_tenant=None):
         return acct, "pack already added"
     credit_pack(conn, acct, pack, open_tenant)
     return acct, f"pack {pack['id']} added"
+
+
+def _coupon_percent(conn, red):
+    row = conn.execute("SELECT percent FROM saas_coupons WHERE id=?", (red["coupon_id"],)).fetchone()
+    return int(row["percent"])
+
+
+def coupon_preview(conn, account_id, code, plan_id, currency, cfg=None, ip=None):
+    plan = paid_plan(plan_id, cfg)
+    currency = "INR" if str(currency).upper() == "INR" else "USD"
+    full = minor_amount(plan, currency)
+    try:
+        p = coupons.check(conn, account_id, code, plan["id"], full, ip=ip)
+    except coupons.CouponError as exc:
+        raise BillingError(str(exc))
+    return {"percent": p["percent"], "months": p["months"], "currency": currency,
+            "full": full / 100, "price": p["amount_minor"] / 100}
 
 
 def _razorpay_plan(conn, plan, amount, auth, post, currency="INR"):
@@ -264,8 +300,14 @@ def handle_stripe(conn, event, cfg=None):
         plan = paid_plan(meta.get("plan"), cfg)
         if acct <= 1 or not conn.execute("SELECT 1 FROM accounts WHERE id=?", (acct,)).fetchone():
             return acct, "unknown account"
-        if int(obj.get("amount_total") or 0) != minor_amount(plan, "USD") or str(obj.get("currency", "")).lower() != "usd":
+        rid = meta.get("coupon_rid")
+        ok = coupons.expected_amounts(conn, rid, acct, minor_amount(plan, "USD"), "USD")
+        paid = int(obj.get("amount_total") or 0)
+        if not any(abs(paid - a) <= 1 for a in ok) or str(obj.get("currency", "")).lower() != "usd":
             return acct, "amount mismatch: plan not changed"
+        if rid and paid < minor_amount(plan, "USD"):
+            coupons.confirm(conn, rid)
+            coupons.attach(conn, rid, obj.get("subscription"))
         activate(conn, acct, plan["id"], "stripe", obj.get("subscription"), obj.get("customer"), currency="USD")
         return acct, f"plan {plan['id']} active"
     if typ in ("invoice.paid", "invoice.payment_failed"):
@@ -289,6 +331,24 @@ def handle_stripe(conn, event, cfg=None):
     return None, "ignored"
 
 
+def _switch_to_full_price(conn, red, plan, full, currency, sub_id, http_post=None):
+    """The coupon's months are used: from the next cycle the subscription is on the full-price plan."""
+    from . import notify
+    kid, ksecret = env("SAAS_RAZORPAY_KEY_ID"), env("SAAS_RAZORPAY_KEY_SECRET")
+    try:
+        post = http_post or net.patch
+        full_plan = _razorpay_plan(conn, plan, full, (kid, ksecret), http_post or net.post, currency)
+        r = post(f"{RAZORPAY_API}/subscriptions/{sub_id}", auth=(kid, ksecret), timeout=30,
+                 json={"plan_id": full_plan, "schedule_change_at": "cycle_end", "customer_notify": 1})
+        r.raise_for_status()
+        coupons.mark_switched(conn, red["id"])
+    except Exception as exc:
+        log.warning("coupon: moving subscription %s to full price failed: %s", sub_id, exc)
+        notify.owner("A discounted subscription needs moving to full price",
+                     f"Account {red['account_id']}: its coupon months are used, but Razorpay didn't accept the plan change "
+                     f"({str(exc)[:200]}). Change subscription {sub_id} to the full {plan['name']} plan in Razorpay.")
+
+
 def handle_razorpay(conn, event, cfg=None, open_tenant=None):
     typ = event.get("event", "")
     if typ == "payment_link.paid":
@@ -307,8 +367,21 @@ def handle_razorpay(conn, event, cfg=None, open_tenant=None):
         plan = paid_plan(notes.get("plan"), cfg)
         pay = (payload.get("payment") or {}).get("entity") or {}
         cur = "USD" if notes.get("currency") == "USD" else "INR"
-        if typ == "subscription.charged" and (int(pay.get("amount") or 0) != minor_amount(plan, cur) or pay.get("currency") != cur):
-            return acct, "amount mismatch: plan not changed"
+        full = minor_amount(plan, cur)
+        rid = notes.get("coupon_rid")
+        red = coupons.redemption(conn, rid) if rid else None
+        if red and (red["account_id"] != acct or (red["subscription_id"] and red["subscription_id"] != sub.get("id"))):
+            rid, red = None, None                     # a coupon reserved for someone else or another subscription
+        if typ == "subscription.charged":
+            paid = int(pay.get("amount") or 0)
+            if paid not in coupons.expected_amounts(conn, rid, acct, full, cur) or pay.get("currency") != cur:
+                return acct, "amount mismatch: plan not changed"
+            if red and paid < full:
+                coupons.confirm(conn, rid)
+                if coupons.count_charge(conn, rid):
+                    _switch_to_full_price(conn, red, plan, full, cur, sub.get("id"))
+        elif red and typ == "subscription.activated":
+            coupons.confirm(conn, rid)
         activate(conn, acct, plan["id"], "razorpay", sub.get("id"), sub.get("customer_id"), end, cur)
         return acct, f"plan {plan['id']} active"
     if typ in ("subscription.halted", "subscription.pending"):

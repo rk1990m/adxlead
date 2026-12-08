@@ -11,6 +11,7 @@ import { useConfirm, useToast } from "@/components/ui/feedback";
 import { IntegrationGroup, type KeyField } from "@/components/integration-group";
 import { BusinessForm, type BizField } from "@/components/settings-form";
 import { DemandTable } from "@/components/demand";
+import { CouponsAdmin } from "@/components/coupons-admin";
 
 type Limits = { business_profiles: number | null; campaigns: number | null; mailboxes: number | null; contacted_per_month: number | null; inbound_per_month?: number | null };  // null = no limit
 type Overview = {
@@ -319,6 +320,14 @@ export default function AdminPage() {
             <p className="max-w-[72ch] text-[13px] text-muted">Combined across every user for the last six months: which business types replied to which kind of offer. Customers see the rows for their own kind of offer in their campaign. No company, address or user is ever shown.</p>
           </div>
           <DemandTable path="/admin/demand" />
+        </section>
+
+        <section aria-labelledby="cp-h" className="space-y-3">
+          <div>
+            <h2 id="cp-h" className="text-[15px] font-semibold">Discount codes</h2>
+            <p className="text-[13px] text-muted">Codes customers enter on Account and plan. The price is worked out and checked on the server, so a changed request can&apos;t give a bigger discount.</p>
+          </div>
+          <CouponsAdmin />
         </section>
 
         <section aria-labelledby="pp-h" className="space-y-3">

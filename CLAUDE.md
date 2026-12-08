@@ -338,6 +338,13 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   Owner's pick 2026-12-08: the SaaS Razorpay keys are a copy of the Cloudesk Work Razorpay account (international enabled).
   Platform keys SAAS_STRIPE_* / SAAS_RAZORPAY_* (Admin, group "SaaS billing"), never the Cloudesk Work keys. Webhooks
   `/webhooks/saas/stripe|razorpay`: signature-checked, once per event (`saas_events`), amount must equal the plan price.
+  Discount codes (`coupons.py`, platform tables saas_coupons / saas_coupon_redemptions / saas_coupon_tries, Admin "Discount codes"
+  `components/coupons-admin.tsx`, routes `GET|POST /admin/coupons`, `POST /admin/coupons/<id>/active`, customer `POST /billing/coupon`
+  preview + `coupon` in `/billing/checkout`): server-made codes, only an HMAC (master key) + last 4 stored, same answer for every miss,
+  10 wrong tries/hour per account (20 per IP), 1-50%, months 0-12, expiry <= 365 days, use limit, new-only, plans; one coupon per
+  account ever; uses reserved under BEGIN IMMEDIATE (2-hour hold); webhooks accept only full price or the reserved discount
+  (`coupons.expected_amounts`); Razorpay starts on a discounted plan and is PATCHed to the full plan at cycle end after its months;
+  Stripe gets a one-use coupon. Tests `tests/test_coupons.py`.
   accounts.billing_* columns. Failed payment: GRACE_DAYS (7) then `plans.rules` -> expired (nothing new found or sent);
   cancel = end of paid period. Routes `/billing`, `/billing/checkout`, `/billing/cancel {confirm}`, admin
   `/admin/accounts/<id>/plan`. Page `/billing` (customers only). Tests: `tests/test_billing.py`.

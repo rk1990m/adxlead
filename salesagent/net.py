@@ -36,6 +36,11 @@ def post(url, timeout=30, **kw):
     return session.post(url, timeout=timeout, **kw)
 
 
+def patch(url, timeout=30, **kw):
+    """Fixed, known API hosts only (Razorpay subscription update), like get/post."""
+    return session.patch(url, timeout=timeout, **kw)
+
+
 # ---------------------------------------------------------------- SSRF guard
 class BlockedURL(requests.RequestException):
     """Raised when a URL points somewhere we must never fetch."""

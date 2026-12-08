@@ -442,13 +442,63 @@ def billing_checkout():
     d = body()
     try:
         url = billing.checkout(_app().platform_conn(), acct, str(d.get("plan") or ""), str(d.get("currency") or "USD"),
-                               session.get("user"), _app_url(""), cfg())
+                               session.get("user"), _app_url(""), cfg(), coupon=str(d.get("coupon") or "")[:40] or None,
+                               ip=request.remote_addr)
     except billing.BillingError as exc:
         return jsonify(error="billing", message=str(exc)), 400
     except Exception as exc:
         log.warning("checkout failed for account %s: %s", acct, exc)
         return jsonify(error="provider", message="The payment page couldn't be opened. Try again in a minute."), 502
     return jsonify(url=url)
+
+
+@bp.post("/billing/coupon")
+@account_owner_required
+def billing_coupon():
+    """Preview a discount code for a plan (nothing is reserved). Every miss answers the same; tries are capped."""
+    acct = int(session.get("account_id") or 1)
+    d = body()
+    try:
+        out = billing.coupon_preview(_app().platform_conn(), acct, str(d.get("code") or "")[:40], str(d.get("plan") or ""),
+                                     str(d.get("currency") or "USD"), cfg(), ip=request.remote_addr)
+    except billing.BillingError as exc:
+        return jsonify(error="coupon", message=str(exc)), 400
+    return jsonify(out)
+
+
+@bp.get("/admin/coupons")
+@admin_required
+def admin_coupons():
+    from .. import coupons
+    pc = _app().platform_conn()
+    return jsonify(items=coupons.all_coupons(pc), max_percent=coupons.MAX_PERCENT, max_uses=coupons.MAX_USES,
+                   max_days=coupons.MAX_DAYS, plans=[{"id": p["id"], "name": p["name"]} for p in plans.all_plans(cfg())])
+
+
+@bp.post("/admin/coupons")
+@admin_required
+def admin_coupon_create():
+    from .. import coupons
+    d = body()
+    pc = _app().platform_conn()
+    try:
+        row, code = coupons.create(pc, d.get("percent"), d.get("months", 0), d.get("max_uses"), d.get("days"),
+                                   label=d.get("label") or "", new_only=bool(d.get("new_only", True)),
+                                   plan_ids=d.get("plans") or [], valid_plans={p["id"] for p in plans.all_plans(cfg())})
+    except coupons.CouponError as exc:
+        return jsonify(error="coupon", message=str(exc)), 400
+    return jsonify(coupon=row, code=code), 201          # the code is shown this once; only its hash is kept
+
+
+@bp.post("/admin/coupons/<int:cid>/active")
+@admin_required
+def admin_coupon_active(cid):
+    from .. import coupons
+    pc = _app().platform_conn()
+    if not coupons.get(pc, cid):
+        abort(404)
+    coupons.set_active(pc, cid, bool(body().get("on")))
+    return jsonify(coupon=coupons.get(pc, cid))
 
 
 @bp.post("/billing/cancel")
