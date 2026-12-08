@@ -197,10 +197,10 @@ def _hm(s):
     return time(int(h), int(m))
 
 
-def taken(conn, ignore_id=None):
-    """(start, end) of every booked call of this account that hasn't ended."""
+def taken(conn, ignore_id=None, now=None):
+    """(start, end) of every booked call of this account that hasn't ended (as of `now`, default the clock)."""
     from . import bookcal
-    since = datetime.now(timezone.utc) - timedelta(days=1)
+    since = (now or datetime.now(timezone.utc)) - timedelta(days=1)
     rows = conn.execute("SELECT id, start_at, end_at FROM bookings WHERE status='booked' AND end_at >= ?",
                         (iso(since),)).fetchall()
     return [(parse(r["start_at"]), parse(r["end_at"])) for r in rows if r["id"] != ignore_id] + bookcal.busy(conn, since)
@@ -214,7 +214,7 @@ def slots(conn, cfg, now=None, ignore_id=None):
     dur, gap = timedelta(minutes=int(b["duration"])), timedelta(minutes=int(b["buffer"]))
     earliest = now + timedelta(hours=int(b["notice_hours"]))
     from . import bookcal
-    busy = taken(conn, ignore_id)
+    busy = taken(conn, ignore_id, now)
     calls = [parse(r["start_at"]) for r in conn.execute(
         "SELECT id, start_at FROM bookings WHERE status='booked' AND end_at >= ?", (iso(now - timedelta(days=1)),))
         if r["id"] != ignore_id] + bookcal.manual_calls_per_day(conn, now - timedelta(days=1))
