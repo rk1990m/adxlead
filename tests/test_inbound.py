@@ -203,3 +203,27 @@ def test_capture_link_redirect_never_leaves_the_campaign_site(client, monkeypatc
 def test_google_lead_webhook_odd_key_is_refused_not_a_crash():
     assert inbound.from_google({"google_key": "é-not-ascii"}, "real-key") == (None, "key")
     assert inbound.from_google({"google_key": "real-key"}, "real-key")[1] is None
+
+
+def test_over_the_plans_inbound_leads_the_lead_is_kept_but_not_answered(conn, cfg, quiet, monkeypatch):
+    from salesagent import plans
+    cid = campaigns.ensure_default(conn, cfg) or camp(conn)
+    monkeypatch.setattr(plans, "inbound_left", lambda *a, **k: 0)
+    r = inbound.receive(conn, cfg, cid, form("Nora Patel", "nora@quietstudio.example",
+                        "We need a website rebuild for our studio next month. What would it cost?"), now=NOW)
+    assert r["result"] == "over_limit"
+    assert db.get_lead(conn, r["lead_id"])["status"] == "replied"
+    assert replies(conn, r["lead_id"]) == []
+    assert "Inbound leads are waiting for you" in quiet
+    inbound.receive(conn, cfg, cid, form("Omar Reyes", "omar@tallpine.example",
+                    "Looking for help with our online booking, can we talk this week?"), now=NOW)
+    assert quiet.count("Inbound leads are waiting for you") == 1      # once a day
+
+
+def test_inbound_usage_counts_new_inbound_leads(conn, cfg, quiet):
+    from salesagent import plans
+    cid = campaigns.ensure_default(conn, cfg) or camp(conn)
+    inbound.receive(conn, cfg, cid, form("Lina Ortiz", "lina@brightfern.example",
+                    "Can you build a booking page for our salon? Budget is ready."), now=datetime.now(timezone.utc))
+    assert plans.usage(conn, 1)["inbound_per_month"] == 1
+    assert plans.inbound_left(conn, 1) is None            # owner: no limit

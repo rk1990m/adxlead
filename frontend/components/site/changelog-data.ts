@@ -8,6 +8,8 @@ export const CHANGES: { date: string; title: string; items: string[] }[] = [
     "Newsletters to people who agreed: sign-up link with double opt-in, repeats every 2, 3 or 6 months.",
     "Your business name links to your own website in every email.",
     "Free tools: sales ROI calculator and sales email generator, plus template library and integrations pages.",
+    "More sending mailboxes in every plan (Starter 3, Growth 6, Agency 5 per business) so cold emails take turns, plus a monthly inbound lead allowance.",
+    "Plans can be paid in US dollars by international card through Razorpay.",
   ] },
   { date: "2026-12-07", title: "Inbound leads, goals and after-call follow-up", items: [
     "Inbound leads from website forms, Zapier, Make, n8n, Google Ads lead forms, Google Sheets and HubSpot forms.",

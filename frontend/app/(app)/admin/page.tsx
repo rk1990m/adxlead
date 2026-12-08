@@ -12,7 +12,7 @@ import { IntegrationGroup, type KeyField } from "@/components/integration-group"
 import { BusinessForm, type BizField } from "@/components/settings-form";
 import { DemandTable } from "@/components/demand";
 
-type Limits = { business_profiles: number | null; campaigns: number | null; mailboxes: number | null; contacted_per_month: number | null };  // null = no limit
+type Limits = { business_profiles: number | null; campaigns: number | null; mailboxes: number | null; contacted_per_month: number | null; inbound_per_month?: number | null };  // null = no limit
 type Overview = {
   accounts: { id: number; name: string; plan: string; plan_id: string; created_at: string; is_you: boolean; leads: number; mailboxes: number;
     status: "pending" | "active" | "suspended" | "banned" | "closed"; status_reason: string | null; domain: string | null;
@@ -334,6 +334,7 @@ export default function AdminPage() {
                 <ul className="space-y-0.5 text-[13px]">
                   {p.id === "trial" ? (p.features || []).map((f) => <li key={f}>{f}</li>) : <>
                   <li>{lim(p.limits.contacted_per_month)} leads contacted a month</li>
+                  <li>{lim(p.limits.inbound_per_month ?? null)} inbound leads a month</li>
                   <li>{lim(p.limits.business_profiles)} business{p.limits.business_profiles === 1 ? "" : "es"}, {lim(p.limits.campaigns)} campaign{p.limits.campaigns === 1 ? "" : "s"}</li>
                   <li>{lim(p.limits.mailboxes)} sending mailbox{p.limits.mailboxes === 1 ? "" : "es"}</li></>}
                 </ul>

@@ -259,7 +259,9 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   `GET /profile`) is filled once per business and reused by its campaigns. Cloudesk Work (default campaign,
   pricing cloudesk) = developers: the audit is a hiring brief (roles + tech stack), score is signal strength +
   reachability (`auditor.score_need`), no website report or website criticism in emails.
-- Plans (`plans.py`, docs/PLANS.md): Starter/Growth/Agency limits on campaigns, mailboxes, business profiles and
+- Plans (`plans.py`, docs/PLANS.md): Starter/Growth/Agency limits on campaigns, mailboxes (owner 2026-12-08: 3 / 6 / 50 = 5 per
+  business), business profiles, inbound leads a month (`inbound_per_month` 500 / 2,000 / 10,000, trial 100: over it `inbound.receive`
+  saves the lead with result over_limit, no reply/score, `_limit_note` once a day) and
   new leads contacted per month (queued by the sequencer, and enforced again at send time on emails really sent,
   `plans.first_emails_left`, so bulk-approved drafts can't go over); owner account (id 1, table `accounts`) unlimited. Trial (`plans.TRIAL`, docs/PLANS.md):
   14 days, master-database leads only (max 100, never the owner's or busy companies; the Hunter page `POST /hunter/run` obeys

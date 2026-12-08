@@ -41,7 +41,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
-from . import campaigns, closer, db, goals, guard, llm, master, subscribe
+from . import campaigns, closer, db, goals, guard, llm, master, plans, subscribe
 from .deliverability import FREE
 
 log = logging.getLogger(__name__)
@@ -485,6 +485,7 @@ def receive(conn, cfg, campaign_id, data, channel="form", message_id=None, subje
            "risky_links": (data or {}).get("risky_links") or []}
     lead = _existing(conn, f["email"])
     result = "attached"
+    over = lead is None and not why and plans.inbound_left(conn, cfg=cfg) == 0
     if lead is None:
         domain = f["email"].rpartition("@")[2]
         website = f["website"] if f["website"].startswith(("http://", "https://")) else ""
@@ -515,6 +516,14 @@ def receive(conn, cfg, campaign_id, data, channel="form", message_id=None, subje
             db.set_status(conn, lead["id"], "disqualified", "inbound held: " + "; ".join(why)[:200])
         _log(conn, campaign_id, channel, f, "held", lead["id"], iphash)
         return {"result": "held", "lead_id": lead["id"], "why": why}
+    if over and result == "new":                  # plan's inbound leads used up: keep the lead, no automatic reply
+        db.add_message(conn, lead["id"], "inbound", msg["subject"], body, status="received", category="other",
+                       message_id=message_id, note="Your plan's inbound leads for this month are used up: no automatic "
+                                                   "reply was sent. Answer this person yourself, or upgrade.")
+        db.set_status(conn, lead["id"], "replied", f"contacted you ({label}); plan limit reached")
+        _limit_note(conn, cfg)
+        _log(conn, campaign_id, channel, f, "over_limit", lead["id"], iphash)
+        return {"result": "over_limit", "lead_id": lead["id"]}
     if result == "new":
         db.set_status(conn, lead["id"], "replied", f"contacted you ({label})")
         from . import crm
@@ -584,6 +593,19 @@ def _answer(conn, cfg, lead_id, campaign_id, msg, f, origin, now, sender=None):
 def _hold(conn, message_id, note):
     conn.execute("UPDATE messages SET status='escalated', note=? WHERE id=? AND status='approved'", (note, message_id))
     conn.commit()
+
+
+def _limit_note(conn, cfg):
+    """Tell the user once a day that inbound leads are waiting without an automatic reply."""
+    from . import notify
+    day = datetime.now(timezone.utc).date().isoformat()
+    if conn.execute("SELECT 1 FROM events WHERE type='inbound_limit' AND created_at>=?", (day,)).fetchone():
+        return
+    db.log_event(conn, None, "inbound_limit", "plan limit reached")
+    notify.owner("Inbound leads are waiting for you",
+                 "Your plan's inbound leads for this month are used up. New enquiries are still saved, but AdxLead "
+                 "doesn't answer them automatically until next month. Answer them from Inbound, or upgrade your plan.\n"
+                 + notify.dashboard_link('/inbound'), cfg)
 
 
 def _tell_once(conn, cfg, campaign_id, note):

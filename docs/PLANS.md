@@ -33,13 +33,19 @@ server (CPU, no per-lead fee); emails go through the customer's own mailbox. The
 AI is not the limit. Safe sending is: about 30 new cold emails per mailbox per working day, so about 500 new
 leads per mailbox per month. More than that from one mailbox lands in spam. So leads per month follow mailboxes:
 
-| | Starter $49 | Growth $149 | Agency $399 |
+| | Starter $49 / ₹1,999 | Growth $149 / ₹5,999 | Agency $399 / ₹16,999 |
 |---|---|---|---|
 | New leads contacted a month | 500 | 1,500 | 5,000 |
-| Sending mailboxes | 1 | 3 | 10 |
+| Inbound leads a month | 500 | 2,000 | 10,000 |
+| Sending mailboxes | 3 | 6 | 50 (5 per business) |
 | Campaigns | 1 | 3 | 20 |
 | Businesses (profiles) | 1 | 1 | 10 |
-| AI cost at Claude prices | ~$1 | ~$4 | ~$12 |
+| AI cost, outbound, at Claude prices | ~$1 | ~$4 | ~$12 |
+| AI cost, inbound at the full limit (~$0.02 a lead: score + Sonnet reply) | ~$10 | ~$40 | ~$200 |
+
+Owner's pick 2026-12-08: more mailboxes than the 500-a-month rule needs, so cold emails take turns across mailboxes
+(fewer per mailbox a day, less spam risk), and an inbound allowance per plan. Over the inbound allowance a lead is
+still saved but not answered automatically (`inbound.receive` -> over_limit), so the AI cost stays capped.
 
 Limits live in `salesagent/plans.py` (`PLANS`); prices and texts can be changed in config `saas.plans`. The owner
 account (id 1) has no limits. Checks: creating a campaign or a mailbox, and queuing a first email (monthly count).

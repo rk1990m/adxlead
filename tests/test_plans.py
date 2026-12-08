@@ -106,11 +106,11 @@ def test_trial_sends_at_most_its_cold_emails_however_many_leads(conn, cfg):
 
 
 def test_mailboxes_over_the_plan_send_nothing(conn, cfg):
-    """A plan with 1 mailbox: the main mailbox sends, a second one (added before a downgrade) never does."""
+    """A plan with 1 mailbox (the trial): the main mailbox sends, a second one (added before a downgrade) never does."""
     from salesagent import mailboxes
     campaigns.ensure_default(conn, cfg)
     main = mailboxes.ensure_main(conn)
-    conn.execute("INSERT INTO accounts (id, name, plan, created_at) VALUES (1, 'Owner', 'starter', ?) ON CONFLICT(id) DO UPDATE SET plan='starter'",
+    conn.execute("INSERT INTO accounts (id, name, plan, created_at) VALUES (1, 'Owner', 'trial', ?) ON CONFLICT(id) DO UPDATE SET plan='trial'",
                  (db.now(),))
     conn.execute("INSERT INTO mailboxes (label, smtp_host, smtp_user, smtp_password, from_email, status, role, created_at, updated_at) "
                  "VALUES ('Extra', 'smtp.extra.example', 'x@extra.example', 'p', 'x@extra.example', 'active', 'cold', ?, ?)", (db.now(), db.now()))

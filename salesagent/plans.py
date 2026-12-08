@@ -19,35 +19,39 @@ UNLIMITED = None
 
 PLANS = [
     {"id": "starter", "name": "Starter", "price_usd": 49, "price_inr": 1999, "for": "One person finding their first clients",
-     "limits": {"business_profiles": 1, "campaigns": 1, "mailboxes": 1, "contacted_per_month": 500}, "seats": 1, "bulk_per_month": 1000,
-     "features": ["500 new leads contacted a month", "1 campaign, 1 sending mailbox",
+     "limits": {"business_profiles": 1, "campaigns": 1, "mailboxes": 3, "contacted_per_month": 500, "inbound_per_month": 500},
+     "seats": 1, "bulk_per_month": 1000,
+     "features": ["500 new leads contacted a month", "500 inbound leads a month", "1 campaign, 3 sending mailboxes (emails rotate)",
                   "AI builds your playbook from your website", "Leads checked, emails written and checked by AI",
                   "Replies sorted, booking link sent", "Proposals with your prices and payment links", "1,000 newsletter emails a month"]},
     {"id": "growth", "name": "Growth", "price_usd": 149, "price_inr": 5999, "for": "A small team that wants a steady pipeline", "featured": True,
-     "limits": {"business_profiles": 1, "campaigns": 3, "mailboxes": 3, "contacted_per_month": 1500}, "seats": 3, "bulk_per_month": 3000,
-     "features": ["1,500 new leads contacted a month", "3 campaigns, 3 sending mailboxes", "3 team members",
+     "limits": {"business_profiles": 1, "campaigns": 3, "mailboxes": 6, "contacted_per_month": 1500, "inbound_per_month": 2000},
+     "seats": 3, "bulk_per_month": 3000,
+     "features": ["1,500 new leads contacted a month", "2,000 inbound leads a month", "3 campaigns, 6 sending mailboxes (emails rotate)", "3 team members",
                   "Learns from your customer list", "Gets better from your replies (A/B tests)",
                   "Payment links and subscriptions (Stripe, Razorpay)", "3,000 newsletter emails a month", "Everything in Starter"]},
     {"id": "agency", "name": "Agency", "price_usd": 399, "price_inr": 16999, "for": "Agencies finding clients for several businesses",
-     "limits": {"business_profiles": 10, "campaigns": 20, "mailboxes": 10, "contacted_per_month": 5000}, "seats": 10, "bulk_per_month": 10000,
-     "features": ["5,000 new leads contacted a month", "Up to 10 businesses (one per client), 20 campaigns",
-                  "10 sending mailboxes", "10 team members", "Reports under your own name", "10,000 newsletter emails a month", "Everything in Growth"]},
+     "limits": {"business_profiles": 10, "campaigns": 20, "mailboxes": 50, "contacted_per_month": 5000, "inbound_per_month": 10000},
+     "seats": 10, "bulk_per_month": 10000,
+     "features": ["5,000 new leads contacted a month", "10,000 inbound leads a month", "Up to 10 businesses (one per client), 20 campaigns",
+                  "5 sending mailboxes per business (up to 50)", "10 team members", "Reports under your own name", "10,000 newsletter emails a month", "Everything in Growth"]},
 ]
 # Free trial: shows the product without AI costs or abuse risk. Only leads the master database already has (no
 # new searches), never the owner's leads or companies another account is talking to. The first 30 cold emails are
 # written by AI and go out automatically; after that emails use the plain template and each one waits for approval.
 # Replies are never answered automatically. One AI campaign draft. Bulk email off. Not shown on the pricing page.
 TRIAL = {"id": "trial", "name": "Trial", "price_usd": 0, "price_inr": 0, "public": False, "seats": 1, "for": "14 days to try AdxLead, free",
-         "limits": {"business_profiles": 1, "campaigns": 1, "mailboxes": 1, "contacted_per_month": 100},
+         "limits": {"business_profiles": 1, "campaigns": 1, "mailboxes": 1, "contacted_per_month": 100, "inbound_per_month": 100},
          "rules": {"days": 14, "leads": 100, "emails": 100, "ai_emails": 30, "auto_send": 30, "ai_drafts": 1, "proposals": 2,
                    "search": False, "ai_qualify": False, "ai_replies": False, "bulk": False, "booking": False, "keep_days": 30},
          "features": ["14 days, free", "Up to 100 leads from AdxLead's database", "Up to 100 cold emails in total", "First 30 emails written by AI and sent automatically",
                       "After that, you approve every email", "1 campaign, 1 sending mailbox", "You answer replies yourself",
                       "Up to 2 proposals"]}
 OWNER = {"id": "owner", "name": "Owner", "price_usd": 0, "for": "", "features": [],
-         "limits": {"business_profiles": UNLIMITED, "campaigns": UNLIMITED, "mailboxes": UNLIMITED, "contacted_per_month": UNLIMITED}}
+         "limits": {"business_profiles": UNLIMITED, "campaigns": UNLIMITED, "mailboxes": UNLIMITED, "contacted_per_month": UNLIMITED,
+                    "inbound_per_month": UNLIMITED}}
 LABELS = {"business_profiles": "businesses", "campaigns": "campaigns", "mailboxes": "mailboxes",
-          "contacted_per_month": "new leads contacted this month"}
+          "contacted_per_month": "new leads contacted this month", "inbound_per_month": "new inbound leads this month"}
 
 
 BULK_PACKS = [   # extra AdxLead Bulk emails, only for accounts on a paid plan; valid 12 months (owner, Dec 2026)
@@ -112,8 +116,10 @@ def usage(conn, account_id=None):
                              f"WHERE l.campaign_id IN ({q}) AND m.kind='first' AND m.status IN ('approved','sent') "
                              f"AND m.created_at>=?", (*camps, _month_start())).fetchone()[0]
     profiles = conn.execute("SELECT COUNT(*) FROM business_profiles WHERE account_id=?", (account_id,)).fetchone()[0]
+    inbound = conn.execute(f"SELECT COUNT(*) FROM inbound_log WHERE result='new' AND campaign_id IN ({q}) AND created_at>=?",
+                           (*camps, _month_start())).fetchone()[0]
     return {"campaigns": len(camps), "mailboxes": conn.execute("SELECT COUNT(*) FROM mailboxes").fetchone()[0],
-            "contacted_per_month": contacted, "business_profiles": profiles}
+            "contacted_per_month": contacted, "business_profiles": profiles, "inbound_per_month": inbound}
 
 
 def first_emails_left(conn, account_id=None, cfg=None):
@@ -141,6 +147,16 @@ def trial_emails_left(conn, account_id=None, cfg=None):
                         "WHERE c.account_id=? AND m.kind IN ('first','followup','nurture') AND m.status='sent'",
                         (account_id,)).fetchone()[0]
     return max(0, cap - sent)
+
+
+def inbound_left(conn, account_id=None, cfg=None):
+    """New inbound leads still included this month (None = no limit). Over it, inbound people are still SAVED as
+    leads (a customer's enquiry is never lost) but get no automatic reply or scoring: the user answers them."""
+    account_id = account_id or db.account_id_of(conn)
+    limit = for_account(conn, account_id, cfg)["limits"].get("inbound_per_month")
+    if limit is UNLIMITED:
+        return None
+    return max(0, int(limit) - usage(conn, account_id)["inbound_per_month"])
 
 
 def mailbox_ids_in_plan(conn, account_id=None, cfg=None):

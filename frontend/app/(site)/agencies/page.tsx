@@ -9,7 +9,7 @@ export const metadata = pageMeta({
 });
 
 const FAQ: [string, string][] = [
-  ["How many clients can one Agency account run?", "Up to 10 businesses, 20 campaigns, 10 sending mailboxes, 10 team members and 5,000 new outbound leads contacted a month, shared across your clients as you choose."],
+  ["How many clients can one Agency account run?", "Up to 10 businesses, 20 campaigns, 5 sending mailboxes per business (up to 50), 10 team members, 5,000 new outbound leads contacted and 10,000 inbound leads a month, shared across your clients as you choose."],
   ["Can each client use its own payment account?", "Yes. Payment is set per campaign: each client's campaign can use its own Stripe or Razorpay keys, a payment link, bank transfer or no payments at all."],
   ["Do clients get their own mailboxes?", "Each campaign picks the mailboxes it sends from, so a client's cold emails go only from the mailboxes you choose for that client. A lead always keeps the mailbox that first wrote to it."],
   ["If someone unsubscribes from one client, are other clients affected?", "Yes. An opt-out stops every campaign in your account for that address, which is the safe default for an agency sending from one account. Plan your accounts with that in mind."],
@@ -58,9 +58,9 @@ export default function Agencies() {
         { h2: "What the Agency plan includes", body: <>
           <ul className="list-disc space-y-2 pl-5">
             <li>Up to 10 business profiles (your agency plus clients)</li>
-            <li>20 campaigns and 10 sending mailboxes</li>
+            <li>20 campaigns and 5 sending mailboxes per business (up to 50)</li>
             <li>5,000 new outbound leads contacted a month, shared as you choose</li>
-            <li>Inbound leads from forms and email, with no monthly cap</li>
+            <li>10,000 inbound leads a month from forms, sheets and email</li>
             <li>10 team members, each with a hot leads email</li>
             <li>Proposals and payment links per campaign, with Stripe or Razorpay</li>
             <li>10,000 newsletter emails a month for people who agreed to hear from you</li>

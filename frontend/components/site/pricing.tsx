@@ -8,7 +8,7 @@ import { cx } from "@/components/ui";
 import { btn, btnGhost } from "./chrome";
 import generated from "./plans.generated.json";
 
-type Limits = { business_profiles?: number | null; campaigns?: number | null; mailboxes?: number | null; contacted_per_month?: number | null };
+type Limits = { business_profiles?: number | null; campaigns?: number | null; mailboxes?: number | null; contacted_per_month?: number | null; inbound_per_month?: number | null };
 export type PublicPlan = { id: string; name: string; price_usd: number; price_inr: number | null; for: string; features: string[]; featured: boolean; limits: Limits };
 type Currency = "usd" | "inr";
 
@@ -41,8 +41,8 @@ function summary(p: PublicPlan): string[] {
   const l = p.limits;
   return [
     `${fmtN(l.contacted_per_month)} new outbound leads contacted a month`,
-    "Inbound leads from forms and email, no monthly cap",
-    `${fmtN(l.mailboxes)} sending mailbox${l.mailboxes === 1 ? "" : "es"}, ${fmtN(l.campaigns)} campaign${l.campaigns === 1 ? "" : "s"}`,
+    `${fmtN(l.inbound_per_month)} inbound leads a month from forms, sheets and email`,
+    `${fmtN(l.mailboxes)} sending mailbox${l.mailboxes === 1 ? "" : "es"} that take turns, ${fmtN(l.campaigns)} campaign${l.campaigns === 1 ? "" : "s"}`,
     "Proposals with Stripe or Razorpay payment links",
     "Approval mode on by default",
   ];
@@ -110,6 +110,7 @@ export function PlanCompare() {
   const yes = (from: string) => ps.map((_, i) => (i >= idx(from) && idx(from) >= 0 ? "Yes" : ""));
   const rows: [string, string[]][] = [
     ["New leads contacted a month", ps.map((p) => n(p.limits.contacted_per_month))],
+    ["Inbound leads a month", ps.map((p) => n(p.limits.inbound_per_month))],
     ["Campaigns", ps.map((p) => n(p.limits.campaigns))],
     ["Businesses", ps.map((p) => n(p.limits.business_profiles))],
     ["Sending mailboxes", ps.map((p) => n(p.limits.mailboxes))],

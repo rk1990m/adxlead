@@ -56,6 +56,11 @@ them first and people who booked a call.
   people who answer are not counted. A plan's mailbox limit works the same way: mailboxes over it send nothing and
   show "Not in your plan" on the Mailboxes page.
 - After the trial ends, nothing new is found or sent until a plan is chosen in "Account and plan".
+- Inbound leads a month (Starter 500, Growth 2,000, Agency 10,000, trial 100): new people who write in or fill a form.
+  Over the limit they are still saved as leads (never lost), but AdxLead doesn't reply or score them automatically
+  until the next month; the customer gets one email a day about it and can answer them from Inbound, or upgrade.
+- Sending mailboxes per plan: Starter 3, Growth 6, Agency 5 per business (up to 50). Cold emails take turns across a
+  campaign's mailboxes, so each mailbox sends fewer emails a day (better for spam filters) and more go out in total.
 
 ## 6. Plans and billing
 
