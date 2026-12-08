@@ -77,6 +77,10 @@ them first and people who booked a call.
 - Discount codes: entered on "Account and plan" above the plans ("Check the code for <plan>" shows the new price). Codes
   come only from the AdxLead team; one per account, once. If a code is refused, the support answer never says why
   (escalate questions about a code to the owner).
+- Free-month codes: the customer adds a card or UPI mandate and pays nothing that day; the plan works at once (status
+  "Free month, card added", "Next payment" shows the date). The first payment, at the full plan price, is taken
+  automatically on that date unless they cancel before it. Cancelling during the free month: nothing is charged and
+  the plan works until the free month ends.
 - Cancel: "Account and plan", "Cancel plan". The plan stays active until the end of the paid month.
 - Only the account owner (the person who signed up) can change the plan or cancel.
 - Questions about refunds, charges or invoices go to a person (section 3).

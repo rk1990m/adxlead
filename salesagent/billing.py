@@ -90,7 +90,13 @@ def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http
             "subscription_data[metadata][account_id]": str(account_id), "subscription_data[metadata][plan]": plan["id"],
             "allow_promotion_codes": "false",
         }
-        if red:
+        if red and red["free_months"]:
+            # full price, first charge after the free days; Stripe saves the card now
+            data["subscription_data[trial_period_days]"] = str(red["free_months"] * coupons.FREE_DAYS_PER_MONTH)
+            data["payment_method_collection"] = "always"
+            data["metadata[coupon_rid]"] = str(red["id"])
+            data["subscription_data[metadata][coupon_rid]"] = str(red["id"])
+        elif red:
             c = post(f"{STRIPE_API}/coupons", auth=(key, ""), timeout=30, data={
                 "percent_off": str(_coupon_percent(conn, red)), "max_redemptions": "1", "name": "AdxLead discount",
                 **({"duration": "repeating", "duration_in_months": str(red["months"])} if red["months"] else {"duration": "forever"})})
@@ -106,12 +112,17 @@ def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http
     if not (kid and ksecret):
         raise BillingError(("Card payments in US dollars" if currency == "USD" else "Payments in rupees")
                            + " aren't set up yet. Write to us.")
-    rzp_plan = _razorpay_plan(conn, plan, red["amount_minor"] if red else amount, (kid, ksecret), post, currency)
+    free = bool(red and red["free_months"])
+    rzp_plan = _razorpay_plan(conn, plan, red["amount_minor"] if red and not free else amount, (kid, ksecret), post, currency)
     notes = {"account_id": str(account_id), "plan": plan["id"], "currency": currency}
+    body = {"plan_id": rzp_plan, "total_count": 120, "quantity": 1, "customer_notify": 1, "notes": notes}
     if red:
         notes["coupon_rid"] = str(red["id"])
-    r = post(f"{RAZORPAY_API}/subscriptions", auth=(kid, ksecret), timeout=30,
-             json={"plan_id": rzp_plan, "total_count": 120, "quantity": 1, "customer_notify": 1, "notes": notes})
+    if free:
+        # full-price plan; the mandate is authorised now and the first charge is after the free months
+        body["start_at"] = int((_now() + timedelta(days=red["free_months"] * coupons.FREE_DAYS_PER_MONTH)).timestamp())
+        notes["free_months"] = str(red["free_months"])
+    r = post(f"{RAZORPAY_API}/subscriptions", auth=(kid, ksecret), timeout=30, json=body)
     r.raise_for_status()
     sub = r.json()
     if red:
@@ -204,7 +215,7 @@ def coupon_preview(conn, account_id, code, plan_id, currency, cfg=None, ip=None)
         p = coupons.check(conn, account_id, code, plan["id"], full, ip=ip)
     except coupons.CouponError as exc:
         raise BillingError(str(exc))
-    return {"percent": p["percent"], "months": p["months"], "currency": currency,
+    return {"percent": p["percent"], "months": p["months"], "free_months": p["free_months"], "currency": currency,
             "full": full / 100, "price": p["amount_minor"] / 100}
 
 
@@ -232,7 +243,10 @@ def cancel(conn, account_id, http_post=None):
         r = post(f"{STRIPE_API}/subscriptions/{acct['billing_subscription']}", data={"cancel_at_period_end": "true"},
                  auth=(env("SAAS_STRIPE_SECRET_KEY"), ""), timeout=30)
     else:
-        r = post(f"{RAZORPAY_API}/subscriptions/{acct['billing_subscription']}/cancel", json={"cancel_at_cycle_end": 1},
+        # a free-month subscription hasn't started a cycle yet: cancel it now (no charge ever comes);
+        # the plan still runs to the end of the free months (billing_period_end is kept)
+        at_end = 0 if acct["billing_status"] == "trialing" else 1
+        r = post(f"{RAZORPAY_API}/subscriptions/{acct['billing_subscription']}/cancel", json={"cancel_at_cycle_end": at_end},
                  auth=(env("SAAS_RAZORPAY_KEY_ID"), env("SAAS_RAZORPAY_KEY_SECRET")), timeout=30)
     r.raise_for_status()
     conn.execute("UPDATE accounts SET billing_status='cancelling' WHERE id=?", (acct["id"],))
@@ -241,11 +255,12 @@ def cancel(conn, account_id, http_post=None):
 
 
 # ------------------------------------------------------------------ state changes
-def activate(conn, account_id, plan_id, provider, subscription_id=None, customer_id=None, period_end=None, currency=None):
+def activate(conn, account_id, plan_id, provider, subscription_id=None, customer_id=None, period_end=None, currency=None,
+             status="active"):
     conn.execute("UPDATE accounts SET plan=?, billing_provider=?, billing_subscription=COALESCE(?, billing_subscription), "
-                 "billing_customer=COALESCE(?, billing_customer), billing_status='active', billing_period_end=?, "
+                 "billing_customer=COALESCE(?, billing_customer), billing_status=?, billing_period_end=?, "
                  "billing_currency=COALESCE(?, billing_currency) WHERE id=? AND id != 1",
-                 (plan_id, provider, subscription_id, customer_id, period_end, currency, int(account_id)))
+                 (plan_id, provider, subscription_id, customer_id, status, period_end, currency, int(account_id)))
     conn.commit()
 
 
@@ -293,9 +308,11 @@ def handle_stripe(conn, event, cfg=None):
     if typ in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
         # "completed" also fires for delayed payment methods (bank debits) before any money arrived
         # (payment_status "unpaid"); the plan starts only once Stripe says paid (then or via async_payment_succeeded)
+        meta = obj.get("metadata") or {}
+        if obj.get("payment_status") == "no_payment_required" and meta.get("coupon_rid"):
+            return _stripe_free_start(conn, obj, meta, cfg)
         if obj.get("payment_status") != "paid":
             return None, "not paid yet"
-        meta = obj.get("metadata") or {}
         acct = int(meta.get("account_id") or obj.get("client_reference_id") or 0)
         plan = paid_plan(meta.get("plan"), cfg)
         if acct <= 1 or not conn.execute("SELECT 1 FROM accounts WHERE id=?", (acct,)).fetchone():
@@ -316,6 +333,9 @@ def handle_stripe(conn, event, cfg=None):
             return None, "no account for subscription"
         line = ((obj.get("lines") or {}).get("data") or [{}])[0]
         end = _ts((line.get("period") or {}).get("end"))
+        if typ == "invoice.paid" and obj.get("amount_paid") == 0 and conn.execute(
+                "SELECT billing_status FROM accounts WHERE id=?", (acct,)).fetchone()[0] == "trialing":
+            return acct, "free months invoice"              # the $0 trial invoice: still in the free months
         set_billing_status(conn, acct, "active" if typ == "invoice.paid" else "past_due", end)
         return acct, "renewed" if typ == "invoice.paid" else "payment failed"
     if typ == "customer.subscription.deleted":
@@ -329,6 +349,28 @@ def handle_stripe(conn, event, cfg=None):
             set_billing_status(conn, acct, "cancelling", _ts(obj.get("current_period_end")))
         return acct, "cancelling at period end"
     return None, "ignored"
+
+
+def _stripe_free_start(conn, obj, meta, cfg=None):
+    """A free-month checkout finished: card saved, nothing paid, trial on the full-price subscription."""
+    acct = int(meta.get("account_id") or obj.get("client_reference_id") or 0)
+    plan = paid_plan(meta.get("plan"), cfg)
+    if acct <= 1 or not conn.execute("SELECT 1 FROM accounts WHERE id=?", (acct,)).fetchone():
+        return acct, "unknown account"
+    rid = meta.get("coupon_rid")
+    red = coupons.redemption(conn, rid)
+    if not red or red["plan_id"] != plan["id"] or red["currency"] != "USD" or int(obj.get("amount_total") or 0) != 0 \
+            or str(obj.get("currency", "")).lower() != "usd" or not obj.get("subscription"):
+        return acct, "amount mismatch: plan not changed"
+    if red["subscription_id"] is None and red["account_id"] == acct:
+        coupons.attach(conn, rid, obj.get("subscription"))
+    red = coupons.free_ready(conn, rid, acct, obj.get("subscription"))
+    if not red:
+        return acct, "amount mismatch: free months not valid"
+    coupons.confirm(conn, rid)
+    end = _iso(_now() + timedelta(days=red["free_months"] * coupons.FREE_DAYS_PER_MONTH))
+    activate(conn, acct, plan["id"], "stripe", obj.get("subscription"), obj.get("customer"), end, "USD", status="trialing")
+    return acct, f"plan {plan['id']} free until {end[:10]}"
 
 
 def _switch_to_full_price(conn, red, plan, full, currency, sub_id, http_post=None):
@@ -363,6 +405,17 @@ def handle_razorpay(conn, event, cfg=None, open_tenant=None):
     if known and sub.get("id") and known != sub["id"]:
         return acct, "subscription doesn't match the account"
     end = _ts(sub.get("current_end"))
+    if typ == "subscription.authenticated" and notes.get("coupon_rid"):
+        # free months: the mandate is authorised, nothing charged yet; the plan runs until the first charge
+        plan = paid_plan(notes.get("plan"), cfg)
+        cur = "USD" if notes.get("currency") == "USD" else "INR"
+        red = coupons.free_ready(conn, notes.get("coupon_rid"), acct, sub.get("id"))
+        if not red or red["plan_id"] != plan["id"] or red["currency"] != cur:
+            return acct, "free months not valid: plan not changed"
+        start = _ts(sub.get("start_at")) or _iso(_now() + timedelta(days=red["free_months"] * coupons.FREE_DAYS_PER_MONTH))
+        coupons.confirm(conn, red["id"])
+        activate(conn, acct, plan["id"], "razorpay", sub.get("id"), sub.get("customer_id"), start, cur, status="trialing")
+        return acct, f"plan {plan['id']} free until {start[:10]}"
     if typ in ("subscription.activated", "subscription.charged"):
         plan = paid_plan(notes.get("plan"), cfg)
         pay = (payload.get("payment") or {}).get("entity") or {}

@@ -472,6 +472,7 @@ def admin_coupons():
     from .. import coupons
     pc = _app().platform_conn()
     return jsonify(items=coupons.all_coupons(pc), max_percent=coupons.MAX_PERCENT, max_uses=coupons.MAX_USES,
+                   max_free_months=coupons.MAX_FREE_MONTHS,
                    max_days=coupons.MAX_DAYS, plans=[{"id": p["id"], "name": p["name"]} for p in plans.all_plans(cfg())])
 
 
@@ -484,7 +485,8 @@ def admin_coupon_create():
     try:
         row, code = coupons.create(pc, d.get("percent"), d.get("months", 0), d.get("max_uses"), d.get("days"),
                                    label=d.get("label") or "", new_only=bool(d.get("new_only", True)),
-                                   plan_ids=d.get("plans") or [], valid_plans={p["id"] for p in plans.all_plans(cfg())})
+                                   plan_ids=d.get("plans") or [], valid_plans={p["id"] for p in plans.all_plans(cfg())},
+                                   free_months=d.get("free_months") or 0)
     except coupons.CouponError as exc:
         return jsonify(error="coupon", message=str(exc)), 400
     return jsonify(coupon=row, code=code), 201          # the code is shown this once; only its hash is kept

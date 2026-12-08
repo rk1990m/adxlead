@@ -15,6 +15,10 @@ Built so a leaked database, a guessed code or a changed request can't give anyon
 - Razorpay: the subscription starts on a discounted plan; after the coupon's months it is moved to the full-price
   plan at the end of that cycle (Razorpay "update subscription", schedule_change_at=cycle_end). Stripe: a one-use
   Stripe coupon (percent, months) made for that reservation only.
+- Free-month codes (`free_months` 1-MAX_FREE_MONTHS, only for the plans picked, new customers only): the customer
+  gives a card / UPI mandate now and pays nothing; the subscription is on the FULL price and its first charge is
+  after the free months (Razorpay start_at, Stripe trial_period_days). The plan switches on (billing status
+  "trialing") when the mandate is authorised for that exact subscription; nothing is ever charged at a discount.
 """
 import hashlib
 import hmac
@@ -26,6 +30,8 @@ from . import db
 from .config import env
 
 MAX_PERCENT = 50
+MAX_FREE_MONTHS = 3
+FREE_DAYS_PER_MONTH = 30
 MAX_USES = 1000
 MAX_DAYS = 365
 HOLD_HOURS = 2
@@ -41,6 +47,7 @@ CREATE TABLE IF NOT EXISTS saas_coupons (
     label TEXT,
     percent INTEGER NOT NULL,
     months INTEGER NOT NULL DEFAULT 0,          -- 0 = for as long as the subscription runs
+    free_months INTEGER NOT NULL DEFAULT 0,     -- >0 = free months with a card mandate, then full price
     max_uses INTEGER NOT NULL,
     new_only INTEGER NOT NULL DEFAULT 1,
     plans TEXT NOT NULL DEFAULT '[]',           -- [] = every paid plan
@@ -58,6 +65,7 @@ CREATE TABLE IF NOT EXISTS saas_coupon_redemptions (
     full_minor INTEGER NOT NULL,
     amount_minor INTEGER NOT NULL,
     months INTEGER NOT NULL DEFAULT 0,
+    free_months INTEGER NOT NULL DEFAULT 0,
     charges INTEGER NOT NULL DEFAULT 0,
     subscription_id TEXT,
     switched INTEGER NOT NULL DEFAULT 0,        -- moved to the full price after its months
@@ -88,6 +96,11 @@ def _iso(dt):
 
 def ensure(conn):
     conn.executescript(SCHEMA)
+    for table in ("saas_coupons", "saas_coupon_redemptions"):       # tables made before free-month codes
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if "free_months" not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN free_months INTEGER NOT NULL DEFAULT 0")
+            conn.commit()
 
 
 def normalize(code):
@@ -115,14 +128,24 @@ def _ip_hash(ip):
 
 
 # ------------------------------------------------------------------ admin
-def create(conn, percent, months, max_uses, days, label="", new_only=True, plan_ids=None, valid_plans=None, now=None):
+def create(conn, percent, months, max_uses, days, label="", new_only=True, plan_ids=None, valid_plans=None, now=None,
+           free_months=0):
     """Make a coupon. Returns (row as dict, the full code - shown once, never stored)."""
     ensure(conn)
     try:
+        free_months = int(free_months or 0)
+        if free_months:
+            percent, months = 100, free_months
         percent, months, max_uses, days = int(percent), int(months), int(max_uses), int(days)
     except (TypeError, ValueError):
         raise CouponError("Use whole numbers.")
-    if not 1 <= percent <= MAX_PERCENT:
+    if free_months:
+        if not 1 <= free_months <= MAX_FREE_MONTHS:
+            raise CouponError(f"Free months must be 1-{MAX_FREE_MONTHS}.")
+        if not [p for p in (plan_ids or []) if str(p)]:
+            raise CouponError("Pick the plan the free months are for.")
+        new_only = True                       # free months are for new customers only
+    elif not 1 <= percent <= MAX_PERCENT:
         raise CouponError(f"Discount must be 1-{MAX_PERCENT}%.")
     if not 0 <= months <= 12:
         raise CouponError("Months must be 0 (whole subscription) to 12.")
@@ -137,12 +160,13 @@ def create(conn, percent, months, max_uses, days, label="", new_only=True, plan_
     for _ in range(5):
         code = _new_code()
         try:
-            cur = conn.execute("INSERT INTO saas_coupons (code_hash, hint, label, percent, months, max_uses, new_only, plans, "
-                               "expires_at, active, created_at) VALUES (?,?,?,?,?,?,?,?,?,1,?)",
-                               (code_hash(code), normalize(code)[-4:], str(label or "").strip()[:60], percent, months, max_uses,
-                                1 if new_only else 0, json.dumps(plan_ids), _iso(now + timedelta(days=days)), _iso(now)))
+            cur = conn.execute("INSERT INTO saas_coupons (code_hash, hint, label, percent, months, free_months, max_uses, new_only, "
+                               "plans, expires_at, active, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,1,?)",
+                               (code_hash(code), normalize(code)[-4:], str(label or "").strip()[:60], percent, months, free_months,
+                                max_uses, 1 if new_only else 0, json.dumps(plan_ids), _iso(now + timedelta(days=days)), _iso(now)))
             conn.commit()
-            db.log_event(conn, None, "coupon_created", f"#{cur.lastrowid} {percent}% x{max_uses}")
+            db.log_event(conn, None, "coupon_created", f"#{cur.lastrowid} " + (f"{free_months} free mo" if free_months else
+                                                                                f"{percent}%") + f" x{max_uses}")
             return get(conn, cur.lastrowid), code
         except Exception as exc:              # a clash with an existing code (astronomically rare): make another
             if "UNIQUE" not in str(exc):
@@ -166,6 +190,7 @@ def _out(conn, r):
     confirmed = conn.execute("SELECT COUNT(*) FROM saas_coupon_redemptions WHERE coupon_id=? AND status='confirmed'",
                              (r["id"],)).fetchone()[0]
     return {"id": r["id"], "label": r["label"], "hint": r["hint"], "percent": r["percent"], "months": r["months"],
+            "free_months": r["free_months"],
             "max_uses": r["max_uses"], "used": confirmed, "new_only": bool(r["new_only"]), "plans": json.loads(r["plans"] or "[]"),
             "expires_at": r["expires_at"], "active": bool(r["active"]), "created_at": r["created_at"],
             "expired": r["expires_at"] <= _iso(_now())}
@@ -240,8 +265,8 @@ def check(conn, account_id, code, plan_id, full_minor, ip=None, now=None):
         _miss(conn, account_id, ip, now)
         conn.commit()
         raise CouponError(GENERIC)
-    return {"percent": c["percent"], "months": c["months"], "amount_minor": discounted(full_minor, c["percent"]),
-            "coupon_id": c["id"]}
+    return {"percent": c["percent"], "months": c["months"], "free_months": c["free_months"],
+            "amount_minor": 0 if c["free_months"] else discounted(full_minor, c["percent"]), "coupon_id": c["id"]}
 
 
 def reserve(conn, account_id, code, plan_id, currency, full_minor, ip=None, now=None):
@@ -261,11 +286,12 @@ def reserve(conn, account_id, code, plan_id, currency, full_minor, ip=None, now=
             _miss(conn, account_id, ip, now)
             conn.commit()
             raise CouponError(GENERIC)
-        amount = discounted(full_minor, c["percent"])
+        amount = 0 if c["free_months"] else discounted(full_minor, c["percent"])
         conn.execute("DELETE FROM saas_coupon_redemptions WHERE account_id=? AND status!='confirmed'", (account_id,))
         cur = conn.execute("INSERT INTO saas_coupon_redemptions (coupon_id, account_id, status, plan_id, currency, full_minor, "
-                           "amount_minor, months, created_at) VALUES (?,?, 'pending', ?,?,?,?,?,?)",
-                           (c["id"], account_id, plan_id, currency, int(full_minor), amount, c["months"], _iso(now)))
+                           "amount_minor, months, free_months, created_at) VALUES (?,?, 'pending', ?,?,?,?,?,?,?)",
+                           (c["id"], account_id, plan_id, currency, int(full_minor), amount, c["months"], c["free_months"],
+                            _iso(now)))
         conn.commit()
     except CouponError:
         if conn.in_transaction:
@@ -303,9 +329,32 @@ def expected_amounts(conn, rid, account_id, full_minor, currency):
     c = conn.execute("SELECT active FROM saas_coupons WHERE id=?", (r["coupon_id"],)).fetchone()
     if r["status"] == "pending" and not (c and c["active"]):
         return out
+    if r["free_months"]:
+        # free months: only the Stripe checkout itself may be 0 (trial, card saved); every real charge is full price
+        if r["status"] == "pending":
+            out.add(0)
+        return out
     if r["months"] == 0 or r["charges"] < r["months"]:
         out.add(int(r["amount_minor"]))
     return out
+
+
+def free_ready(conn, rid, account_id, subscription_id):
+    """The free-month redemption this account reserved for exactly this subscription, still usable; else None."""
+    r = redemption(conn, rid) if rid else None
+    if not r or not r["free_months"] or r["account_id"] != int(account_id) or r["status"] == "released" \
+            or not subscription_id or r["subscription_id"] != subscription_id:
+        return None
+    if r["status"] == "pending":
+        c = conn.execute("SELECT active, max_uses FROM saas_coupons WHERE id=?", (r["coupon_id"],)).fetchone()
+        if not (c and c["active"]):
+            return None
+        if r["created_at"] < _iso(_now() - timedelta(hours=HOLD_HOURS)):     # hold ran out: a use must still be free
+            done = conn.execute("SELECT COUNT(*) FROM saas_coupon_redemptions WHERE coupon_id=? AND status='confirmed'",
+                                (r["coupon_id"],)).fetchone()[0]
+            if done >= c["max_uses"]:
+                return None
+    return r
 
 
 def confirm(conn, rid, now=None):

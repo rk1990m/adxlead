@@ -344,7 +344,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   10 wrong tries/hour per account (20 per IP), 1-50%, months 0-12, expiry <= 365 days, use limit, new-only, plans; one coupon per
   account ever; uses reserved under BEGIN IMMEDIATE (2-hour hold); webhooks accept only full price or the reserved discount
   (`coupons.expected_amounts`); Razorpay starts on a discounted plan and is PATCHed to the full plan at cycle end after its months;
-  Stripe gets a one-use coupon. Tests `tests/test_coupons.py`.
+  Stripe gets a one-use coupon. Free-month codes (`free_months` 1-3, plan list required, new customers only): card / UPI mandate
+  now, the subscription is on the FULL price with the first charge after the free months (Razorpay `start_at`, Stripe
+  `trial_period_days`); the plan starts as billing status `trialing` on `subscription.authenticated` / a `no_payment_required`
+  checkout only for the exact subscription reserved (`coupons.free_ready`); a 0 charge is never accepted later. Tests `tests/test_coupons.py`.
   accounts.billing_* columns. Failed payment: GRACE_DAYS (7) then `plans.rules` -> expired (nothing new found or sent);
   cancel = end of paid period. Routes `/billing`, `/billing/checkout`, `/billing/cancel {confirm}`, admin
   `/admin/accounts/<id>/plan`. Page `/billing` (customers only). Tests: `tests/test_billing.py`.

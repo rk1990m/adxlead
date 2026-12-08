@@ -98,7 +98,7 @@ def close(pc, account_id, closed_by, billing_cancel=None):
     if not acct or acct["status"] == "closed":
         raise ValueError("No such account.")
     cancelled = False
-    if acct["billing_subscription"] and acct["billing_status"] in ("active", "past_due", "payment_failed", "renewed"):
+    if acct["billing_subscription"] and acct["billing_status"] in ("active", "trialing", "past_due", "payment_failed", "renewed"):
         try:
             from . import billing
             (billing_cancel or billing.cancel)(pc, account_id)

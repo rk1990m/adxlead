@@ -15,7 +15,7 @@ type Billing = { owner?: boolean; plan: { id: string; name: string }; status: st
   currency: string | null; has_subscription: boolean; expired: boolean; grace_days: number; configured: { stripe: boolean; razorpay: boolean }; plans: Plan[];
   bulk_packs: Pack[]; bulk_per_month: number | null; bulk: Bulk; account: Profile };
 
-const STATUS: Record<string, string> = { active: "Paid and active", past_due: "Payment failed", cancelling: "Ends at the end of this period", cancelled: "Cancelled" };
+const STATUS: Record<string, string> = { active: "Paid and active", trialing: "Free month, card added", past_due: "Payment failed", cancelling: "Ends at the end of this period", cancelled: "Cancelled" };
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "");
 
 /** A customer's plan: current status and choosing or cancelling a plan. Prices come from the server. */
@@ -38,10 +38,10 @@ export default function BillingPage() {
     onError: (e: Error) => toast.error(e),
   });
   const [code, setCode] = useState("");
-  const [deal, setDeal] = useState<{ plan: string; currency: string; percent: number; months: number; price: number; full: number } | null>(null);
+  const [deal, setDeal] = useState<{ plan: string; currency: string; percent: number; months: number; free_months: number; price: number; full: number } | null>(null);
   const [codeError, setCodeError] = useState("");
   const tryCode = useMutation({
-    mutationFn: (plan: string) => api.post<{ percent: number; months: number; price: number; full: number; currency: string }>("/billing/coupon", { code, plan, currency }),
+    mutationFn: (plan: string) => api.post<{ percent: number; months: number; free_months: number; price: number; full: number; currency: string }>("/billing/coupon", { code, plan, currency }),
     onSuccess: (r, plan) => { setCodeError(""); setDeal({ plan, ...r }); },
     onError: (e: Error) => { setDeal(null); setCodeError(e.message); },
   });
@@ -87,9 +87,9 @@ export default function BillingPage() {
           <div><dt className="text-muted">{b.status === "cancelling" || b.status === "cancelled" ? "Ends" : "Next payment"}</dt><dd className="mt-0.5">{date(b.period_end) || "None"}</dd></div>
         </dl>
         {b.status === "past_due" && <p className="mt-4 text-[13.5px] text-danger">Your last payment didn&apos;t go through. Update your card or pay again within {b.grace_days} days of the due date, or finding and sending stop. Replies keep arriving.</p>}
-        {b.has_subscription && b.status === "active" && (
+        {b.has_subscription && (b.status === "active" || b.status === "trialing") && (
           <button type="button" className="mt-4 text-[13px] font-medium text-danger hover:underline" disabled={cancel.isPending}
-            onClick={async () => { if (await confirm({ title: "Cancel your plan?", body: "It stays active until the end of the period you paid for. Nothing is refunded for the current period (see the refund policy).", confirm: "Cancel plan", danger: true })) cancel.mutate(); }}>
+            onClick={async () => { if (await confirm({ title: "Cancel your plan?", body: b.status === "trialing" ? "It stays active until the free months end, and no payment is taken." : "It stays active until the end of the period you paid for. Nothing is refunded for the current period (see the refund policy).", confirm: "Cancel plan", danger: true })) cancel.mutate(); }}>
             Cancel plan
           </button>
         )}
@@ -139,15 +139,19 @@ export default function BillingPage() {
             <div className="flex items-baseline justify-between"><h3 className="text-[15px] font-semibold">{p.name}</h3><span className="num text-[18px] font-semibold">{price(p)}<span className="text-[12px] font-normal text-muted"> / month</span></span></div>
             <p className="mt-1 text-[13px] text-muted">{p.for}</p>
             {deal && deal.plan === p.id && deal.currency === currency && (
+              deal.free_months ? (
+                <p className="mt-2 text-[13px] text-pine">{deal.free_months} month{deal.free_months === 1 ? "" : "s"} free, then {price(p)} a month.
+                  <span className="block text-muted">You add a card or UPI now and pay nothing today. The first payment is taken automatically after the free {deal.free_months === 1 ? "month" : "months"} unless you cancel before then.</span></p>
+              ) : (
               <p className="mt-2 text-[13px] text-pine">{deal.percent}% off: {currency === "INR" ? `₹${deal.price.toLocaleString("en-IN")}` : `$${deal.price.toLocaleString("en-US")}`} a month
-                {deal.months ? ` for ${deal.months} month${deal.months === 1 ? "" : "s"}, then ${price(p)}` : ""}</p>)}
+                {deal.months ? ` for ${deal.months} month${deal.months === 1 ? "" : "s"}, then ${price(p)}` : ""}</p>))}
             <ul className="mt-3 space-y-1 text-[13px]">{p.features.map((f) => <li key={f}>{f}</li>)}</ul>
             {code.trim() && !(deal && deal.plan === p.id && deal.currency === currency) && (
               <button type="button" className="mt-3 text-[13px] font-medium text-pine hover:underline" disabled={tryCode.isPending || pending}
                 onClick={() => tryCode.mutate(p.id)}>Check the code for {p.name}</button>)}
             <Button className="mt-4 w-full" variant={p.featured ? "primary" : "secondary"} loading={pay.isPending && pay.variables === p.id}
-              disabled={pending || !ready || (b.plan.id === p.id && b.status === "active")} onClick={() => pay.mutate(p.id)}>
-              {b.plan.id === p.id && b.status === "active" ? "Your plan" : `Choose ${p.name}`}
+              disabled={pending || !ready || (b.plan.id === p.id && (b.status === "active" || b.status === "trialing"))} onClick={() => pay.mutate(p.id)}>
+              {b.plan.id === p.id && (b.status === "active" || b.status === "trialing") ? "Your plan" : `Choose ${p.name}`}
             </Button>
           </Panel>
         ))}
