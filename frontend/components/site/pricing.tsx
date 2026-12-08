@@ -40,7 +40,7 @@ const fmtN = (v?: number | null) => (v ?? 0).toLocaleString("en-US");
 function summary(p: PublicPlan): string[] {
   const l = p.limits;
   return [
-    `${fmtN(l.contacted_per_month)} qualified outbound leads emailed a month`,
+    `${fmtN(l.contacted_per_month)} qualified leads emailed a month, plus up to 3 free follow-ups each (${fmtN((l.contacted_per_month ?? 0) * 4)} emails)`,
     `${fmtN(l.inbound_per_month)} genuine inbound leads a month (spam and duplicates not counted)`,
     `${fmtN(l.mailboxes)} sending mailbox${l.mailboxes === 1 ? "" : "es"} that take turns, ${fmtN(l.campaigns)} campaign${l.campaigns === 1 ? "" : "s"}`,
     "Proposals with Stripe or Razorpay payment links",
@@ -110,6 +110,8 @@ export function PlanCompare() {
   const yes = (from: string) => ps.map((_, i) => (i >= idx(from) && idx(from) >= 0 ? "Yes" : ""));
   const rows: [string, string[]][] = [
     ["Qualified leads emailed a month", ps.map((p) => n(p.limits.contacted_per_month))],
+    ["Follow-ups (up to 3 per lead, free)", ps.map((p) => p.limits.contacted_per_month == null ? "No limit" : `${((p.limits.contacted_per_month ?? 0) * 3).toLocaleString("en-US")}`)],
+    ["Total cold emails a month", ps.map((p) => p.limits.contacted_per_month == null ? "No limit" : `up to ${((p.limits.contacted_per_month ?? 0) * 4).toLocaleString("en-US")}`)],
     ["Genuine inbound leads a month", ps.map((p) => n(p.limits.inbound_per_month))],
     ["Campaigns", ps.map((p) => n(p.limits.campaigns))],
     ["Businesses", ps.map((p) => n(p.limits.business_profiles))],
