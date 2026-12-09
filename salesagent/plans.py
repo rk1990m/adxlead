@@ -115,7 +115,9 @@ def usage(conn, account_id=None):
     contacted = conn.execute(f"SELECT COUNT(DISTINCT m.lead_id) FROM messages m JOIN leads l ON l.id=m.lead_id "
                              f"WHERE l.campaign_id IN ({q}) AND m.kind='first' AND m.status IN ('approved','sent') "
                              f"AND m.created_at>=?", (*camps, _month_start())).fetchone()[0]
-    profiles = conn.execute("SELECT COUNT(*) FROM business_profiles WHERE account_id=?", (account_id,)).fetchone()[0]
+    # businesses in use: profiles a campaign points to (copies an older bug left behind, used by none, don't count)
+    profiles = conn.execute("SELECT COUNT(*) FROM business_profiles p WHERE p.account_id=? AND EXISTS "
+                            "(SELECT 1 FROM campaigns c WHERE c.profile_id=p.id)", (account_id,)).fetchone()[0]
     inbound = conn.execute(f"SELECT COUNT(*) FROM inbound_log WHERE result='new' AND campaign_id IN ({q}) AND created_at>=?",
                            (*camps, _month_start())).fetchone()[0]
     return {"campaigns": len(camps), "mailboxes": conn.execute("SELECT COUNT(*) FROM mailboxes").fetchone()[0],

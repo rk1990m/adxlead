@@ -1935,7 +1935,8 @@ def campaign_get(cid):
     return jsonify(campaign=_campaign_out(camp, True))
 
 
-def _profile(c, pid=None, account_id=1):
+def _profile(c, pid=None, account_id=None):
+    account_id = account_id or db.account_id_of(c)     # a customer's own profiles (was always account 1)
     row = c.execute("SELECT * FROM business_profiles WHERE id=? AND account_id=?", (pid, account_id)).fetchone() if pid else None
     row = row or c.execute("SELECT * FROM business_profiles WHERE account_id=? ORDER BY id LIMIT 1", (account_id,)).fetchone()
     if not row:
@@ -1943,8 +1944,9 @@ def _profile(c, pid=None, account_id=1):
     return {"id": row["id"], "name": row["name"], "website": row["website"] or "", **playbook.clean_profile(json.loads(row["data"] or "{}"))}
 
 
-def _save_profile(c, data, pid=None, name="", account_id=1):
+def _save_profile(c, data, pid=None, name="", account_id=None):
     """One business profile per business; every campaign of it reuses the answers."""
+    account_id = account_id or db.account_id_of(c)
     data = data or {}
     clean = playbook.clean_profile(data)
     website = str(data.get("website") or "").strip()[:300]

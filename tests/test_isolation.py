@@ -569,3 +569,32 @@ def test_sales_plans_stay_in_their_account(client, world, monkeypatch):  # noqa:
     else:   # same id in both databases: the customer only ever sees its own plan
         assert client.get(f"/api/v1/campaigns/{oid}/sales-plan").get_json()["plan"]["offer"] == "Fresh apples"
     assert "Owner secret" not in client.post(f"/api/v1/campaigns/{tcid}/sales-plan/draft", json={}, headers=h).get_data(as_text=True)
+
+
+def test_customer_business_profile_is_its_own_and_not_copied_on_every_save(client, world):  # noqa: F811
+    """A customer's campaigns reuse the customer's own business profile (the lookup used account 1, so every save
+    made a new profile and the limit was checked against the owner's unlimited plan)."""
+    h = sign_in_as(client, 2)
+    tc = world["tc"]
+    pc = webapp.platform_conn()
+    pc.execute("UPDATE accounts SET plan='growth' WHERE id=2")       # room for 3 campaigns
+    pc.commit()
+    body = {"name": "Dental leads", "pricing": "none", "mode": "manual", "settings": {"offer": {"one_liner": "Websites"}},
+            "profile": {"what_you_sell": "Websites", "regions": "UK"}}
+    r = client.post("/api/v1/campaigns", json=body, headers=h)
+    assert r.status_code == 201, r.get_json()
+    camp = r.get_json()["campaign"]
+    for _ in range(3):
+        r = client.patch(f"/api/v1/campaigns/{camp['id']}", json={**body, "profile": {"deal_size": "$500"}}, headers=h)
+        assert r.status_code == 200, r.get_json()
+    camp2 = client.post("/api/v1/campaigns", json={**body, "name": "Dental leads US"}, headers=h)
+    assert camp2.status_code == 201, camp2.get_json()
+    ids = {row[0] for row in tc.execute("SELECT DISTINCT profile_id FROM campaigns WHERE profile_id IS NOT NULL")}
+    assert len(ids) == 1
+    assert tc.execute("SELECT COUNT(*) FROM business_profiles").fetchone()[0] == 1
+    prof = client.get(f"/api/v1/campaigns/{camp['id']}").get_json()["campaign"]["profile"]
+    assert prof["regions"] == "UK" and prof["deal_size"] == "$500"
+    from salesagent import plans
+    assert plans.usage(tc, 2)["business_profiles"] == 1
+    owner = webapp.platform_conn()
+    assert owner.execute("SELECT COUNT(*) FROM business_profiles WHERE account_id=2").fetchone()[0] == 0
