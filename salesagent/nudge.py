@@ -6,7 +6,7 @@ Without AI (or on the trial) the fixed fallback text is used.
 """
 import logging
 
-from . import campaigns, closer, db, guard, llm, notify, pricing, quality
+from . import campaigns, closer, db, guard, llm, notify, optout, pricing, quality
 from .writer import SYSTEM, short_signature
 
 log = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ def write(conn, lead, cfg, goal, fallback, link="", context=""):
     if not llm.available() or cfg.get("_no_ai_replies"):
         return fallback, []
     thread = closer.thread_text(conn, lead["id"])
-    first = (lead["contact_name"] or "").split()
+    first = [w for w in [optout.plain_first(lead["contact_name"])] if w]
     prompt = f"""Write a short follow-up email from {offer.get('sender_name')} at {offer.get('company')}.
 About {offer.get('company')}: {offer.get('one_liner')}
 Facts you may use (nothing else): {_facts(cfg) or '(none)'}

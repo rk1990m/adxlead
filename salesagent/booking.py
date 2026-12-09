@@ -29,7 +29,7 @@ import secrets
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import db, mailboxes, notify
+from . import db, mailboxes, notify, optout
 from .config import env
 from .schedule import iso, parse
 
@@ -510,7 +510,7 @@ def after_calls(conn, cfg, now=None):
 
 
 def _hi(lead):
-    first = (lead["contact_name"] or "").split()
+    first = [w for w in [optout.plain_first(lead["contact_name"])] if w]
     return f"Hi {first[0]}," if first else "Hi,"
 
 

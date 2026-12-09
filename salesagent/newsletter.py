@@ -389,7 +389,7 @@ def create(conn, cfg, subject, body, groups, from_name="", from_local="news", re
     if reply_to and not re.match(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$", reply_to):
         raise NewsError("The reply-to address doesn't look right.")
     subject, body = _clean_text(subject, 200), _clean_text(body, 20000)
-    if "\n" in subject:
+    if "\n" in subject or "\r" in subject:
         raise NewsError("The subject must be one line.")
     groups = [g for g in groups if g in AUDIENCES]
     repeat_days = int(repeat_days or 0)
@@ -493,7 +493,7 @@ def build(cfg, c, person, to):
     msg = EmailMessage()
     msg["From"] = formataddr((_one_line(c["from_name"]), from_addr)) if c["from_name"] else from_addr   # no CR/LF
     msg["To"] = to
-    msg["Subject"] = c["subject"]
+    msg["Subject"] = _one_line(c["subject"])          # a lone CR would make EmailMessage refuse every send
     msg["Message-ID"] = make_msgid(domain=c["domain"])
     if c["reply_to"]:
         msg["Reply-To"] = c["reply_to"]
@@ -550,7 +550,7 @@ def send_test(conn, cfg, campaign_id, to, client=None):
     msg = EmailMessage()
     msg["From"] = formataddr((_one_line(c["from_name"]), from_addr)) if c["from_name"] else from_addr   # no CR/LF
     msg["To"] = to
-    msg["Subject"] = "[Test] " + c["subject"]
+    msg["Subject"] = "[Test] " + _one_line(c["subject"])
     text = c["body"].replace("{first_name}", "there").replace("{company}", "") + _footer(cfg, "(the unsubscribe link goes here)")
     msg.set_content(text)
     from .mailer import brand_link

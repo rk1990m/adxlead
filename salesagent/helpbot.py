@@ -12,7 +12,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from . import config, db, llm, plans, support
-from .guard import BARE_RE, EMAIL_RE, URL_RE, fence
+from .guard import BARE_RE, EMAIL_RE, URL_RE, _host, fence
 
 log = logging.getLogger(__name__)
 
@@ -293,7 +293,9 @@ def unsafe(answer):
     """Why an AI answer must not be shown: a link or email address (screen text could have planted it)."""
     rest = EMAIL_RE.sub(" ", URL_RE.sub(" ", answer))
     for u in URL_RE.findall(answer) + BARE_RE.findall(rest):
-        host = re.sub(r"^https?://", "", u.lower()).split("/")[0].split(":")[0].removeprefix("www.")
+        # read the host the browser's way: "https://evil.example#.adxlead.com", "?.adxlead.com" or "\\@adxlead.com"
+        # all go to evil.example (a split on "/" alone said adxlead.com)
+        host = _host(u)
         if not any(host == h or host.endswith("." + h) for h in ALLOWED_HOSTS):
             return f"link to {host[:60]}"
     if EMAIL_RE.search(answer):

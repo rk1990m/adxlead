@@ -71,7 +71,8 @@ def signed_in():
     if not session.get("user"):
         return False
     if session.get("uid"):
-        return accounts.session_valid(_app().platform_conn(), session["uid"], session.get("account_id") or 0, session.get("tv"))
+        return accounts.session_valid(_app().platform_conn(), session["uid"], session.get("account_id") or 0, session.get("tv"),
+                                      session.get("us"))
     return int(session.get("account_id") or 1) == 1 and session.get("pv") == _app()._password_version()
 
 
@@ -85,7 +86,13 @@ def _account_status():
 def _customer_paused():
     """A refusal (response) when the owner paused every customer account ("Pause all customer accounts"), else None.
     Cron already skips them (db.accounts_to_run); the run buttons must not start the same work by hand."""
-    if int(session.get("account_id") or 1) == 1 or not abuse.platform_paused(_app().platform_conn()):
+    if int(session.get("account_id") or 1) == 1:
+        return None
+    if _account_status() != "active":
+        # pending (waiting for approval) or suspended: cron never runs them (db.accounts_to_run), and the buttons
+        # must not start the same searching or sending by hand before the owner approves the account
+        return jsonify(error="not_active", message="Nothing is searched or sent until your account is approved."), 403
+    if not abuse.platform_paused(_app().platform_conn()):
         return None
     return jsonify(error="paused", message="Searching and sending are paused for a short while. Replies still come in."), 403
 
@@ -148,8 +155,16 @@ def account_owner_required(fn):
             return jsonify(error="not_authenticated"), 401
         if user_role() != "owner":
             return jsonify(error="forbidden", message="Only the account owner can do this. Ask them to do it for you."), 403
+        if _account_status() == "suspended" and request.endpoint not in SUSPENDED_OWNER_OPEN:
+            return jsonify(error="account_suspended", message="This account is paused while we review it. "
+                           "Write to us if you have questions."), 403
         return fn(*a, **kw)
     return wrapper
+
+
+# a suspended account's owner may still pay, cancel, take their data out or close the account - nothing else
+SUSPENDED_OWNER_OPEN = {"api.billing_bulk_pack", "api.billing_checkout", "api.billing_coupon", "api.billing_cancel",
+                        "api.account_export", "api.account_close"}
 
 
 def rows(cur):
@@ -279,7 +294,7 @@ def api_login():
         session.clear()
         session.permanent = True
         session.update(user=user["email"], uid=user["id"], account_id=user["account_id"], tv=user["token_version"],
-                       csrf=secrets.token_hex(16))
+                       us=accounts.session_stamp(user), csrf=secrets.token_hex(16))
         return jsonify(ok=True, csrf=session["csrf"], first_login=False)
     user_ok = hmac.compare_digest(name.encode(), env("DASHBOARD_USER", "admin").encode())
     pw_ok = ss.check_password(pc, str(data.get("password", "")))
@@ -308,9 +323,10 @@ def api_login():
 
 # ------------------------------------------------------------------ customer sign-up, verify, reset
 def _app_url(path):
-    """Links in sign-up emails always use our configured address, never the request's Host header."""
-    base = (env("APP_URL") or env("DASHBOARD_URL") or "https://adxlead.com").rstrip("/")
-    return f"{base}{path}"
+    """Links in sign-up emails always use our configured address, never the request's Host header. Read from the
+    process environment only: DASHBOARD_URL is also a customer account setting, and a signed-in customer asking for
+    another person's password reset must never put their own host in that person's reset link."""
+    return accounts.platform_app_url(path)
 
 
 def _client_ip():
@@ -2182,6 +2198,9 @@ def campaign_start_sending(cid):
     """The campaign's Start sending button: start the campaign, write the first email for every ready lead, and
     approve every cold email waiting for approval. They then go out paced, one per mailbox every few minutes."""
     data = body()
+    stop = _customer_paused()
+    if stop:
+        return stop
     if data.get("confirm") is not True:
         return jsonify(error="confirm", message="Confirm to approve the emails and start sending."), 400
     c = conn()
@@ -3745,6 +3764,9 @@ def settings_keys():
 @api_login_required
 def settings_business():
     data, errors = body(), []
+    if "deals.max_extra_discount" in data and user_role() != "owner":
+        # the most a proposal may be discounted is the account owner's limit, not a team member's
+        return jsonify(error="forbidden", message="Only the account owner can change the maximum discount."), 403
     for path, label, _h, kind in _visible_config_fields():
         if path not in data:
             continue
@@ -3754,6 +3776,8 @@ def settings_business():
                 v = bool(v)
             elif kind == "int":
                 v = int(float(v))
+                if path == "deals.max_extra_discount" and not 0 <= v <= 100:
+                    return jsonify(ok=False, message="Max extra discount must be 0-100%."), 400
             elif kind in ("csv", "lines"):
                 v = [str(x).strip() for x in (v if isinstance(v, list) else str(v).replace(",", "\n").splitlines()) if str(x).strip()]
             else:
@@ -3772,7 +3796,10 @@ def settings_password():
     data = body()
     if session.get("uid"):
         try:
-            session["tv"] = accounts.change_password(_app().platform_conn(), session["uid"], data.get("current", ""), str(data.get("new", "")))
+            pc = _app().platform_conn()
+            session["tv"] = accounts.change_password(pc, session["uid"], data.get("current", ""), str(data.get("new", "")))
+            row = pc.execute("SELECT created_at, password_hash FROM users WHERE id=?", (session["uid"],)).fetchone()
+            session["us"] = accounts.session_stamp(row)       # this browser stays signed in, every other one ends
         except accounts.AuthFailed as exc:
             return jsonify(error=exc.reason, message=exc.message), 400
         return jsonify(ok=True)

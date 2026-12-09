@@ -1,19 +1,20 @@
 # Install with:  sudo -u salesagent crontab /opt/cloudesk-sales-agent/deploy/crontab.txt
+# umask 077: databases, backups and logs the runs create are readable only by the salesagent user.
 CRON_TZ=Asia/Kolkata
 APP=/opt/cloudesk-sales-agent
 
 # Every morning 07:13 IST - Hunter + Auditor + Qualifier
-13 7 * * *  cd $APP && venv/bin/python -m salesagent find >> data/cron.log 2>&1
+13 7 * * *  cd $APP && umask 077 && venv/bin/python -m salesagent find >> data/cron.log 2>&1
 
 # Every 15 minutes - Closer (inbox), Deal agent (payments), Sequencer, Sender.
 # Emails only go out in each prospect's 9:00-11:30 local window, weekdays, within the daily cap.
-*/15 * * * *  cd $APP && venv/bin/python -m salesagent work >> data/cron.log 2>&1
+*/15 * * * *  cd $APP && umask 077 && venv/bin/python -m salesagent work >> data/cron.log 2>&1
 
 # Every 3 minutes - Sender only: one cold email per mailbox (campaign gap, default 3 min) and any queued replies.
-*/3 * * * *  cd $APP && venv/bin/python -m salesagent send >> data/cron.log 2>&1
+*/3 * * * *  cd $APP && umask 077 && venv/bin/python -m salesagent send >> data/cron.log 2>&1
 
 # Daily report to OWNER_EMAIL at 21:07 IST
-7 21 * * *  cd $APP && venv/bin/python -m salesagent report >> data/cron.log 2>&1
+7 21 * * *  cd $APP && umask 077 && venv/bin/python -m salesagent report >> data/cron.log 2>&1
 
 # Nightly database backup to data/backups (keeps 14), then encrypted copies to BACKUP_LOCAL_DIR and/or the S3 bucket (30 days).
-45 3 * * *  cd $APP && venv/bin/python -m salesagent backup --tag daily --keep 14 >> data/cron.log 2>&1
+45 3 * * *  cd $APP && umask 077 && venv/bin/python -m salesagent backup --tag daily --keep 14 >> data/cron.log 2>&1

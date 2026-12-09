@@ -11,6 +11,7 @@ Rules (owner):
 - Partner code: 10% off a new client's first payment.
 - Never compare with US prices as a percentage.
 """
+import math
 
 ROLE_NAMES = {
     "ui-ux-frontend-developer": "UI/UX & Frontend Developer",
@@ -82,6 +83,17 @@ def team_discount_percent(seats):
     return 0
 
 
+def capped_extra(percent, cap):
+    """The extra sales discount actually given: within the owner's cap, never NaN, never below 0 or above 100%."""
+    try:
+        percent, cap = float(percent or 0), float(cap or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not (math.isfinite(percent) and math.isfinite(cap)):
+        return 0.0
+    return max(0.0, min(percent, cap, 100.0))
+
+
 def _money(x):
     return round(x + 1e-9, 2)
 
@@ -135,7 +147,7 @@ def quote(roles, package="growth", billing="monthly", new_client=True, partner_c
         discounts.append({"label": "Partner code", "percent": PARTNER_PERCENT, "amount": _money(amt),
                           "applies": "first payment"})
         first_payment -= amt
-    extra = max(0, min(float(extra_discount_percent or 0), float(max_extra_discount or 0)))
+    extra = capped_extra(extra_discount_percent, max_extra_discount)
     if extra:
         amt = first_payment * extra / 100
         discounts.append({"label": "Special discount", "percent": extra, "amount": _money(amt),
@@ -214,7 +226,7 @@ def list_quote(price_list, chosen, currency="USD", extra_discount_percent=0, max
         if not it:
             raise ValueError("That item is not in this campaign's price list.")
         qty = float(c.get("qty") or 1)
-        if qty <= 0 or qty > 10000:
+        if not math.isfinite(qty) or qty <= 0 or qty > 10000:
             raise ValueError("Quantity must be between 1 and 10,000.")
         lines.append({"id": it["id"], "name": it["name"], "description": it.get("description", ""), "billing": it["billing"],
                       "billing_label": BILLING[it["billing"]], "qty": qty, "unit_price": it["price"], "total": _money(it["price"] * qty)})
@@ -222,7 +234,7 @@ def list_quote(price_list, chosen, currency="USD", extra_discount_percent=0, max
         raise ValueError("Pick at least one item.")
     subtotal = _money(sum(l["total"] for l in lines))
     discounts, first = [], subtotal
-    extra = min(max(float(extra_discount_percent or 0), 0), float(max_extra_discount or 0))
+    extra = capped_extra(extra_discount_percent, max_extra_discount)
     if extra:
         amt = _money(subtotal * extra / 100)
         discounts.append({"label": "Discount", "percent": extra, "amount": amt, "applies": "first payment"})

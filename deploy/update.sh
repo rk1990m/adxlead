@@ -59,7 +59,10 @@ fi
 chown -R salesagent:salesagent "$APP"
 chmod 600 "$APP/.env" 2>/dev/null || true
 chmod 700 "$APP"/data 2>/dev/null || true
-find "$APP"/data -maxdepth 4 -type f \( -name '*.db*' -o -name '.master_key' -o -name '*.txt' \) -exec chmod 600 {} + 2>/dev/null || true
+find "$APP"/data -maxdepth 4 -type f \( -name '*.db*' -o -name '.master_key' -o -name '*.txt' -o -name '*.log*' \) -exec chmod 600 {} + 2>/dev/null || true
+chmod 600 "$APP/config.yaml" 2>/dev/null || true      # private banned phrases and business settings
+# cron.log would grow forever (and could fill the disk): weekly rotation, 8 kept, readable only by the app user
+install -m 644 "$APP/deploy/logrotate-adxlead" /etc/logrotate.d/adxlead 2>/dev/null || true
 # keep the systemd unit (security settings) in step with the repo
 if ! cmp -s "$APP/deploy/salesagent-dashboard.service" /etc/systemd/system/salesagent-dashboard.service; then
   cp "$APP/deploy/salesagent-dashboard.service" /etc/systemd/system/

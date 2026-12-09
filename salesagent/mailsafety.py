@@ -33,6 +33,8 @@ DANGEROUS = {  # run code when opened on Windows/Mac/Linux, or hide something th
     "wsh", "ps1", "psm1", "hta", "lnk", "reg", "inf", "scf", "url", "iso", "img", "vhd", "vhdx", "apk", "app",
     "dmg", "pkg", "sh", "command", "elf", "bin", "run", "chm", "xll", "gadget", "appx", "msix", "one", "svg",
     "html", "htm", "xhtml", "shtml", "mht", "mhtml",
+    "vb", "ws", "wsc", "msc", "msh", "mde", "ade", "adp", "accde", "application", "appref-ms", "diagcab", "library-ms",
+    "settingcontent-ms", "xbap", "jnlp", "iqy", "slk", "sct", "ins", "isp", "pcd", "xlam", "xla", "ppa", "website",
 }
 MACRO = {"docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam", "sldm", "xlsb"}   # .xlsb can carry macros
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"     # old Office files (.doc, .xls, .ppt)
@@ -79,6 +81,22 @@ def text_of(msg):
     return ""
 
 
+HREF_RE = re.compile(r"""(?i)\bhref\s*=\s*["']?\s*([^"'\s>]+)""")
+
+
+def link_text(msg):
+    """The text plus every link target hidden in the HTML part (<a href="http://1.2.3.4/...">Your invoice</a> shows
+    only "Your invoice" in the plain text, so risky_links must also see the hrefs)."""
+    text = text_of(msg)
+    hrefs = []
+    for part in (msg.walk() if msg.is_multipart() else [msg]):
+        if part.get_content_type() == "text/html" and not _is_attachment(part):
+            payload = part.get_payload(decode=True)
+            markup = payload.decode(part.get_content_charset() or "utf-8", "replace") if payload is not None else str(part.get_payload() or "")
+            hrefs += [htmllib.unescape(h) for h in HREF_RE.findall(markup[:2_000_000])][:200]
+    return text + ("\n" + "\n".join(hrefs) if hrefs else "")
+
+
 # ---------------------------------------------------------------- attachments
 def _is_attachment(part):
     disp = str(part.get("Content-Disposition") or "").lower()
@@ -100,6 +118,8 @@ def _zip_findings(data):
                 inner = _exts(i.filename)
                 if inner and (inner[-1] in DANGEROUS or inner[-1] in MACRO):
                     return f"archive contains {i.filename.rsplit('/', 1)[-1][:60]}"
+                if inner and inner[-1] in ARCHIVE:          # only one level is looked into
+                    return "archive inside an archive (inner contents not checked)"
     except (zipfile.BadZipFile, RuntimeError, ValueError, OSError):
         return "damaged or disguised archive"
     return None

@@ -229,7 +229,8 @@ def _confirm_link(conn, code):
 def confirmation_email(cfg, domain, to, name, link_url):
     offer = cfg.get("offer") or {}
     company = " ".join(str(offer.get("company") or domain).split())     # one line: it goes into From and Subject
-    first = (name.split() or [""])[0][:40]
+    from .optout import plain_first
+    first = plain_first(name)           # anyone can type a name here: never "Hi evil.example/x," to a stranger
     body = (f"Hi{' ' + first if first else ''},\n\nPlease confirm that you want emails from {company}:\n{link_url}\n\n"
             "If you didn't sign up, ignore this email. You won't hear from us.")
     if (offer.get("postal_address") or "").strip():

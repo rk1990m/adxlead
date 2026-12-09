@@ -1,6 +1,8 @@
 import json
 import subprocess
 
+import pytest
+
 from salesagent import auditor, db
 from salesagent.sources import gmaps_scraper, jobboards, maps
 
@@ -15,6 +17,8 @@ GOSOM_LINES = [
 
 def fake_runner(lines):
     def run(cmd, **kw):
+        if cmd[:3] == ["docker", "network", "inspect"]:      # the isolated scraper network exists
+            return subprocess.CompletedProcess(cmd, 0)
         out = cmd[cmd.index("-results") + 1]
         if out.startswith("/work/"):  # docker path -> host path
             host = [a for a in cmd if a.endswith(":/work")][0].rsplit(":", 1)[0]
@@ -120,7 +124,9 @@ def test_gmaps_scraper_runs_on_its_own_network_and_keywords_stay_one_line(tmp_pa
     q, r = tmp_path / "q.txt", tmp_path / "r.jsonl"
     cmd = gmaps_scraper.build_command({"emails": True}, q, r)
     assert cmd[cmd.index("--network") + 1] == "adx-scraper"
-    assert "--network" not in gmaps_scraper.build_command({"emails": True, "_network_ready": False}, q, r)
+    with pytest.raises(RuntimeError):                       # network missing: fails closed, the Hunter falls back
+        gmaps_scraper.build_command({"emails": True, "_network_ready": False}, q, r)
+    assert "--network" not in gmaps_scraper.build_command({"emails": True, "network": ""}, q, r)   # explicit opt-out
     assert gmaps_scraper._one_line("dentist\nevil query #!#7") == "dentist evil query 7"
     gmaps_scraper._net_ok.clear()
     seen = []
@@ -130,6 +136,7 @@ def test_gmaps_scraper_runs_on_its_own_network_and_keywords_stay_one_line(tmp_pa
         if cmd[:3] == ["docker", "network", "inspect"]:
             return subprocess.CompletedProcess(cmd, 1)             # network missing on this machine
         return subprocess.CompletedProcess(cmd, 0)
-    list(gmaps_scraper.scrape([("dentist\nplumber", "Austin")], {"emails": True}, runner=runner))
-    assert "--network" not in seen[-1]                                # still runs, with a warning in the log
+    with pytest.raises(RuntimeError):
+        list(gmaps_scraper.scrape([("dentist\nplumber", "Austin")], {"emails": True}, runner=runner))
+    assert not any(c[:2] == ["docker", "run"] for c in seen)         # never started without its isolated network
     gmaps_scraper._net_ok.clear()

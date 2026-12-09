@@ -117,6 +117,28 @@ _LINK = re.compile(r"(https?:|www\.|://|@)", re.I)
 _LINKISH = re.compile(r"(https?:|www\.|://|@|\.(com|net|org|io|ru|xyz|top|info|biz|link|click)\b)", re.I)
 
 
+def _release_stale_signups(conn, email, dom):
+    """Anyone can type someone else's business address into the sign-up form. Such an account stays pending and
+    unconfirmed, and without this it would hold that email and the whole business domain forever ("domain_taken").
+    Pending accounts that were never approved and whose users never confirmed their email within VERIFY_HOURS are
+    removed when someone signs up with the same email or domain."""
+    cutoff = _iso(_now() - timedelta(hours=VERIFY_HOURS))
+    stale = conn.execute(
+        "SELECT a.id FROM accounts a WHERE a.id != 1 AND a.status='pending' AND a.approved_at IS NULL AND a.created_at < ? "
+        "AND (a.domain=? OR a.id IN (SELECT account_id FROM users WHERE email=?)) "
+        "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.account_id=a.id AND (u.email_verified_at IS NOT NULL OR u.created_at >= ?))",
+        (cutoff, dom, email, cutoff)).fetchall()
+    for row in stale:
+        uids = [r[0] for r in conn.execute("SELECT id FROM users WHERE account_id=?", (row[0],))]
+        for uid in uids:
+            conn.execute("DELETE FROM auth_tokens WHERE user_id=?", (uid,))
+        conn.execute("DELETE FROM users WHERE account_id=?", (row[0],))
+        conn.execute("DELETE FROM accounts WHERE id=?", (row[0],))
+        log.info("Released unconfirmed sign-up account %s (%s)", row[0], dom)
+    if stale:
+        conn.commit()
+
+
 def check_signup(conn, data, ip, has_mx):
     """Raise SignupBlocked if this sign-up must not go ahead. Returns the cleaned fields."""
     email = str(data.get("email") or "").strip().lower()[:254]
@@ -142,6 +164,7 @@ def check_signup(conn, data, ip, has_mx):
                                           "mailboxes like Gmail can't be used to sign up.")
     if conn.execute("SELECT 1 FROM accounts WHERE domain=? AND status='banned'", (dom,)).fetchone():
         raise SignupBlocked("banned_domain", "This business can't open an account. Write to us if you think this is a mistake.")
+    _release_stale_signups(conn, email, dom)
     if conn.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
         raise SignupBlocked("exists", "There's already an account for this email. Log in or reset your password.")
     if conn.execute("SELECT 1 FROM accounts WHERE domain=? AND id != 1", (dom,)).fetchone():
@@ -317,9 +340,19 @@ def set_status(conn, account_id, status, reason="", sender=None):
     return status
 
 
+def platform_app_url(path=""):
+    """The platform's own app address for links in AdxLead's emails (verify, reset, invite, status). Process
+    environment only (the owner's): DASHBOARD_URL is also a customer account setting (config.ACCOUNT_ENV), so env()
+    inside a customer's request would answer with that customer's own value."""
+    import os
+    base = (os.environ.get("APP_URL") or os.environ.get("DASHBOARD_URL") or "").strip()
+    if not base.startswith(("https://", "http://")):
+        base = "https://adxlead.com"
+    return base.rstrip("/") + path
+
+
 def _app_link(path):
-    from .config import env
-    return (env("APP_URL") or env("DASHBOARD_URL") or "https://adxlead.com").rstrip("/") + path
+    return platform_app_url(path)
 
 
 def status_email(status, reason, trial_ends=None, first_approval=False):
@@ -364,11 +397,20 @@ def tell_account(conn, account_id, status, reason="", first_approval=False, send
     return n
 
 
-def session_valid(conn, uid, account_id, token_version):
-    """True if a customer session still matches its user (password not changed, account not closed)."""
-    row = conn.execute("SELECT u.token_version, u.account_id, a.status FROM users u JOIN accounts a ON a.id=u.account_id "
-                       "WHERE u.id=?", (uid,)).fetchone()
-    return bool(row) and row["account_id"] == int(account_id) and row["token_version"] == int(token_version or 0) \
+def session_stamp(user):
+    """A fingerprint of this exact login (its creation time and salted password hash). user ids are reused by SQLite
+    after a member is removed, so a session must also prove it belongs to the same row, not just the same id."""
+    raw = f"{user['created_at']}|{user['password_hash']}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:24]
+
+
+def session_valid(conn, uid, account_id, token_version, stamp=None):
+    """True if a customer session still matches its user (same login row, password not changed, account not closed)."""
+    row = conn.execute("SELECT u.token_version, u.account_id, u.created_at, u.password_hash, a.status FROM users u "
+                       "JOIN accounts a ON a.id=u.account_id WHERE u.id=?", (uid,)).fetchone()
+    if not row or not stamp or not secrets.compare_digest(str(stamp), session_stamp(row)):
+        return False
+    return row["account_id"] == int(account_id) and row["token_version"] == int(token_version or 0) \
         and row["status"] != "banned"
 
 

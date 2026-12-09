@@ -98,6 +98,18 @@ def plan_facts(offer, plan):
     return out + [f for f in (plan or {}).get("facts", []) if f and f not in out]
 
 
+def _outside(lead, audit):
+    """Everything in the prompt that outsiders wrote (listing, business name, contact, their website's words), so an
+    injection attempt in any of them holds the AI draft, not only one in the listing."""
+    keys = lead.keys() if hasattr(lead, "keys") else lead
+    parts = [lead[k] for k in ("signal", "company", "contact_name", "contact_role", "niche") if k in keys and lead[k]]
+    try:
+        parts += [str(e) for _n, e in fit_found(audit)[0] if e]
+    except Exception:
+        pass
+    return "\n".join(str(p) for p in parts)
+
+
 def build_plan_prompt(lead, audit, step, offer, max_words, previous, plan, cloudesk=False):
     report = bool(plan.get("report"))
     sigs, matched = fit_found(audit)
@@ -376,7 +388,7 @@ def write_reviewed(conn, lead, step, cfg, previous=""):
                 s, b = (out.get("subject") or "").strip(), (out.get("body") or "").strip()
                 bad = guard.problems(f"{s}\n{b}", offer, guard_facts,
                                      extra_urls=(audit_url(lead), lead["website"], lead["domain"]),   # their own site is fine
-                                     outside_text=lead["signal"] or "")
+                                     outside_text=_outside(lead, audit))
                 if bad:
                     log.warning("Writer: AI email for %s held back (%s); using the template", lead["company"], "; ".join(bad[:3]))
                     break

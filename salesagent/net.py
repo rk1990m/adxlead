@@ -15,6 +15,7 @@ import re
 import smtplib
 import socket
 import ssl
+import threading
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -104,6 +105,9 @@ def check_url(url):
         raise BlockedURL(f"{host} points to a blocked address")
 
 
+_watch = threading.local()     # sockets opened by the fetch_page call running in this thread (for its deadline)
+
+
 class _GuardedConnMixin:
     def _new_conn(self):
         sock = super()._new_conn()
@@ -114,6 +118,12 @@ class _GuardedConnMixin:
         if peer is not None and not ip_allowed(peer):
             sock.close()
             raise BlockedURL(f"connection to blocked address {peer}")
+        socks = getattr(_watch, "socks", None)
+        if socks is not None:
+            try:
+                socks.append(sock.dup())     # a dup: TLS wrapping detaches the original object, shutdown() still works
+            except OSError:
+                pass
         return sock
 
 
@@ -139,41 +149,89 @@ class _SafeAdapter(HTTPAdapter):
         self.poolmanager.pool_classes_by_scheme = {"http": _SafeHTTPPool, "https": _SafeHTTPSPool}
 
 
-safe_session = requests.Session()
-safe_session.headers.update({"User-Agent": UA, "Accept-Language": "en"})
-safe_session.trust_env = False  # never route prospect URLs through env proxies
-safe_session.mount("http://", _SafeAdapter())
-safe_session.mount("https://", _SafeAdapter())
+def _safe_session():
+    s = requests.Session()
+    s.headers.update({"User-Agent": UA, "Accept-Language": "en"})
+    s.trust_env = False  # never route prospect URLs through env proxies
+    s.mount("http://", _SafeAdapter())
+    s.mount("https://", _SafeAdapter())
+    return s
 
 
-def fetch_page(url, timeout=15, max_bytes=MAX_BYTES):
-    """GET an untrusted URL safely. Follows up to 5 redirects, checking every hop."""
+safe_session = _safe_session()
+
+
+def fetch_page(url, timeout=15, max_bytes=MAX_BYTES, max_seconds=None):
+    """GET an untrusted URL safely. Follows up to 5 redirects, checking every hop.
+
+    `timeout` is per socket read, so a hostile server sending one byte every few seconds (headers or body) could hold
+    the calling thread for hours - the public website-audit tool would let anyone tie up every web worker that way.
+    The whole call therefore has a deadline (max_seconds, default 2 x timeout + 5): when it passes, every socket this
+    call opened is shut down and requests.Timeout is raised. Each call uses its own session (no pooled sockets from
+    an earlier call escape the deadline)."""
     url = normalize_url(url)
-    for _ in range(MAX_REDIRECTS + 1):
-        check_url(url)
-        try:
-            r = safe_session.get(url, timeout=timeout, allow_redirects=False, stream=True)
-        except requests.ConnectionError as exc:
-            if "BlockedURL" in repr(exc) or "blocked address" in str(exc):
-                raise BlockedURL("connection to a blocked address") from exc
-            raise
-        if r.is_redirect and r.headers.get("location"):
-            url = urljoin(url, r.headers["location"])
+    total = float(max_seconds or (2 * float(timeout) + 5))
+    socks, expired = [], threading.Event()
+
+    def kill():
+        expired.set()
+        for sk in list(socks):
+            try:
+                sk.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    timer = threading.Timer(total, kill)
+    timer.daemon = True
+    prev = getattr(_watch, "socks", None)
+    _watch.socks = socks
+    sess = _safe_session()
+    timer.start()
+    try:
+        for _ in range(MAX_REDIRECTS + 1):
+            check_url(url)
+            try:
+                r = sess.get(url, timeout=timeout, allow_redirects=False, stream=True)
+            except requests.ConnectionError as exc:
+                if "BlockedURL" in repr(exc) or "blocked address" in str(exc):
+                    raise BlockedURL("connection to a blocked address") from exc
+                if expired.is_set():
+                    raise requests.Timeout(f"the site took longer than {total:.0f} seconds") from exc
+                raise
+            if r.is_redirect and r.headers.get("location"):
+                url = urljoin(url, r.headers["location"])
+                r.close()
+                continue
+            chunks, size = [], 0
+            try:
+                for chunk in r.iter_content(65536):
+                    room = max_bytes - size
+                    if len(chunk) >= room:
+                        chunks.append(chunk[:room])  # keep the first max_bytes, drop the rest
+                        break
+                    chunks.append(chunk)
+                    size += len(chunk)
+            except (requests.RequestException, OSError) as exc:
+                if expired.is_set():
+                    raise requests.Timeout(f"the site took longer than {total:.0f} seconds") from exc
+                raise
+            if expired.is_set():
+                raise requests.Timeout(f"the site took longer than {total:.0f} seconds")
+            r._content = b"".join(chunks)
+            r._content_consumed = True
+            r.url = url
             r.close()
-            continue
-        chunks, size = [], 0
-        for chunk in r.iter_content(65536):
-            room = max_bytes - size
-            if len(chunk) >= room:
-                chunks.append(chunk[:room])  # keep the first max_bytes, drop the rest
-                break
-            chunks.append(chunk)
-            size += len(chunk)
-        r._content = b"".join(chunks)
-        r._content_consumed = True
-        r.url = url
-        return r
-    raise BlockedURL("too many redirects")
+            return r
+        raise BlockedURL("too many redirects")
+    finally:
+        timer.cancel()
+        _watch.socks = prev
+        for sk in socks:
+            try:
+                sk.close()
+            except OSError:
+                pass
+        sess.close()
 
 
 SMTP_PORTS, IMAP_PORTS = {25, 465, 587, 2525}, {993, 143}

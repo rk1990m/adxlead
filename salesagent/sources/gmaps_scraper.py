@@ -17,7 +17,9 @@ log = logging.getLogger(__name__)
 DOCKER_IMAGE = "gosom/google-maps-scraper"
 # The container visits every business website it finds, so it runs on its own Docker network whose traffic to
 # private, link-local and loopback addresses (the server itself, other containers, 169.254.169.254) is dropped by
-# deploy/scraper-network.sh. If that network is missing the scraper still runs, with a warning to the log.
+# deploy/scraper-network.sh. If that network is missing the scraper does NOT run (fails closed: on the default
+# Docker network it could reach the cloud metadata address and services on this server); the Hunter then uses
+# OpenStreetMap / Places. Only an explicit `network: ""` in the scraper config runs it without that network.
 NETWORK = "adx-scraper"
 _net_ok = {}
 
@@ -31,7 +33,9 @@ def network_ready(name=NETWORK, runner=None):
         except Exception:                 # docker missing, or a test runner that only knows the scrape command
             _net_ok[name] = False
         if not _net_ok[name]:
+            _net_ok.pop(name, None)       # not cached: after the owner runs scraper-network.sh it works without a restart
             log.warning("Docker network %s missing: run deploy/scraper-network.sh so the scraper can't reach internal addresses", name)
+            return False
     return _net_ok[name]
 
 
@@ -62,7 +66,11 @@ def build_command(cfg, queries_file, results_file):
     if cfg.get("binary"):
         return [cfg["binary"], "-input", str(queries_file), "-results", str(results_file), *flags]
     net = cfg.get("network", NETWORK)
-    return ["docker", "run", "--rm", *(["--network", net] if net and cfg.get("_network_ready", True) else []),
+    if net and not cfg.get("_network_ready", True):
+        raise RuntimeError(f"Docker network {net} missing: run deploy/scraper-network.sh (scraper not started)")
+    # no privilege gain inside the container, no raw packets (crafted traffic), bounded processes
+    return ["docker", "run", "--rm", "--security-opt", "no-new-privileges", "--cap-drop", "NET_RAW", "--pids-limit", "2048",
+            *(["--network", net] if net else []),
             "-v", "gmaps-playwright-cache:/opt",
             "-v", f"{queries_file.parent}:/work",
             cfg.get("image", DOCKER_IMAGE),
@@ -105,7 +113,7 @@ def scrape(searches, cfg, runner=None):
     qfile.write_text("".join(f"{_query(n, c)} #!#{i}\n" for i, (n, c) in enumerate(searches)), encoding="utf-8")
     runner = runner or subprocess.run
     if not cfg.get("binary") and cfg.get("network", NETWORK):
-        cfg = {**cfg, "_network_ready": network_ready(cfg.get("network", NETWORK))}
+        cfg = {**cfg, "_network_ready": network_ready(cfg.get("network", NETWORK), runner)}
     try:
         log.info("Google Maps scraper: %d searches", len(searches))
         runner(build_command(cfg, qfile, rfile), check=True,

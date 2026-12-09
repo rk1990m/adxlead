@@ -10,6 +10,7 @@ python-jobspy>=1.1.80
 dnspython>=2.6
 cryptography>=42
 openpyxl>=3.1
+defusedxml>=0.7   # openpyxl parses uploaded .xlsx XML with it (no entity-expansion / external-entity tricks)
 icalendar>=6.0
 recurring-ical-events>=3.0
 Pillow>=10.3   # vault.clean_image: uploaded logos / screenshots are decoded and redrawn

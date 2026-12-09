@@ -465,6 +465,10 @@ Slash commands in `.claude/commands/` wrap these. Subagents are in `.claude/agen
   encrypted/odd archives, EICAR, ClamAV via a 0600 quarantine file deleted at once) - never saved, opened or served;
   phishing-looking links listed; emails over 15 MB only partly fetched. Risky = never auto-answered, note + owner alert
   (`messages.attachments`, `support_messages.attachments`, `components/attachments.tsx`). Tests: `tests/test_mailsafety.py`.
+- Links in AdxLead's own emails (reset, verify, invite, account status) use `accounts.platform_app_url()` (process env only),
+  never `env("DASHBOARD_URL")` / `env("PUBLIC_BASE_URL")` - both are per-customer settings (security review 2026-12-09:
+  account takeover via a customer-set dashboard address). Security tests: tests/test_security_{auth,public,billing,content,platform}.py.
+- The dashboard unit blocks the Docker socket; Find leads with the Docker Maps scraper needs `salesagent-worker` running.
 - Do not edit `.env` or print secrets. Do not run `send`/`work` against the real mailbox when testing; use tests.
 
 ## Pricing source of truth

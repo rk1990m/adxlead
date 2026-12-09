@@ -17,7 +17,12 @@ URL_RE = re.compile(r"https?://[^\s<>()\"']+|www\.[^\s<>()\"']+", re.I)
 # names like Node.js or ASP.NET aren't taken for links.
 BARE_RE = re.compile(r"(?<![\w@./-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|co|ly|me|info|biz|xyz|"
                      r"app|dev|ai|in|us|uk|ru|cn|link|site|online|top|click|live|shop|store|tk|ml|ga|cf|gq|to|cc|gl|sh|"
-                     r"page|tv|ws|su|de|fr|work|vip|icu|buzz|cam|rest|cfd|sbs|lol|pw|win|bid|loan|mobi|pro|tech)"
+                     r"page|tv|ws|su|de|fr|work|vip|icu|buzz|cam|rest|cfd|sbs|lol|pw|win|bid|loan|mobi|pro|tech|"
+                     # country domains mail apps also make clickable ("evil-pay.ca/invoice")
+                     r"ca|au|eu|nl|es|it|ch|se|no|dk|fi|pl|be|at|ae|sg|hk|jp|kr|br|mx|ar|za|nz|ie|pt|gr|tr|il|pk|bd|lk|"
+                     r"np|ph|my|id|th|vn|tw|gg|gd|fm|am|lt|lv|ee|cz|sk|hu|ro|bg|ua|kz|ng|ke|eg|sa|qa|kw|cl|pe|is|li|lu|"
+                     r"cy|hr|si|rs|ir|by|ma|tn|gh|io|xxx|one|space|website|email|money|finance|support|help|today|world|"
+                     r"news|group|club|digital|agency|solutions|services|network|systems|company|business|global|zone)"
                      r"(?![\w-])(?:/[^\s<>()\"']*)?", re.I)
 MONEY_RE = re.compile(r"(?:[$€£₹]\s?\d[\d,.]*|\d+(?:\.\d+)?\s?(?:%|percent\b|per\s?cent\b)|"
                       r"\b\d[\d,.]*\s?(?:usd|inr|eur|gbp|dollars|rupees|rs)\b|"
@@ -31,6 +36,13 @@ def _host(url):
     # urlparse alone would say calendly.com. Read it the browser's way.
     url = url.replace("\\", "/")
     return (urlparse(url if "://" in url else "http://" + url).hostname or "").lower().removeprefix("www.")
+
+
+def _is_known(amount, known):
+    """The amount appears in the facts as a whole number: "5%" is not known because the facts say "15%", nor "$9"
+    because they say "$999" (a plain substring test let a prospect's email steer the AI to those)."""
+    m = amount.strip().rstrip(".,")
+    return bool(m) and re.search(r"(?<![\d.,])" + re.escape(m) + r"(?!\d|,\d)(?!\.(?!00(?!\d))\d)", known) is not None
 
 
 def problems(text, offer, facts="", extra_urls=(), outside_text="", max_len=1500):
@@ -47,7 +59,7 @@ def problems(text, offer, facts="", extra_urls=(), outside_text="", max_len=1500
             out.append(f"link to {h or url[:40]}")
     known = facts + " " + " ".join(offer.get("proof_points", []))
     for m in MONEY_RE.findall(text or ""):
-        if m.strip() not in known:
+        if not _is_known(m, known):
             out.append(f"mentions {m.strip()}")
     if EMAIL_RE.search(text or ""):
         out.append("contains an email address")

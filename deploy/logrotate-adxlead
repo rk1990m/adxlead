@@ -1,0 +1,12 @@
+# Installed by deploy/update.sh to /etc/logrotate.d/adxlead
+/opt/cloudesk-sales-agent/data/cron.log {
+    weekly
+    rotate 8
+    maxsize 50M
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    su salesagent salesagent
+}

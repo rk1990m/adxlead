@@ -130,7 +130,8 @@ def _password_version():
 
 def login_keys(ip, name):
     """IP alone, IP + user, and the user name alone (with a much higher limit)."""
-    name = (name or "").lower()[:100]
+    # the same spelling sign-in uses (accounts.authenticate strips + lower-cases), so " a@b.com" can't get its own counter
+    name = (name or "").strip().lower()[:100]
     return (f"ip:{ip}", f"ipuser:{ip}:{name}", f"user:{name}")
 
 
@@ -279,10 +280,21 @@ def headers(resp):
     resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
     resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     resp.headers.setdefault("Content-Security-Policy", CSP_LANDING if _is_site_page(request.path) else CSP)
+    resp.headers["X-Permitted-Cross-Domain-Policies"] = "none"
     # HSTS is sent by nginx (deploy/nginx.conf), so it is not added here twice
-    if request.path.startswith(("/api/", "/classic/")) and resp.mimetype == "application/json":
+    if request.path.startswith(("/api/", "/classic/")):
+        # every API answer (JSON, CSV/ZIP exports, invoices) stays out of browser and proxy caches;
+        # a route that wants caching sets its own Cache-Control first (setdefault keeps it)
         resp.headers.setdefault("Cache-Control", "no-store")
+    elif request.path.startswith(PRIVATE_LINK_PREFIXES):
+        # pages opened by a secret link (report, proposal, payment, booking, unsubscribe, sign-up confirm): never
+        # indexed by a search engine that finds a forwarded link, never kept by a shared cache
+        resp.headers.setdefault("Cache-Control", "private, no-store")
+        resp.headers.setdefault("X-Robots-Tag", "noindex, nofollow")
     return resp
+
+
+PRIVATE_LINK_PREFIXES = ("/audit/", "/proposal/", "/pay/", "/book/", "/u/", "/s/", "/in/", "/cal/")
 
 
 # The app is a static export with small inline boot scripts, so scripts need 'unsafe-inline'; everything is

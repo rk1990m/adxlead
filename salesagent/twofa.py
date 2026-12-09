@@ -69,13 +69,14 @@ def _save(conn, data, key=KEY):
 
 
 def enabled(conn):
-    d = _load(conn)
-    return bool(d and d.get("secret"))
+    """On as soon as the setting exists, even if it can't be read (wrong master key, damaged row): two-step
+    sign-in fails closed, never silently off. Lost phone and codes: delete the owner_2fa row on the server."""
+    return bool(db.get_setting(conn, KEY))
 
 
 def status(conn):
     d = _load(conn) or {}
-    return {"enabled": bool(d.get("secret")), "recovery_left": len(d.get("recovery") or [])}
+    return {"enabled": enabled(conn), "recovery_left": len(d.get("recovery") or [])}
 
 
 def uri(secret, account):
@@ -110,9 +111,11 @@ def confirm(conn, code, now=None):
 
 def check(conn, code, now=None):
     """True if the code (app code or unused recovery code) is right; it can't be used again."""
-    d = _load(conn)
-    if not d:
+    if not db.get_setting(conn, KEY):
         return True
+    d = _load(conn)
+    if not d or not d.get("secret"):
+        return False                       # saved but unreadable: refuse, never let everyone in
     step = match(d["secret"], code, now, after=d.get("last_step", -1))
     if step is not None:
         d["last_step"] = step

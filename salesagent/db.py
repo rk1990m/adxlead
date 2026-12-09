@@ -649,7 +649,10 @@ def is_tenant(conn):
 def register_token(conn, token, kind):
     """Remember which account a public link token belongs to, so /audit, /proposal and /pay can find it."""
     if token and is_tenant(conn):
-        conn.execute("INSERT OR REPLACE INTO platform.public_tokens (token, kind, account_id, created_at) VALUES (?,?,?,?)",
+        # never take over a token another account already holds (its public link would open this account's data)
+        conn.execute("INSERT INTO platform.public_tokens (token, kind, account_id, created_at) VALUES (?,?,?,?) "
+                     "ON CONFLICT(token) DO UPDATE SET kind=excluded.kind, created_at=excluded.created_at "
+                     "WHERE public_tokens.account_id=excluded.account_id",
                      (token, kind, account_id_of(conn), now()))
 
 

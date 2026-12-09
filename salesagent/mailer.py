@@ -412,5 +412,5 @@ def fetch_inbox(days=14, mailbox=None):
                 "body": strip_quoted(text)[:4000],
                 "raw_body": text[:8000],
                 "attachments": atts,
-                "risky_links": mailsafety.risky_links(text),
+                "risky_links": mailsafety.risky_links(mailsafety.link_text(msg)),   # hrefs in the HTML too
             }

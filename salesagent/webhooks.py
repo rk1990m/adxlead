@@ -206,6 +206,8 @@ def receive(conn, cfg, provider, camp_id, body, headers):
         event = json.loads(body)
     except ValueError:
         return 400, "bad json"
+    if not isinstance(event, dict):
+        return 400, "bad json"
     event_id = (event.get("id") if provider == "stripe" else headers.get("X-Razorpay-Event-Id")) or \
         hashlib.sha256(body).hexdigest()
     typ = event.get("type") if provider == "stripe" else event.get("event")

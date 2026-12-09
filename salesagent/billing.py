@@ -90,6 +90,9 @@ def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http
             "subscription_data[metadata][account_id]": str(account_id), "subscription_data[metadata][plan]": plan["id"],
             "allow_promotion_codes": "false",
         }
+        if red:
+            # the payment page must not outlive the coupon hold, or late payers would go over max_uses
+            data["expires_at"] = str(_hold_deadline(red))
         if red and red["free_months"]:
             # full price, first charge after the free days; Stripe saves the card now
             data["subscription_data[trial_period_days]"] = str(red["free_months"] * coupons.FREE_DAYS_PER_MONTH)
@@ -118,6 +121,7 @@ def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http
     body = {"plan_id": rzp_plan, "total_count": 120, "quantity": 1, "customer_notify": 1, "notes": notes}
     if red:
         notes["coupon_rid"] = str(red["id"])
+        body["expire_by"] = _hold_deadline(red)          # can't be authorised after the coupon hold ends
     if free:
         # full-price plan; the mandate is authorised now and the first charge is after the free months
         body["start_at"] = int((_now() + timedelta(days=red["free_months"] * coupons.FREE_DAYS_PER_MONTH)).timestamp())
@@ -127,9 +131,40 @@ def checkout(conn, account_id, plan_id, currency, email, app_url, cfg=None, http
     sub = r.json()
     if red:
         coupons.attach(conn, red["id"], sub["id"])
-    conn.execute("UPDATE accounts SET billing_provider='razorpay', billing_subscription=? WHERE id=?", (sub["id"], account_id))
-    conn.commit()
+    # Remember the subscription as made for this account, but do NOT make it the account's subscription yet: an
+    # opened-and-abandoned checkout used to replace billing_subscription, so the real (paid) subscription's halted /
+    # cancelled events were then refused as "doesn't match" and the plan ran on for free. It becomes the account's
+    # subscription when it is authorised or paid (activate()).
+    _remember_subscription(conn, sub["id"], account_id, plan["id"])
     return sub["short_url"]
+
+
+SUBS_SCHEMA = """CREATE TABLE IF NOT EXISTS saas_subscriptions (   -- Razorpay subscriptions made by checkout(), per account
+    sub_id TEXT PRIMARY KEY,
+    account_id INTEGER NOT NULL,
+    plan_id TEXT,
+    created_at TEXT NOT NULL
+)"""
+
+
+def _remember_subscription(conn, sub_id, account_id, plan_id):
+    conn.execute(SUBS_SCHEMA)
+    conn.execute("INSERT OR IGNORE INTO saas_subscriptions (sub_id, account_id, plan_id, created_at) VALUES (?,?,?,?)",
+                 (sub_id, int(account_id), plan_id, _iso(_now())))
+    conn.commit()
+
+
+def _made_for(conn, sub_id, account_id):
+    conn.execute(SUBS_SCHEMA)
+    return bool(sub_id and conn.execute("SELECT 1 FROM saas_subscriptions WHERE sub_id=? AND account_id=?",
+                                        (sub_id, int(account_id))).fetchone())
+
+
+def _hold_deadline(red):
+    """Unix time the coupon hold of this reservation ends (at least 31 minutes ahead: Stripe's minimum is 30)."""
+    made = datetime.fromisoformat(red["created_at"])
+    end = made + timedelta(hours=coupons.HOLD_HOURS) - timedelta(minutes=1)
+    return int(max(end, _now() + timedelta(minutes=31)).timestamp())
 
 
 # ------------------------------------------------------------------ AdxLead Bulk packs (one-time, rupees)
@@ -278,7 +313,9 @@ def expired(acct, now=None):
     end = datetime.fromisoformat(end_raw) if end_raw else None
     if status == "cancelled":
         return not end or now >= end
-    if status == "past_due":
+    if status in ("past_due", "cancelling", "trialing"):
+        # past_due: the grace days. cancelling / trialing: normally a webhook moves them on (cancelled, or the first
+        # charge); if it never comes, the plan still stops GRACE_DAYS after its end instead of running for ever
         return bool(end) and now >= end + timedelta(days=GRACE_DAYS)
     return False
 
@@ -402,8 +439,15 @@ def handle_razorpay(conn, event, cfg=None, open_tenant=None):
     if not acct or acct <= 1 or not conn.execute("SELECT 1 FROM accounts WHERE id=?", (acct,)).fetchone():
         return None, "unknown account"
     known = conn.execute("SELECT billing_subscription FROM accounts WHERE id=?", (acct,)).fetchone()["billing_subscription"]
-    if known and sub.get("id") and known != sub["id"]:
+    sid = sub.get("id")
+    if not sid:
         return acct, "subscription doesn't match the account"
+    if sid != known:
+        # Another subscription than the account's current one: only one that checkout() made for this account, and
+        # only to start (authorised / paid). Its failures and cancellations never touch the account's current plan.
+        if not (typ in ("subscription.authenticated", "subscription.activated", "subscription.charged")
+                and _made_for(conn, sid, acct)):
+            return acct, "subscription doesn't match the account"
     end = _ts(sub.get("current_end"))
     if typ == "subscription.authenticated" and notes.get("coupon_rid"):
         # free months: the mandate is authorised, nothing charged yet; the plan runs until the first charge
@@ -433,8 +477,12 @@ def handle_razorpay(conn, event, cfg=None, open_tenant=None):
                 coupons.confirm(conn, rid)
                 if coupons.count_charge(conn, rid):
                     _switch_to_full_price(conn, red, plan, full, cur, sub.get("id"))
-        elif red and typ == "subscription.activated":
-            coupons.confirm(conn, rid)
+        elif typ == "subscription.activated" and notes.get("coupon_rid"):
+            # activated carries no amount: a discounted subscription starts only on its checked subscription.charged
+            # (else a disabled / dropped / someone else's reservation would still switch the plan on)
+            return acct, "waiting for the first charge"
+        elif typ == "subscription.activated" and sid != known:
+            return acct, "waiting for the first charge"
         activate(conn, acct, plan["id"], "razorpay", sub.get("id"), sub.get("customer_id"), end, cur)
         return acct, f"plan {plan['id']} active"
     if typ in ("subscription.halted", "subscription.pending"):
@@ -467,6 +515,8 @@ def receive(conn, provider, body, headers, cfg=None):
     try:
         event = json.loads(body.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
+        return 400, "bad body"
+    if not isinstance(event, dict):
         return 400, "bad body"
     event_id = event.get("id") or headers.get("X-Razorpay-Event-Id") or ""
     if not event_id:

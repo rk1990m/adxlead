@@ -69,6 +69,7 @@ def test_auditor_reads_the_board_into_the_hiring_brief(conn, cfg, monkeypatch):
 # ---------------------------------------------------------------- address check
 def test_address_check_switches_or_stops(conn, cfg, monkeypatch):
     monkeypatch.setenv("REOON_API_KEY", "k")
+    monkeypatch.setenv("ZEROBOUNCE_API_KEY", "")   # another test may leave a saved key in the process env
     answers = {"sara@pixelagency.example": "safe", "info@brightclinic.example": "invalid", "meera@brightclinic.example": "catch_all",
                "felix@quickfox.example": "disposable"}
     calls = []

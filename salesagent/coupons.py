@@ -101,6 +101,10 @@ def ensure(conn):
         if "free_months" not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN free_months INTEGER NOT NULL DEFAULT 0")
             conn.commit()
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(saas_coupon_redemptions)")}
+    if "domain_hash" not in cols:     # one coupon per business domain too (a closed account's domain can sign up again)
+        conn.execute("ALTER TABLE saas_coupon_redemptions ADD COLUMN domain_hash TEXT")
+        conn.commit()
 
 
 def normalize(code):
@@ -231,6 +235,17 @@ def discounted(full_minor, percent):
     return max(100, int(round(full_minor * (100 - int(percent)) / 100)))
 
 
+def _domain_hash(conn, account_id):
+    """Keyed hash of the account's business domain (accounts.domain is cleared when an account closes, and the same
+    domain may then sign up again: without this, close + sign up again = another coupon / more free months)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(accounts)")}
+    if "domain" not in cols:
+        return None
+    row = conn.execute("SELECT domain FROM accounts WHERE id=?", (int(account_id),)).fetchone()
+    dom = str(row["domain"] or "").strip().lower() if row else ""
+    return hmac.new(_secret(), b"adxlead-coupon-domain:" + dom.encode(), hashlib.sha256).hexdigest() if dom else None
+
+
 def _eligible(conn, coupon, account_id, plan_id, now):
     if not coupon or not coupon["active"] or coupon["expires_at"] <= _iso(now):
         return False
@@ -240,6 +255,10 @@ def _eligible(conn, coupon, account_id, plan_id, now):
     own = conn.execute("SELECT status, coupon_id, created_at FROM saas_coupon_redemptions WHERE account_id=?", (account_id,)).fetchone()
     if own and own["status"] == "confirmed":
         return False                                           # one coupon per account, ever
+    dh = _domain_hash(conn, account_id)
+    if dh and conn.execute("SELECT 1 FROM saas_coupon_redemptions WHERE domain_hash=? AND account_id!=? AND status='confirmed'",
+                           (dh, account_id)).fetchone():
+        return False                                           # ... and per business domain, ever
     if coupon["new_only"]:
         acct = conn.execute("SELECT billing_status FROM accounts WHERE id=?", (account_id,)).fetchone()
         if not acct or acct["billing_status"]:              # has paid before (a webhook set a billing status)
@@ -289,9 +308,9 @@ def reserve(conn, account_id, code, plan_id, currency, full_minor, ip=None, now=
         amount = 0 if c["free_months"] else discounted(full_minor, c["percent"])
         conn.execute("DELETE FROM saas_coupon_redemptions WHERE account_id=? AND status!='confirmed'", (account_id,))
         cur = conn.execute("INSERT INTO saas_coupon_redemptions (coupon_id, account_id, status, plan_id, currency, full_minor, "
-                           "amount_minor, months, free_months, created_at) VALUES (?,?, 'pending', ?,?,?,?,?,?,?)",
+                           "amount_minor, months, free_months, created_at, domain_hash) VALUES (?,?, 'pending', ?,?,?,?,?,?,?,?)",
                            (c["id"], account_id, plan_id, currency, int(full_minor), amount, c["months"], c["free_months"],
-                            _iso(now)))
+                            _iso(now), _domain_hash(conn, account_id)))
         conn.commit()
     except CouponError:
         if conn.in_transaction:

@@ -85,6 +85,8 @@ def handle(body, platform_conn, run_for, fetch=None):
         m = json.loads(body)
     except ValueError as exc:
         raise SnsRejected("not json") from exc
+    if not isinstance(m, dict):                    # "[]" or "1" from a stranger: a 403, never a 500
+        raise SnsRejected("not an SNS message")
     verify(m, fetch)
     mid = str(m.get("MessageId") or "")[:100]
     if not mid:

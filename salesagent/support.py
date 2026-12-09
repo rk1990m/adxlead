@@ -71,15 +71,34 @@ def _text(msg):
     return mailsafety.text_of(msg)
 
 
+def auth_verified(msg, domain):
+    """SPF or DKIM passed for exactly the sender's domain. Only the TOP Authentication-Results header counts: our
+    mail server adds it last (first in the message); any older one was written by the sender and can say anything.
+    Domains are compared whole: "header.d=customer.example.evil.net" or "smtp.mailfrom=notcustomer.example" is not
+    customer.example (a substring test let a spoofed From pass as that customer)."""
+    heads = msg.get_all("Authentication-Results", []) or []
+    if not domain or not heads:
+        return False
+    auth = " ".join(str(heads[0]).split()).lower()
+    domain = domain.lower()
+    return "dmarc=fail" not in auth and _auth_pass(auth, domain)
+
+
+def _auth_pass(auth, domain):
+    for method, value in re.findall(r"\b(dkim|spf)=pass\b[^;]*?\b(?:header\.d|header\.i|smtp\.mailfrom|smtp\.helo)=([^\s;()]+)", auth):
+        v = value.strip('"').rpartition("@")[2].rstrip(".")
+        if v == domain:
+            return True
+    return False
+
+
 def parse(raw):
     """One raw email -> the fields the support desk needs."""
     from .mailer import strip_quoted
     msg = email.message_from_bytes(raw)
     sender = parseaddr(msg.get("From", ""))[1].lower()
-    auth = " ".join(msg.get_all("Authentication-Results", []) or []).lower()
     domain = sender.partition("@")[2]
-    verified = bool(domain) and ((f"dkim=pass" in auth and f"header.d={domain}" in auth) or
-                                 (f"spf=pass" in auth and domain in auth)) and "dmarc=fail" not in auth
+    verified = auth_verified(msg, domain)
     automatic = any(msg.get(h) for h in AUTO_HEADERS if h != "auto-submitted") or \
         (msg.get("Auto-Submitted", "no").lower() != "no") or (msg.get("Precedence", "").lower() in ("bulk", "list", "junk"))
     service = any(msg.get(h) for h in SERVICE_HEADERS) or bool(SERVICE_DOMAIN.search(sender))
@@ -87,7 +106,7 @@ def parse(raw):
             "in_reply_to": msg.get("In-Reply-To", "").strip(), "references": msg.get("References", ""),
             "body": strip_quoted(_text(msg))[:6000], "verified": verified, "automatic": automatic, "service": service,
             "attachments": mailsafety.attachments(msg, partial=msg.get("X-AdxLead-Partial") == "1"),
-            "risky_links": mailsafety.risky_links(_text(msg))}
+            "risky_links": mailsafety.risky_links(mailsafety.link_text(msg))}
 
 
 def fetch(days=7):

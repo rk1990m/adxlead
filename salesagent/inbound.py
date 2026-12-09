@@ -624,7 +624,8 @@ def _proposal(conn, cfg, lead, p, f):
     from . import deals, notify
     try:
         deal_id = deals.create_proposal(conn, lead["id"], [], cfg, notes=f"They asked: {need_line(f)}",
-                                        extra_discount_percent=0, items=[{"id": p["item"]["id"], "qty": 1}])
+                                        extra_discount_percent=0, items=[{"id": p["item"]["id"], "qty": 1}],
+                                        scope_notes="")   # their words never steer the AI / the public scope
     except Exception as exc:
         log.warning("inbound: proposal for lead %s not made: %s", lead["id"], exc)
         return

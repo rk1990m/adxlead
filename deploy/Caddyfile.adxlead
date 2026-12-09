@@ -30,7 +30,10 @@ adxlead.com, www.adxlead.com, app.adxlead.com {
 # A user's link domain (e.g. link.yourbusiness.com): only the public pages that emails link to, never the
 # dashboard, login or API. Copy this block once per link domain, with the domain in place of LINK_DOMAIN.
 # LINK_DOMAIN {
-# 	header -Server
+# 	header {
+# 		Strict-Transport-Security "max-age=31536000"
+# 		-Server
+# 	}
 # 	request_body {
 # 		max_size 1MB
 # 	}

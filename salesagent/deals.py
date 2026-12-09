@@ -16,7 +16,7 @@ import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from . import campaigns, db, llm, net, notify, payments, pricing
+from . import campaigns, db, llm, net, notify, optout, payments, pricing
 from .config import env
 from .schedule import iso, parse
 from .writer import short_signature
@@ -107,13 +107,15 @@ def build_quote(conn, lead, cfg, roles=None, package=None, billing=None, partner
 
 
 def create_proposal(conn, lead_id, roles, cfg, package=None, billing=None, notes="", partner_code=False,
-                    extra_discount_percent=0, items=None):
+                    extra_discount_percent=0, items=None, scope_notes=None):
+    """scope_notes: what the scope is written from (default: notes). Direct proposals pass "" so the prospect's own
+    words (kept in notes for the owner) never reach the AI or the public proposal page unread."""
     lead = db.get_lead(conn, lead_id)
     q = build_quote(conn, lead, cfg, roles, package, billing, partner_code, extra_discount_percent, items)
     cfg = campaigns.for_lead(conn, cfg, lead)
     dcfg = cfg.get("deals", {})
     q["valid_until"] = (datetime.now(timezone.utc) + timedelta(days=int(dcfg.get("proposal_valid_days", 14)))).date().isoformat()
-    scope = write_scope(lead, notes, q, cfg)
+    scope = write_scope(lead, notes if scope_notes is None else scope_notes, q, cfg)
     tok = secrets.token_urlsafe(16)
     cur = conn.execute("INSERT INTO deals (lead_id, status, quote, scope, notes, token, created_at) VALUES (?,?,?,?,?,?,?)",
                        (lead_id, "draft", json.dumps(q), scope, notes, tok, db.now()))
@@ -174,7 +176,7 @@ def _money_c(amount, currency="USD"):
 def _list_proposal_email(deal, lead, cfg, url, how_to_pay, auto=False):
     q = deal["quote"]
     cur = q.get("currency", "USD")
-    first = (lead["contact_name"] or "").split()
+    first = [w for w in [optout.plain_first(lead["contact_name"])] if w]
     items = "\n".join(f"- {l['qty']:g} x {l['name']} ({l['billing_label']}): {_money_c(l['total'], cur)}" for l in q["lines"])
     disc = "\n".join(f"- {d['label']}: -{d['percent']:g}% ({_money_c(d['amount'], cur)})" for d in q["discounts"])
     rec = "\n".join(f"Then {_money_c(r['amount'], cur)} {r['label']}" + (", charged automatically." if auto else ". We'll send a reminder before each payment.")
@@ -202,7 +204,7 @@ def proposal_email(deal, lead, cfg, url, how_to_pay=None, auto=False):
         pay = (f"Start here: {url}" if sub and auto else f"You can pay here: {url}") if url else "Payment details are on the proposal page."
         return _list_proposal_email(deal, lead, cfg, url, how_to_pay or pay, auto)
     q = deal["quote"]
-    first = (lead["contact_name"] or "").split()
+    first = [w for w in [optout.plain_first(lead["contact_name"])] if w]
     hi = f"Hi {first[0]}," if first else "Hi,"
     disc = "\n".join(f"- {d['label']}: -{d['percent']:g}% (${d['amount']:,.2f}, {d['applies']})" for d in q["discounts"])
     body = f"""{hi}
@@ -285,7 +287,7 @@ def mark_won(conn, deal, cfg, how="Razorpay payment", subscription_id=None, now=
     conn.execute("UPDATE deals SET status='paid', paid_at=?, payment_meta=? WHERE id=?", (db.now(), json.dumps(meta), deal["id"]))
     conn.commit()
     db.set_status(conn, lead["id"], "won", how)
-    first = (lead["contact_name"] or "").split()
+    first = [w for w in [optout.plain_first(lead["contact_name"])] if w]
     if campaigns.uses_cloudesk_pricing(cfg):
         body = (f"{'Hi ' + first[0] + ',' if first else 'Hi,'}\n\nThank you - your payment is confirmed and you're all set. "
                 "Your Technical Project Manager will be assigned within 24 hours and will reach out to plan the first "
@@ -328,7 +330,7 @@ def tick(conn, cfg, now=None, http_get=None):
         if n < len(days) and now >= parse(deal["sent_at"]) + timedelta(days=days[n]) and not db.autopilot_paused(conn):
             lead = db.get_lead(conn, deal["lead_id"])
             lcfg = campaigns.for_lead(conn, cfg, lead)
-            first = (lead["contact_name"] or "").split()
+            first = [w for w in [optout.plain_first(lead["contact_name"])] if w]
             text = ("Just checking you saw the proposal - happy to adjust anything." if n == 0 else
                     f"Quick reminder that the proposal is valid until {deal['quote']['valid_until']}. "
                     "If the timing isn't right, just let me know.")
@@ -364,7 +366,7 @@ def revive(conn, deal, cfg, now):
         return 0
     if r < len(days) and now >= sent + timedelta(days=int(days[r])):
         url = proposal_url(deal)
-        hi = ("Hi " + lead["contact_name"].split()[0] + ",") if (lead["contact_name"] or "").split() else "Hi,"
+        hi = f"Hi {optout.plain_first(lead['contact_name'])}," if optout.plain_first(lead["contact_name"]) else "Hi,"
         if r == 0:
             fallback = (f"{hi}\n\nCircling back on the proposal. If the timing, scope or start date isn't right, tell me "
                         f"which part and I'll adjust it.\n\n{url}")
@@ -414,7 +416,7 @@ def renewals(conn, cfg, now=None):
             p = payments.settings_for(lcfg, camp)
             how = (f"You can pay here: {deal['payment_url'] or p.get('link_url')}" if deal.get("payment_provider") == "link"
                    else "How to pay:\n" + (p.get("instructions") or "Reply and we'll send the details."))
-            first = (lead["contact_name"] or "").split()
+            first = [w for w in [optout.plain_first(lead["contact_name"])] if w]
             items = ", ".join(l["name"] for l in q["lines"] if l["billing"] == r["billing"])
             body = (f"{'Hi ' + first[0] + ',' if first else 'Hi,'}\n\nA quick note that your {r['label'].replace('per ', '')}ly payment "
                     f"of {_money_c(r['amount'], cur)} for {items} is due.\n\n{how}\n\nThank you!") + short_signature(lcfg["offer"])

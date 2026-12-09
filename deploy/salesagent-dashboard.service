@@ -28,6 +28,16 @@ RestrictNamespaces=true
 LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectProc=invisible
+# The salesagent user is in the docker group (the worker and cron run the Maps scraper container). Docker socket
+# access is root on this server, so the internet-facing dashboard must never reach it: a bug in the web app would
+# otherwise become root. Find leads runs in salesagent-worker; if the worker is down, the dashboard's fallback thread
+# skips the Docker Maps scraper (Places / OSM / other sources still run).
+InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock -/run/containerd
 
 [Install]
 WantedBy=multi-user.target

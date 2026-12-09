@@ -70,6 +70,15 @@ _SUFFIXES = re.compile(r"[,.]?\s+(pvt\.?\s*ltd\.?|private\s+limited|llc|l\.l\.c\
                        r"corporation|co\.?|gmbh|plc|pty\.?\s*ltd\.?)$", re.I)
 
 
+def plain_first(name):
+    """The first word of a typed name, only when it is a plain word ("Priya", "O'Neil", "Anne-Marie"); else "".
+    Names come from public forms and scraped pages: "Hi evil-pay.ca/claim," in an email from the user's own domain
+    to whatever address was typed must not happen. Returned as a one-item list's worth: use `[x] if x else []`."""
+    parts = str(name or "").split()
+    w = parts[0].strip(".,") if parts else ""
+    return w if 2 <= len(w) <= 40 and w.replace("-", "").replace("'", "").isalpha() else ""
+
+
 def first_name(lead):
     """A real person's first name to greet, or None. Not when the saved "name" is really an inbox or the business:
     info@ saved as "Info", "Sales Team", the company's own name, or something that isn't a word."""

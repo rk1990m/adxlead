@@ -25,11 +25,17 @@ def owner(subject, body, cfg=None, mail_sender=None, attachments=None):
         hook = ""
     if hook:
         try:
-            net.post(hook, json={"text": f"*{subject}*\n{body[:2500]}"}, timeout=10)
+            net.post(hook, json={"text": f"*{slack_escape(subject)}*\n{slack_escape(body[:2500])}"}, timeout=10)
             sent = True
         except Exception as exc:
             log.warning("slack failed: %s", exc)
     return sent
+
+
+def slack_escape(text):
+    """Slack reads <url|label> as a link and <!channel> as a ping. Alerts quote lead names and emails (outsiders'
+    words): "<https://evil.example|Open dashboard>" as a company name must arrive as text, not a disguised link."""
+    return str(text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def dashboard_link(path=""):
