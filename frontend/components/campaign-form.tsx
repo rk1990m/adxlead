@@ -37,6 +37,7 @@ type Form = {
   goal: string;
   inbound: InboundSettings;
   formats: Formats;
+  ex_presets: string[]; ex_words: string;
 };
 const ANSWER_KEYS = ["customers", "deal_size", "regions", "buyers", "not_fit", "when_needed"] as const;
 
@@ -66,6 +67,7 @@ function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
     goal: s.goal || "",
     inbound: { reply_mode: "first10", direct_proposal: false, form_link: "", address: "", ...(s.inbound || {}) },
     formats: emptyFormats(s.formats),
+    ex_presets: [...(s.exclude?.presets || [])], ex_words: (s.exclude?.words || []).join("\n"),
   };
 }
 
@@ -91,6 +93,7 @@ function toPayload(f: Form) {
       goal: f.goal || null,
       inbound: f.inbound,
       formats: f.formats,
+      exclude: { presets: f.ex_presets, words: split(f.ex_words) },
     },
     ...(f.pb_type ? { playbook: { type: f.pb_type, contact_roles: byLine(f.contact_roles), angle: f.angle, report: f.report, buyer: f.ideal_customer } } : {}),
     profile: { what_you_sell: f.one_liner, website: f.website, ...Object.fromEntries(ANSWER_KEYS.map((k) => [k, f.answers[k] || ""])) },
@@ -131,6 +134,13 @@ function More({ label, children, defaultOpen = false }: { label: string; childre
 }
 
 /** Chips: type and press Enter (or a comma, when allowed) to add; Backspace or x to remove. Value is newline-joined. */
+const EXCLUDE_PRESETS: [string, string][] = [
+  ["government", "Government bodies and public agencies"],
+  ["education", "Universities, colleges and schools"],
+  ["junior", "Junior, intern, student or graduate roles"],
+  ["recruiters", "Recruitment and staffing agencies"],
+];
+
 function TagInput({ value, onChange, label, placeholder, commas = true }: { value: string; onChange: (v: string) => void; label: string; placeholder?: string; commas?: boolean }) {
   const tags = value.split("\n").map((t) => t.trim()).filter(Boolean);
   const [draft, setDraft] = useState("");
@@ -497,6 +507,22 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
             </Row>
             <Row label="Ideal customer" htmlFor="c-ideal" hint="Claude uses this to decide who is a fit.">
               <Textarea id="c-ideal" value={f.ideal_customer} onChange={set("ideal_customer")} placeholder={isDefault ? "From Settings" : "Independent clinics with 1-3 locations. Not hospital groups."} className="min-h-20" />
+            </Row>
+            <Row label="Never email these" hint="Leads that match are skipped, even on autopilot, and their waiting emails are cancelled.">
+              <div className="space-y-3">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {EXCLUDE_PRESETS.map(([id, text]) => (
+                    <label key={id} className="flex items-start gap-2 text-[13.5px]">
+                      <input type="checkbox" className="mt-1" checked={f.ex_presets.includes(id)}
+                        onChange={(e) => setF((x) => ({ ...x, ex_presets: e.target.checked ? [...x.ex_presets, id] : x.ex_presets.filter((p) => p !== id) }))} />
+                      {text}
+                    </label>
+                  ))}
+                </div>
+                <TagInput label="Never email these" commas={false} value={f.ex_words} onChange={(v) => setF((x) => ({ ...x, ex_words: v }))}
+                  placeholder="e.g. careers@, .gov, Maximus, internship" />
+                <p className="text-[12px] text-muted">Your own words are checked against the company name, email, website and the job they're hiring for. careers@ means that inbox; .gov means websites and emails ending in .gov.</p>
+              </div>
             </Row>
           </div>
           {data.checks && <AuditChecks checks={data.checks} value={f.checks} onChange={(v) => setF((x) => ({ ...x, checks: v }))} />}

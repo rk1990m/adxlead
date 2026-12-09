@@ -324,3 +324,10 @@ account is closed without a refund.
   plan has no limit.
 - "Email support" in the help chat sends the recent questions and answers (not screenshots) to the AdxLead team, who
   reply by email.
+
+
+## Never email these (campaign setting)
+In a campaign, under Ideal customer, "Never email these" lets the user tick: government bodies, universities/colleges/schools,
+junior/intern/student/graduate roles, recruitment and staffing agencies, and add their own words (for example careers@, .gov,
+a company name). Matching leads are skipped even on autopilot and their waiting emails are cancelled. Nothing is excluded unless
+the user sets it.

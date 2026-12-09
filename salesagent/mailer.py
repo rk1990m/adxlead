@@ -262,6 +262,14 @@ def _send_pass(conn, cfg, now, sender, sleep, only_id=None):
         lead_cfg = campaigns.for_lead(conn, cfg, lead)
         camp = camps.get(lead["campaign_id"] or campaigns.default_id(conn))
         cold = m["kind"] in WINDOWED
+        if cold:
+            from . import leadrules
+            if leadrules.applies(lead_cfg):
+                why = leadrules.reject_reason(lead, (db.latest_audit(conn, lead["id"]) or {}).get("facts") or {},
+                                              leadrules.rules_of(lead_cfg))
+                if why:          # last check: the campaign's "Never email these" rules
+                    leadrules.stop(conn, lead["id"], why)
+                    continue
         if cold and (lead_cfg.get("_plan") or {}).get("expired"):
             continue          # trial over: queued cold emails wait; replies and proposals still go
         if cold:

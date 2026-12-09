@@ -21,6 +21,7 @@ export type CampaignSettings = {
   words?: Partial<Words>;
   goal?: string | null;
   inbound?: InboundSettings;
+  exclude?: { presets?: string[]; words?: string[] };
 };
 
 export type ReplyMode = "first10" | "instant" | "always";

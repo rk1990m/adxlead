@@ -303,7 +303,7 @@ def test_checkout_link_without_razorpay(conn, cfg):
 
 def test_daily_report(conn, cfg):
     contacted(conn, cfg)
-    text = report.build(conn)
+    text = report.build(conn, now=TUE_9AM_CHICAGO + timedelta(hours=1))   # the email was sent at the test's clock
     assert "Emails sent: first 1" in text and "Pipeline now" in text
 
 

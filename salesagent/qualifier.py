@@ -181,6 +181,12 @@ def qualify_lead(conn, lead, cfg):
         reasons.append("email is on the do-not-contact list")
     if is_recruiter(lead["company"]):
         reasons.append("recruiter/staffing company")
+    from . import leadrules
+    if not reasons and leadrules.applies(cfg):
+        why = leadrules.reject_reason(lead, (db.latest_audit(conn, lead["id"]) or {}).get("facts") or {},
+                                      leadrules.rules_of(cfg))
+        if why:
+            reasons.append(why)
     if reasons:
         db.update_lead(conn, lead["id"], fit_reason="; ".join(reasons))
         db.set_status(conn, lead["id"], "disqualified", "; ".join(reasons))

@@ -18,6 +18,7 @@ from functools import wraps
 
 from flask import Blueprint, Response, abort, jsonify, request, session
 
+from .. import leadrules
 from .. import abuse, insights, sequencer, newsletter, ses, goals, inbound, account_data, accounts, bookcal, mailer, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from .. import words as _words
@@ -1791,7 +1792,8 @@ def _clean_settings(data):
             "words": _words.clean(data.get("words")),
             "formats": formats.clean(data.get("formats")),
             "goal": goals.clean(data.get("goal")),
-            "inbound": _clean_inbound(data.get("inbound"))}
+            "inbound": _clean_inbound(data.get("inbound")),
+            "exclude": leadrules.clean(data.get("exclude"))}
 
 
 def _clean_inbound(d):

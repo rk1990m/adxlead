@@ -86,6 +86,11 @@ def work(conn, cfg, send=True):
         out["weekly_report"] = insights.send_weekly(conn, cfg)
     except Exception as exc:
         log.warning("Weekly report failed: %s", exc)
+    try:   # each campaign's "Never email these" (leadrules.py)
+        from . import leadrules
+        out["rejected"] = leadrules.sweep(conn, cfg)
+    except Exception as exc:
+        log.warning("Lead rules sweep failed: %s", exc)
     out["queued"] = sequencer.tick(conn, cfg)
     if send:
         out["sent"] = mailer.send_due(conn, cfg)

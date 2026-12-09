@@ -286,6 +286,11 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   drafts/account/day, trial draft limit). Prohibited offers (abuse.PROHIBITED) get a plan with every source off. Site: /solutions pages
   for exporters, manufacturers, wholesalers-distributors, professional-services, real-estate, education-training, healthcare-suppliers,
   logistics; /help/sales-plan. Tests: test_salesplan, test_hunter_salesplan, test_fit_check, test_writer_salesplan, test_plan_suggestions.
+- Never email these (`leadrules.py`, campaign settings `exclude` {presets, words}, campaign form "Never email these" under Ideal
+  customer, owner 2026-12-09): presets government | education | junior (junior/intern/student/graduate/entry-level/trainee roles)
+  | recruiters, plus the user's own words (`careers@` = that inbox, `.gov` = domain ending, else whole word in company, email,
+  website, job title). Nothing excluded unless the campaign sets it. Checked in the Qualifier, `leadrules.sweep` from `work`
+  (waiting leads disqualified, unsent first/followup/nurture skipped) and the send pass. Tests `tests/test_leadrules.py`.
 - `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,
   pages fetched with `net.fetch_page`); AI target suggestions; price file parsing. Nothing is saved there.
 

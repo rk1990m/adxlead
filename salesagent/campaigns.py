@@ -178,7 +178,9 @@ def merged(base, camp):
     if s.get("goal"):
         out["goal"] = s["goal"]              # what a win is and what replies offer next (goals.py)
     if s.get("inbound"):
-        out["inbound"] = s["inbound"]        # inbound reply mode, Direct proposal, goal links (inbound.py)
+        out["inbound"] = s["inbound"]
+    if s.get("exclude"):
+        out["exclude"] = s["exclude"]        # "Never email these" (leadrules.py)        # inbound reply mode, Direct proposal, goal links (inbound.py)
     pay = payment(camp)
     out["_payment"] = {"provider": pay.get("provider") or "", "link_url": pay.get("link_url") or ""}   # no secrets
     mode = camp["mode"] if "mode" in camp.keys() else "settings"
