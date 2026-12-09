@@ -12,7 +12,7 @@ Keys are stored with crypto.encrypt and only sent to the fixed API hosts below.
 import logging
 from datetime import datetime, timedelta, timezone
 
-from . import campaigns, crypto, net
+from . import campaigns, crypto, links, net
 from .config import env
 
 log = logging.getLogger(__name__)
@@ -78,7 +78,7 @@ def create_link(deal, lead, cfg, camp, http_post=None):
         if not s.get("secret"):
             raise RuntimeError("The Stripe secret key is missing for this campaign.")
         _one_interval(q)
-        return "stripe", None, f"{env('PUBLIC_BASE_URL').rstrip('/')}/pay/{deal['token']}", {"checkout": True}
+        return "stripe", None, f"{links.base(cfg)}/pay/{deal['token']}", {"checkout": True}
     if s["provider"] == "razorpay" and is_subscription(q):
         return (*_razorpay_subscription(deal, lead, q, currency, what, s, post), )
     if s["provider"] == "razorpay":
@@ -150,7 +150,7 @@ def stripe_checkout(deal, lead, cfg, camp, http_post=None):
     cur = (q.get("currency") or "USD").lower()
     auth = (s["secret"], "")
     post = http_post or net.post
-    page = f"{env('PUBLIC_BASE_URL').rstrip('/')}/proposal/{deal['token']}"
+    page = f"{links.base(cfg)}/proposal/{deal['token']}"
     sub = is_subscription(q)
     data = {"mode": "subscription" if sub else "payment", "success_url": page + "?paid=1", "cancel_url": page,
             "client_reference_id": f"deal-{deal['id']}", "metadata[deal_id]": str(deal["id"])}

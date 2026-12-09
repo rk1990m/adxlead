@@ -16,6 +16,7 @@ import { InboundPanel } from "@/components/inbound-panel";
 import { FormatsPanel, emptyFormats } from "@/components/formats-panel";
 import { DemandHints } from "@/components/demand";
 import { SalesPlanPanel } from "@/components/sales-plan-panel";
+import { LinkDns } from "@/components/integration-group";
 
 const lines = (v?: string[]) => (v || []).join("\n");
 const split = (v: string) => v.split(/\n|,/).map((x) => x.trim()).filter(Boolean);
@@ -30,7 +31,7 @@ type Form = {
   provider: string; link_url: string; instructions: string; razorpay_key_id: string; razorpay_key_secret: string; stripe_secret: string; stripe_webhook_secret: string; razorpay_webhook_secret: string;
   markets: string; niches: string; cities: string; search_terms: string; countries: string; hiring_keywords: string; funding: boolean; agency_reviews: boolean;
   ideal_customer: string; min_score: string; d1: string; d2: string;
-  mailbox_ids: number[]; from_name: string; checks: string[]; reply_mailbox_ids: number[]; window: string; gap_minutes: string; verify_strict: boolean; daily_leads: string; daily_auto: boolean;
+  mailbox_ids: number[]; from_name: string; checks: string[]; reply_mailbox_ids: number[]; window: string; gap_minutes: string; verify_strict: boolean; link_domain: string; daily_leads: string; daily_auto: boolean;
   pb_type: string; contact_roles: string; angle: string; report: boolean; answers: BusinessProfile;
   interest: Interest;
   words: Partial<Words>;
@@ -58,7 +59,7 @@ function toForm(c: Campaign | undefined, defaultMode: Form["mode"]): Form {
     min_score: s.qualifier?.min_score != null ? String(s.qualifier.min_score) : "",
     d1: d[0] ? String(d[0]) : "", d2: d.length ? String(d[d.length - 1]) : "",
     mailbox_ids: c?.mailbox_ids || [], from_name: s.sending?.from_name || "", checks: s.auditor?.checks || [],
-    daily_leads: h.daily_leads ? String(h.daily_leads) : "", daily_auto: !!h.daily_auto, window: s.sending?.window || "morning", gap_minutes: s.sending?.gap_minutes ? String(s.sending.gap_minutes) : "3", verify_strict: !!s.sending?.verify_strict,
+    daily_leads: h.daily_leads ? String(h.daily_leads) : "", daily_auto: !!h.daily_auto, window: s.sending?.window || "morning", gap_minutes: s.sending?.gap_minutes ? String(s.sending.gap_minutes) : "3", verify_strict: !!s.sending?.verify_strict, link_domain: s.sending?.link_domain || "",
     reply_mailbox_ids: s.sending?.reply_mailbox_ids?.length ? s.sending.reply_mailbox_ids : s.sending?.reply_mailbox_id ? [s.sending.reply_mailbox_id] : [],
     pb_type: c?.playbook?.type || "", contact_roles: lines(c?.playbook?.contact_roles), angle: c?.playbook?.angle || "",
     report: c?.playbook ? !!c.playbook.report : false, answers: { ...(c?.profile || {}) },
@@ -86,7 +87,7 @@ function toPayload(f: Form) {
         hiring: { keywords: split(f.hiring_keywords) }, funding: { enabled: f.funding }, agency_reviews: { enabled: f.agency_reviews }, daily_leads: f.daily_auto ? "0" : f.daily_leads || "0", daily_auto: f.daily_auto },
       qualifier: { ideal_customer: f.ideal_customer, min_score: f.min_score },
       sequence: { followup_days: f.d1 && f.d2 ? [f.d1, f.d2] : [] },
-      sending: { from_name: f.from_name, reply_mailbox_ids: f.reply_mailbox_ids, window: f.window, gap_minutes: f.gap_minutes || "3", verify_strict: f.verify_strict },
+      sending: { from_name: f.from_name, reply_mailbox_ids: f.reply_mailbox_ids, window: f.window, gap_minutes: f.gap_minutes || "3", verify_strict: f.verify_strict, link_domain: f.link_domain.trim() },
       auditor: { checks: f.checks },
       interest: f.interest,
       words: f.words,
@@ -98,6 +99,17 @@ function toPayload(f: Form) {
     ...(f.pb_type ? { playbook: { type: f.pb_type, contact_roles: byLine(f.contact_roles), angle: f.angle, report: f.report, buyer: f.ideal_customer } } : {}),
     profile: { what_you_sell: f.one_liner, website: f.website, ...Object.fromEntries(ANSWER_KEYS.map((k) => [k, f.answers[k] || ""])) },
   };
+}
+
+/** The business's own domain from a web address or email: "https://www.shop.co.uk/x" -> "shop.co.uk". */
+export function baseDomain(v: string): string {
+  let host = (v || "").trim().toLowerCase();
+  if (host.includes("@")) host = host.split("@").pop() || "";
+  host = host.replace(/^https?:\/\//, "").split(/[/?#:]/)[0].replace(/^www\./, "");
+  const parts = host.split(".").filter(Boolean);
+  if (parts.length < 2) return "";
+  const two = parts.slice(-2).join(".");
+  return /^(co|com|org|net|ac|gov|edu)\.[a-z]{2}$/.test(two) && parts.length > 2 ? parts.slice(-3).join(".") : two;
 }
 
 function Row({ label, hint, children, htmlFor }: { label: string; hint?: string; children: React.ReactNode; htmlFor?: string }) {
@@ -298,6 +310,11 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
   const chosenHot = f.reply_mailbox_ids.length ? hotChoices.filter((b) => f.reply_mailbox_ids.includes(b.id)) : hotBoxes.filter((b) => b.status === "active");
   const defaultBoxes = boxes.some((b) => b.is_main) ? boxes.filter((b) => b.is_main) : boxes.filter((b) => b.status === "active");
   const chosenBoxes = f.mailbox_ids.length ? boxes.filter((b) => f.mailbox_ids.includes(b.id)) : defaultBoxes;
+  const site = baseDomain(f.website);
+  // a mailbox of another business picked here: warn, don't block (some people keep one shared mailbox on purpose)
+  const otherBoxes = site ? [...chosenBoxes, ...chosenHot].filter((b, i, all) => all.findIndex((x) => x.id === b.id) === i)
+    .filter((b) => { const d = baseDomain(b.address || b.from_email || ""); return d && d !== site; }) : [];
+  const linkSite = baseDomain(f.link_domain);
 
   const items = f.price_list.filter((i) => i.name.trim()).length;
   const summary: { label: string; value: React.ReactNode; done: boolean; step: number }[] = [
@@ -585,11 +602,28 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
             {hotChoices.length > 0 && !chosenHot.length && <p className="mt-2 text-[12.5px] text-muted">None picked: replies go from the cold mailbox that first wrote to the lead.</p>}
             {chosenHot.some((b) => b.role !== "replies") && <p className="mt-2 text-[12.5px] text-amber">A cold email mailbox is picked for hot leads. In this campaign it answers hot leads only.</p>}
           </div>
+          {otherBoxes.length > 0 && (
+            <p role="status" className="mt-3 max-w-[72ch] rounded-[var(--radius-control)] border border-amber/40 bg-amber-tint px-3 py-2 text-[12.5px] text-amber">
+              {otherBoxes.map((b) => b.address || b.from_email).join(", ")} {otherBoxes.length > 1 ? "are" : "is"} not on {site}, this campaign&apos;s website.
+              People will get this business&apos;s emails from another domain, which confuses them and spam filters. Pick a mailbox on {site} unless you share one on purpose.
+            </p>)}
           <More label="Follow-up timing">
             <Row label="Days before each follow-up" hint="Two follow-ups: days after email 1, then days after the follow-up. Empty: 3 and 7.">
               <div className="flex items-center gap-2">{(["d1", "d2"] as const).map((k) => <div key={k} className="w-20"><Input aria-label={k === "d1" ? "Days to the follow-up" : "Days to the last follow-up"} type="number" min={1} max={60} value={f[k]} onChange={set(k)} placeholder={{ d1: "3", d2: "7" }[k]} /></div>)}</div>
             </Row>
           </More>
+        </Panel>}
+
+        {show(2) && <Panel title="Links in emails">
+          <p className="mb-3 max-w-[72ch] text-[13px] text-muted">Unsubscribe, report, proposal, payment and booking links in this campaign&apos;s emails open on this address.
+            Running another business on its own domain? Give it its own, e.g. https://link.{site || "yourbusiness.com"}. Empty: the Public address in Settings, Integrations.</p>
+          <div className="max-w-md"><Field label="Link address" htmlFor="c-linkdomain" hint="Optional. On this business's own domain.">
+            <Input id="c-linkdomain" inputMode="url" value={f.link_domain} onChange={set("link_domain")} placeholder={`https://link.${site || "yourbusiness.com"}`} /></Field></div>
+          {f.link_domain.trim() && site && linkSite && linkSite !== site && (
+            <p className="mt-2 text-[12.5px] text-amber">{linkSite} is not this campaign&apos;s website ({site}). Links on another business&apos;s domain look odd to people and to spam filters.</p>)}
+          {campaign && (campaign.settings.sending?.link_domain || "") === f.link_domain.trim() && f.link_domain.trim()
+            ? <LinkDns campaignId={campaign.id} />
+            : f.link_domain.trim() ? <p className="mt-2 text-[12.5px] text-muted">Save the campaign, then this shows the DNS record to add and checks it.</p> : null}
         </Panel>}
 
         {show(2) && (campaign

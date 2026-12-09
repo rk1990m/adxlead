@@ -153,6 +153,8 @@ def merged(base, camp):
         out.setdefault("sending", {})["verify_strict"] = True
     if snd.get("window") in WINDOWS:          # when cold emails go, in the lead's own time
         out.setdefault("sending", {}).update(window=snd["window"], window_start="09:00", window_end=WINDOWS[snd["window"]])
+    from . import links as _links
+    out["link_base"] = _links.of_campaign_settings(s)     # this business's own link domain ("" = the account's)
     reply_ids = [int(i) for i in (snd.get("reply_mailbox_ids") or []) if str(i).isdigit()]
     if not reply_ids and snd.get("reply_mailbox_id"):
         reply_ids = [int(snd["reply_mailbox_id"])]      # older campaigns saved one hot leads mailbox
@@ -254,15 +256,20 @@ def merged(base, camp):
 def for_lead(conn, cfg, lead):
     """Settings for working on this lead. Safe to call twice: returns cfg unchanged if it already matches."""
     cid = (lead["campaign_id"] if lead is not None and "campaign_id" in lead.keys() else None) or default_id(conn)
+    from . import links as _links
     if cfg.get("_campaign", {}).get("id") == cid and cid is not None:
+        _links.remember(cfg)
         return cfg
     camp = get(conn, cid)
     if camp is None:
+        _links.remember(None)
         return cfg
     base = cfg.get("_base", cfg)
     out = merged(base, camp)
     out["_base"] = base
-    return with_plan(conn, out, camp)
+    out = with_plan(conn, out, camp)
+    _links.remember(out)
+    return out
 
 
 def with_plan(conn, out, camp):

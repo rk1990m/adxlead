@@ -564,7 +564,7 @@ def send_test(conn, cfg, campaign_id, to, client=None):
 def _person(conn, q, acct):
     if q["lead_id"]:
         lead = conn.execute("SELECT * FROM leads WHERE id=?", (q["lead_id"],)).fetchone()
-        return lead and {"name": lead["contact_name"] or "", "company": lead["company"] or "", "unsubscribe": optout.url(lead)}
+        return lead and {"name": lead["contact_name"] or "", "company": lead["company"] or "", "unsubscribe": optout.url(lead, {})}
     ct = conn.execute("SELECT * FROM news_contacts WHERE id=? AND status='active'", (q["contact_id"],)).fetchone() if q["contact_id"] else None
     return ct and {"name": ct["name"] or "", "company": ct["company"] or "", "unsubscribe": optout.contact_url(ct, acct)}
 

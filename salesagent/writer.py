@@ -206,8 +206,9 @@ SYSTEM = ("You write short B2B sales emails that sound like a real founder wrote
           "clients or results. Plain text only. Never compare prices with any country.")
 
 
-def audit_url(lead):
-    base = env("PUBLIC_BASE_URL").rstrip("/")
+def audit_url(lead, cfg=None):
+    from . import links
+    base = links.base(cfg)
     return f"{base}/audit/{lead['audit_token']}" if base and lead["audit_token"] else None
 
 
@@ -369,7 +370,7 @@ def write_reviewed(conn, lead, step, cfg, previous=""):
     pb = cfg.get("playbook") or {}
     roles = (((audit or {}).get("facts") or {}).get("hiring") or {}).get("roles") or []
     report = bool(plan["report"]) if plan else pb.get("report", True)
-    done = formats.render(conn, lead, cfg, step, audit_url(lead) if report else None, roles[0] if roles else None, audit)
+    done = formats.render(conn, lead, cfg, step, audit_url(lead, cfg) if report else None, roles[0] if roles else None, audit)
     if done:          # the campaign's approved format: the user's own words, no AI per email
         fid, subject, body = done
         review = {"ok": True, "score": None, "notes": [f"approved format {fid}"], "format": fid}
@@ -387,7 +388,7 @@ def write_reviewed(conn, lead, step, cfg, previous=""):
                 out = llm.ask_json(prompt + feedback, system=SYSTEM, **llm.task("cold"))
                 s, b = (out.get("subject") or "").strip(), (out.get("body") or "").strip()
                 bad = guard.problems(f"{s}\n{b}", offer, guard_facts,
-                                     extra_urls=(audit_url(lead), lead["website"], lead["domain"]),   # their own site is fine
+                                     extra_urls=(audit_url(lead, cfg), lead["website"], lead["domain"]),   # their own site is fine
                                      outside_text=_outside(lead, audit))
                 if bad:
                     log.warning("Writer: AI email for %s held back (%s); using the template", lead["company"], "; ".join(bad[:3]))

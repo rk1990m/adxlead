@@ -30,8 +30,9 @@ MIN_GAP_DAYS = 7                # between revival emails, even for older proposa
 START_WITHIN_DAYS = 60          # proposals older than this are left alone
 
 
-def proposal_url(deal):
-    base = env("PUBLIC_BASE_URL").rstrip("/")
+def proposal_url(deal, cfg=None):
+    from . import links
+    base = links.base(cfg)
     return f"{base}/proposal/{deal['token']}"
 
 
@@ -184,7 +185,7 @@ def _list_proposal_email(deal, lead, cfg, url, how_to_pay, auto=False):
     body = f"""{'Hi ' + first[0] + ',' if first else 'Hi,'}
 
 Thanks for your time. Here is your proposal:
-{proposal_url(deal)}
+{proposal_url(deal, cfg)}
 
 Summary
 {items}
@@ -210,7 +211,7 @@ def proposal_email(deal, lead, cfg, url, how_to_pay=None, auto=False):
     body = f"""{hi}
 
 Thanks for the call. As promised, here is your proposal:
-{proposal_url(deal)}
+{proposal_url(deal, cfg)}
 
 Summary
 - {q['package_name']} plan, {q['billing']}: {q['seats']} seat(s), {q['hours_per_period']} hours per {q['period']} each
@@ -334,7 +335,7 @@ def tick(conn, cfg, now=None, http_get=None):
             text = ("Just checking you saw the proposal - happy to adjust anything." if n == 0 else
                     f"Quick reminder that the proposal is valid until {deal['quote']['valid_until']}. "
                     "If the timing isn't right, just let me know.")
-            body = f"{'Hi ' + first[0] + ',' if first else 'Hi,'}\n\n{text}\n\n{proposal_url(deal)}" + short_signature(lcfg["offer"])
+            body = f"{'Hi ' + first[0] + ',' if first else 'Hi,'}\n\n{text}\n\n{proposal_url(deal, lcfg)}" + short_signature(lcfg["offer"])
             db.add_message(conn, lead["id"], "proposal", f"Re: Your {lcfg['offer']['company']} proposal", body,
                            status="approved", step=n + 1)
             conn.execute("UPDATE deals SET followups_sent=? WHERE id=?", (n + 1, deal["id"]))
@@ -365,7 +366,7 @@ def revive(conn, deal, cfg, now):
     if 0 < r < len(days) and deal.get("revived_at") and now < parse(deal["revived_at"]) + timedelta(days=MIN_GAP_DAYS):
         return 0
     if r < len(days) and now >= sent + timedelta(days=int(days[r])):
-        url = proposal_url(deal)
+        url = proposal_url(deal, lcfg)
         hi = f"Hi {optout.plain_first(lead['contact_name'])}," if optout.plain_first(lead["contact_name"]) else "Hi,"
         if r == 0:
             fallback = (f"{hi}\n\nCircling back on the proposal. If the timing, scope or start date isn't right, tell me "

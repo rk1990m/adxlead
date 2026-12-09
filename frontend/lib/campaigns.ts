@@ -14,7 +14,7 @@ export type CampaignSettings = {
   };
   qualifier?: { ideal_customer?: string; min_score?: number | null };
   sequence?: { followup_days?: number[] };
-  sending?: { daily_limit?: number | null; from_name?: string; window?: string; gap_minutes?: number | null; verify_strict?: boolean; reply_mailbox_id?: number | null; reply_mailbox_ids?: number[] };
+  sending?: { daily_limit?: number | null; from_name?: string; window?: string; gap_minutes?: number | null; verify_strict?: boolean; reply_mailbox_id?: number | null; reply_mailbox_ids?: number[]; link_domain?: string };
   auditor?: { checks?: string[] };
   interest?: Interest;
   formats?: Formats;

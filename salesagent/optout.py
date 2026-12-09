@@ -179,7 +179,7 @@ def parse_contact(tok):
 
 
 def contact_url(contact, account_id):
-    base = env("PUBLIC_BASE_URL").rstrip("/")
+    base = env("PUBLIC_BASE_URL").rstrip("/")     # newsletters are account-wide: the account's Public address
     t = contact_token(contact["id"], account_id)
     return f"{base}/u/{t}" if base and t else None
 
@@ -190,8 +190,9 @@ def lead_id_from(tok):
     return lid if acct == 1 else None
 
 
-def url(lead):
-    base = env("PUBLIC_BASE_URL").rstrip("/")
+def url(lead, cfg=None):
+    from . import links
+    base = links.base(cfg)
     t = token(lead["id"]) if lead else None
     return f"{base}/u/{t}" if base and t else None
 

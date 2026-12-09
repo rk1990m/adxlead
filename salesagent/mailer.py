@@ -333,7 +333,7 @@ def _send_pass(conn, cfg, now, sender, sleep, only_id=None):
         brand_pair = brand_link(lead_cfg.get("offer"))
         if brand_pair and has_brand(m["body"], brand_pair):
             extra["brand"] = brand_pair
-        unsub = optout.url(lead) if cold else None
+        unsub = optout.url(lead, lead_cfg) if cold else None
         if unsub:
             extra["unsubscribe_url"] = unsub
         try:

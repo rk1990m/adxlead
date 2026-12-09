@@ -163,6 +163,10 @@ them first and people who booked a call.
   replies, proposals and payment emails; showing it in cold emails can hurt inbox placement.
 - Own link domain (for report, proposal and unsubscribe links): Settings, Integrations. Guide:
   https://adxlead.com/help/link-domain
+- Several businesses in one account: each campaign can have its own link address (campaign, Sending step, "Links in
+  emails"), e.g. link.secondbusiness.com, with its own DNS record shown there. Empty = the Settings address. A new
+  link domain is switched on by us after the DNS is right, usually within a day. Pick mailboxes on that business's own
+  domain too (the campaign warns when one isn't). Businesses allowed: Starter and Growth 1, Agency 10.
 - Newsletters (AdxLead Bulk): left menu, Inbound, Bulk email. The customer verifies their own sending domain (we
   suggest a subdomain like news.theirdomain.com) by adding the DNS records shown (DKIM CNAMEs, a bounce MX and SPF
   TXT), writes a plain-text newsletter, sends themselves a test, then sends. Included each month: Starter 1,000,

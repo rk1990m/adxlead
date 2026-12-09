@@ -16,14 +16,14 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
-from flask import Blueprint, Response, abort, jsonify, request, session
+from flask import Blueprint, Response, abort, g, jsonify, request, session
 
-from .. import leadrules
+from .. import leadrules, links
 from .. import abuse, insights, sequencer, newsletter, ses, goals, inbound, account_data, accounts, bookcal, mailer, formats, platform_mail, support, team, telegram, twofa, auditor, billing, booking, brand, bulk, campaigns, closer, crypto, db, deals, hunter, llm, mailboxes, master, net, notify, optout, payments, plans, playbook, pricing, qualifier, report, site_import, tools, vault
 from .. import settings_store as ss
 from .. import words as _words
 from ..config import account_env, env
-from ..schedule import iso
+from ..schedule import iso, parse as parse_iso
 
 log = logging.getLogger(__name__)
 bp = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -909,8 +909,16 @@ def leads_export():
 
 
 def _report_url(lead):
-    base = env("PUBLIC_BASE_URL").rstrip("/")
-    return f"{base}/audit/{lead['audit_token']}" if lead["audit_token"] else None
+    """The report link on the lead's campaign link domain (else the account's Public address)."""
+    if not lead["audit_token"]:
+        return None
+    cid = lead["campaign_id"] if "campaign_id" in lead.keys() else None
+    memo = g.setdefault("link_bases", {})          # one lookup per campaign per request (the audits list has 300)
+    if cid not in memo:
+        camp = campaigns.get(conn(), cid) if cid else None
+        memo[cid] = links.base(campaigns.merged(cfg(), camp) if camp is not None else {})
+    base = memo[cid]
+    return f"{base}/audit/{lead['audit_token']}" if base else None
 
 
 @bp.get("/leads/<int:lead_id>")
@@ -1310,13 +1318,13 @@ def auditor_run():
 def audits_list():
     items = []
     for r in conn().execute(
-            "SELECT l.id, l.company, l.domain, l.website, l.email, l.status, l.score, l.audit_token, l.audit_views, "
+            "SELECT l.id, l.campaign_id, l.company, l.domain, l.website, l.email, l.status, l.score, l.audit_token, l.audit_views, "
             "a.issues, a.facts, a.created_at AS audited_at FROM leads l JOIN audits a ON a.id = "
             "(SELECT MAX(id) FROM audits WHERE lead_id=l.id) ORDER BY a.id DESC LIMIT 300"):
         d = dict(r)
         d["issues"] = json.loads(d["issues"])
         d["facts"] = json.loads(d["facts"])
-        d["report_url"] = f"{env('PUBLIC_BASE_URL').rstrip('/')}/audit/{d['audit_token']}" if d["audit_token"] else None
+        d["report_url"] = _report_url(r)
         items.append(d)
     return jsonify(items=items)
 
@@ -1621,8 +1629,9 @@ def deal_create():
 
 def _deal_detail(did):
     d = deals.get_deal(conn(), did) or abort(404)
-    d["url"] = deals.proposal_url(d)
-    d["lead"] = dict(db.get_lead(conn(), d["lead_id"]))
+    lead = db.get_lead(conn(), d["lead_id"])
+    d["url"] = deals.proposal_url(d, campaigns.for_lead(conn(), cfg(), lead))
+    d["lead"] = dict(lead)
     return d
 
 
@@ -1802,7 +1811,8 @@ def _clean_settings(data):
                         "gap_minutes": _num(snd.get("gap_minutes"), 1, 30),
                         "verify_strict": bool(snd.get("verify_strict")),
                         "window": snd.get("window") if snd.get("window") in campaigns.WINDOWS else None,
-                        "reply_mailbox_ids": _reply_boxes(snd.get("reply_mailbox_ids"), snd.get("reply_mailbox_id"))},
+                        "reply_mailbox_ids": _reply_boxes(snd.get("reply_mailbox_ids"), snd.get("reply_mailbox_id")),
+                        "link_domain": links.clean(snd.get("link_domain"))},
             "auditor": {"checks": [x for x in ((data.get("auditor") or {}).get("checks") or []) if x in auditor.ALL_CHECKS]},
             "interest": booking.clean(data.get("interest")),
             "words": _words.clean(data.get("words")),
@@ -1888,7 +1898,7 @@ def _campaign_out(camp, with_stats=False):
                        "razorpay_key_id": pay.get("razorpay_key_id", ""), "razorpay_secret_set": bool(pay.get("razorpay_key_secret")),
                        "stripe_secret_set": bool(pay.get("stripe_secret")),
                        "stripe_webhook_set": bool(pay.get("stripe_webhook_secret")), "razorpay_webhook_set": bool(pay.get("razorpay_webhook_secret")),
-                       "webhook_urls": {p_: f"{env('PUBLIC_BASE_URL').rstrip('/')}/webhooks/{p_}/"
+                       "webhook_urls": {p_: f"{links.base(campaigns.merged(cfg(), camp))}/webhooks/{p_}/"
                                         f"{'' if not db.is_tenant(conn()) else str(db.account_id_of(conn())) + '/'}{camp['id']}" for p_ in ("stripe", "razorpay")},
                        "effective": payments.settings_for(cfg(), camp)["provider"]}}
     out["format_stats"] = formats.stats(c, camp["id"])
@@ -2621,8 +2631,8 @@ def campaign_inbound(cid):
     """The campaign's capture link (on the user's own link domain), a form snippet and the last 30 days."""
     from .. import inbound
     c = conn()
-    campaigns.get(c, cid) or abort(404)
-    base = (env("PUBLIC_BASE_URL") or "").rstrip("/")
+    camp = campaigns.get(c, cid) or abort(404)
+    base = links.base(campaigns.merged(cfg(), camp))
     src = inbound.source_for(c, cid) if base else inbound.source_for(c, cid, create=False)
     url = f"{base}/in/{src['token']}" if base and src else None
     boxes = [{"id": m["id"], "address": mailboxes.address(m) or "", "on": m["inbound_campaign_id"] == cid}
@@ -2830,11 +2840,12 @@ def campaign_inbound_renew(cid):
     if body().get("confirm") is not True:
         return jsonify(error="confirm", message="Confirm: the old link stops working at once."), 400
     c = conn()
-    campaigns.get(c, cid) or abort(404)
-    if not env("PUBLIC_BASE_URL"):
+    camp = campaigns.get(c, cid) or abort(404)
+    base = links.base(campaigns.merged(cfg(), camp))
+    if not base:
         return jsonify(error="needs_domain", message="Set your own link domain first (Settings, Integrations)."), 400
     src = inbound.renew(c, cid)
-    return jsonify(url=f"{env('PUBLIC_BASE_URL').rstrip('/')}/in/{src['token']}")
+    return jsonify(url=f"{base}/in/{src['token']}")
 
 
 @bp.delete("/mailboxes/<int:mid>")
@@ -3693,16 +3704,58 @@ def admin_customers_paused():
 @bp.get("/settings/link-dns")
 @api_login_required
 def link_dns():
-    """The DNS record the user adds so links in their emails use their own domain, and whether it already works."""
+    """The DNS record the user adds so links in their emails use their own domain, and whether it already works.
+    ?campaign=<id> checks that campaign's own link domain (a second business on its own domain); ?host= checks an
+    address typed in the form before it is saved."""
     from urllib.parse import urlparse
     server = [env("SERVER_PUBLIC_IP")] if net.ip_allowed(env("SERVER_PUBLIC_IP") or "") else _ips(request.host.split(":")[0])
-    host = (urlparse(env("PUBLIC_BASE_URL") or "").hostname or "").lower()
+    url = env("PUBLIC_BASE_URL") or ""
+    if request.args.get("host"):
+        try:
+            url = links.clean(request.args["host"])
+        except ValueError as exc:
+            return jsonify(error="bad_request", message=str(exc)), 400
+    elif request.args.get("campaign", "").isdigit():
+        camp = campaigns.get(conn(), int(request.args["campaign"])) or abort(404)
+        url = links.of_campaign_settings(campaigns._json(camp["settings"])) or url
+    host = (urlparse(url).hostname or "").lower()
     parts = host.split(".")
     name, domain = (parts[0], ".".join(parts[1:])) if len(parts) > 2 else ("@" if host else "link", host)
     found = _ips(host) if host else []
     points = bool(found) and bool(server) and set(found) & set(server) != set()
+    https_ok = _link_https_ok(host) if points else (None if not host else False)
+    if points and not https_ok:
+        _ask_owner_to_serve(host)
     return jsonify(server_ips=server, host=host, record={"type": "A", "name": name, "domain": domain, "value": server[0] if server else ""},
-                   found_ips=found, points=points if host else None)
+                   found_ips=found, points=points if host else None, https=https_ok)
+
+
+def _ask_owner_to_serve(host):
+    """A link domain points here but the server doesn't serve it yet: tell the platform owner (once a day per domain)
+    the one command that adds it. Never the customer's own alert address."""
+    pc = _app().platform_conn()
+    key = f"link_domain_asked:{host}"
+    last = db.get_setting(pc, key)
+    if last and (now() - parse_iso(last)).total_seconds() < 86400:
+        return
+    db.set_setting(pc, key, iso(now()))
+    pc.commit()
+    who = db.account_id_of(conn())
+    with account_env(None):
+        notify.owner(f"Link domain to add: {host}",
+                     f"Account {who} set the link domain {host}. Its DNS points to this server, but the server doesn't "
+                     f"serve it yet, so links in that account's emails won't open.\n\nOn the server run:\n"
+                     f"cd ~/adxlead && sudo bash deploy/add-link-domain.sh {host}")
+
+
+def _link_https_ok(host):
+    """True when https://host already serves this app's public pages (the server has the domain and its certificate).
+    DNS alone isn't enough: a new link domain also has to be added on the server once."""
+    try:
+        r = net.fetch_page(f"https://{host}/privacy", timeout=5, max_bytes=200_000, max_seconds=8)
+        return r.status_code == 200 and "privacy" in (r.text or "").lower()
+    except Exception:
+        return False
 
 
 def _visible_env_fields():

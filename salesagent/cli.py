@@ -332,7 +332,7 @@ def main(argv=None):
         if args.send:
             deals.send_proposal(conn, did, cfg)
         d = deals.get_deal(conn, did)
-        out = {"deal_id": did, "proposal": deals.proposal_url(d), "first_payment": d["quote"]["first_payment"],
+        out = {"deal_id": did, "proposal": deals.proposal_url(d, campaigns.for_lead(conn, cfg, db.get_lead(conn, d["lead_id"]))), "first_payment": d["quote"]["first_payment"],
                "discounts": d["quote"]["discounts"], "sent": args.send}
     elif args.cmd == "report":
         print(report.build(conn))

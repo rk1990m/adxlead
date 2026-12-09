@@ -47,7 +47,9 @@ def _is_known(amount, known):
 
 def problems(text, offer, facts="", extra_urls=(), outside_text="", max_len=1500):
     """Reasons the text must not go out automatically. Empty list = fine."""
-    allowed = {_host(u) for u in (offer.get("booking_link"), env("PUBLIC_BASE_URL"), offer.get("website"), *extra_urls) if u}
+    from . import links
+    allowed = {_host(u) for u in (offer.get("booking_link"), env("PUBLIC_BASE_URL"), links.base(), offer.get("website"),
+                                  *extra_urls) if u}
     allowed.discard("")
     allowed |= TECH_NAMES
     out = []

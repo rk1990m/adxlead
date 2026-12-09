@@ -29,7 +29,7 @@ import secrets
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import db, mailboxes, notify, optout
+from . import db, links, mailboxes, notify, optout
 from .config import env
 from .schedule import iso, parse
 
@@ -119,7 +119,7 @@ def settings_for(cfg):
     mode = s.get("mode") or ("link" if own_link(cfg.get("offer", {})) else "ask_time")
     if mode == "booking" and ((cfg.get("_plan") or {}).get("booking") is False or not b.get("weekdays")):
         mode = "ask_time"                      # the trial (or a page with no open days) asks for a time instead
-    needs_domain = mode == "booking" and not env("PUBLIC_BASE_URL")
+    needs_domain = mode == "booking" and not links.base(cfg)
     if needs_domain:
         mode = "ask_time"                      # no link domain of their own: never send leads to the app's domain
     if mode == "link" and not own_link(cfg.get("offer", {})):
@@ -164,8 +164,8 @@ def rule_reply(conn, lead, cfg):
 
 
 # ---------------------------------------------------------------- links
-def _base():
-    return (env("PUBLIC_BASE_URL") or "").rstrip("/")     # the user's own link domain only (settings_for checks it)
+def _base(cfg=None):
+    return links.base(cfg)     # the campaign's / user's own link domain only (settings_for checks it)
 
 
 def invite(conn, lead, cfg):
@@ -184,7 +184,7 @@ def invite(conn, lead, cfg):
 
 
 def invite_url(conn, lead, cfg):
-    return f"{_base()}/book/{invite(conn, lead, cfg)['token']}"
+    return f"{_base(cfg)}/book/{invite(conn, lead, cfg)['token']}"
 
 
 def by_token(conn, token):
@@ -267,9 +267,9 @@ def ics(row, lead, cfg, cancelled=False):
     offer = cfg.get("offer", {})
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     fmt = lambda v: parse(v).strftime("%Y%m%dT%H%M%SZ")
-    host = re.sub(r"^https?://", "", _base()).split("/")[0] or "adxlead"
+    host = re.sub(r"^https?://", "", _base(cfg)).split("/")[0] or "adxlead"
     who = " and ".join(x for x in (offer.get("company"), lead["company"]) if x)
-    desc = (f"Call link: {b['meeting_link']}\n" if b.get("meeting_link") else "") + f"Change or cancel: {_base()}/book/{row['token']}"
+    desc = (f"Call link: {b['meeting_link']}\n" if b.get("meeting_link") else "") + f"Change or cancel: {_base(cfg)}/book/{row['token']}"
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//AdxLead//Booking//EN", "CALSCALE:GREGORIAN",
              f"METHOD:{'CANCEL' if cancelled else 'PUBLISH'}", "BEGIN:VEVENT", f"UID:booking-{row['id']}-{row['token'][:10]}@{host}",
              f"SEQUENCE:{int(row['sequence'] or 0)}", f"DTSTAMP:{stamp}", f"DTSTART:{fmt(row['start_at'])}",
@@ -370,7 +370,7 @@ def book(conn, token, start, tz_name, note, cfg, now=None, sender=None):
                f"Hi {lead['contact_name'] or 'there'},\n\nYour {s['booking']['duration']}-minute call is "
                f"{'now ' if moved else ''}booked for {when(chosen, lead_tz)}.\n"
                + (f"Join here: {link}\n" if link else "We'll email you the call link before the call.\n")
-               + f"\nThe calendar invite is attached. To change or cancel: {_base()}/book/{token}", cal, sender)
+               + f"\nThe calendar invite is attached. To change or cancel: {_base(cfg)}/book/{token}", cal, sender)
     _tell_user(conn, cfg, f"{'Call moved' if moved else 'New call booked'}: {lead['company']}",
                f"{_lead_line(lead)}\n{when(chosen, owner_tz)}" + (f"\nTheir note: {row['note']}" if row["note"] else "")
                + ("" if link else "\nNo call link is set in the campaign: send them one."), cal)
@@ -403,12 +403,12 @@ def cancel(conn, row, by, cfg, sender=None, reason=""):
         _mail_lead(conn, lead, cfg, "Call cancelled",
                    f"Hi {lead['contact_name'] or 'there'},\n\nI'm sorry, I have to cancel our call on {when(start, lead_tz)}."
                    + (f"\n{reason.strip()[:500]}" if reason.strip() else "")
-                   + (f"\n\nYou can pick another time here: {_base()}/book/{row['token']}" if s["mode"] == "booking" else
+                   + (f"\n\nYou can pick another time here: {_base(cfg)}/book/{row['token']}" if s["mode"] == "booking" else
                       "\n\nReply to this email and we'll find another time."), cal, sender)
     else:
         _mail_lead(conn, lead, cfg, "Call cancelled",
                    f"Hi {lead['contact_name'] or 'there'},\n\nYour call on {when(start, lead_tz)} is cancelled. "
-                   f"If you'd like another time, pick one here: {_base()}/book/{row['token']}", cal, sender)
+                   f"If you'd like another time, pick one here: {_base(cfg)}/book/{row['token']}", cal, sender)
         _tell_user(conn, cfg, f"Call cancelled: {lead['company']}",
                    f"{_lead_line(lead)} cancelled the call on {when(start, _zone(s['booking']['tz'], 'UTC'))}.", cal)
     return row
@@ -438,7 +438,7 @@ def tick(conn, cfg, now=None, sender=None):
                            f"Hi {lead['contact_name'] or 'there'},\n\nA quick reminder of our call on "
                            f"{when(start, _zone(row['lead_tz'], s['booking']['tz']))}."
                            + (f"\nJoin here: {link}" if link else "")
-                           + f"\n\nNeed another time? {_base()}/book/{row['token']}", ics(row, lead, lcfg), sender)
+                           + f"\n\nNeed another time? {_base(lcfg)}/book/{row['token']}", ics(row, lead, lcfg), sender)
                 n += 1
             conn.execute("UPDATE bookings SET reminded_lead_at=? WHERE id=?", (iso(now), row["id"]))
         if row["reminded_owner_at"] is None and start - now <= OWNER_REMINDER:
@@ -518,7 +518,7 @@ def rebook_link(conn, lead, cfg, row=None):
     """Where a lead picks a new time: their booking page, the user's own link, or "" (ask by email)."""
     s = settings_for(cfg)
     if s["mode"] == "booking" and row is not None:
-        return f"{_base()}/book/{row['token']}"
+        return f"{_base(cfg)}/book/{row['token']}"
     if s["mode"] == "link":
         return own_link(cfg.get("offer", {}))
     return ""

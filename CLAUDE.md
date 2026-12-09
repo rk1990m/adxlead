@@ -154,6 +154,16 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   301/308-redirects the rest to the app host; the app host sends website pages back and `/` to `/today`. www.<site> 301/308s every path to the bare domain. Link domains are
   untouched. Caddy block lists app.adxlead.com. Set the address only after app.adxlead.com resolves and has HTTPS
   (else adxlead.com/login points at a host that doesn't open). Tests: `tests/test_hosts.py`.
+- Per-campaign link domain (`links.py`, owner 2026-12-09: one account, several businesses): campaign settings
+  `sending.link_domain` (https host on the business's own domain, never adxlead.com; `links.clean`) -> `campaigns.merged` sets
+  `cfg["link_base"]`; every lead/campaign link (audit, unsubscribe, proposal, pay, book, inbound form, webhooks) uses
+  `links.base(cfg)` (no cfg = the campaign `campaigns.for_lead` last set via `links.remember`, only inside the same
+  account scope); empty = `PUBLIC_BASE_URL`. Newsletters stay on `PUBLIC_BASE_URL`. `GET /settings/link-dns?campaign=<id>|host=`
+  also says `https` (serves /privacy); DNS right but not served -> platform owner told once a day with the command.
+  On this server link domains are the host list of the Caddy site `/srv/bzaro/shared/caddy-sites/adxlead-link.caddy`
+  (container `bzaro-caddy`, shared with bzaro: never change its global on_demand_tls); `deploy/add-link-domain.sh <domain>`
+  adds one (validates, restores on failure, reloads). Campaign form warns when a picked mailbox or the link address
+  isn't on the campaign website's domain (warning only). Tests `tests/test_links.py`.
 - Link domain: `PUBLIC_BASE_URL` is the user's own link domain (e.g. link.trycloudeskwork.com, A record to the
   server; Settings, Integrations, Website shows the record and checks it via `GET /settings/link-dns`).
   `deploy/add-link-domain.sh <domain>` installs `deploy/nginx-links.conf` (only /audit, /proposal, /pay, /u,

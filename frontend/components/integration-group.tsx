@@ -94,12 +94,13 @@ export function IntegrationGroup({ group, fields }: { group: string; fields: Key
   );
 }
 
-type LinkDnsData = { server_ips: string[]; host: string; record: { type: string; name: string; domain: string; value: string }; found_ips: string[]; points: boolean | null };
+type LinkDnsData = { server_ips: string[]; host: string; record: { type: string; name: string; domain: string; value: string }; found_ips: string[]; points: boolean | null; https?: boolean | null };
 
-/** The DNS record that makes the user's own domain serve the links in their emails, and whether it works yet. */
-function LinkDns() {
+/** The DNS record that makes the user's own domain serve the links in their emails, and whether it works yet.
+ *  With campaignId: that campaign's own link address (a second business on its own domain). */
+export function LinkDns({ campaignId }: { campaignId?: number } = {}) {
   const toast = useToast();
-  const q = useQuery({ queryKey: ["link-dns"], queryFn: () => api.get<LinkDnsData>("/settings/link-dns") });
+  const q = useQuery({ queryKey: ["link-dns", campaignId ?? 0], queryFn: () => api.get<LinkDnsData>(`/settings/link-dns${campaignId ? `?campaign=${campaignId}` : ""}`) });
   if (!q.data) return null;
   const d = q.data;
   const copy = (v: string) => navigator.clipboard?.writeText(v).then(() => toast.success("Copied."), () => undefined);
@@ -108,7 +109,8 @@ function LinkDns() {
     <section aria-labelledby="link-dns-title" className="mt-5 rounded-[var(--radius-control)] border border-line bg-sunken/50 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id="link-dns-title" className="text-[14px] font-semibold">Add this to your website&apos;s DNS</h3>
-        {d.points === true ? <Badge tone="bg-pine-tint text-pine"><CheckCircle2 className="size-3" /> {d.host} works</Badge>
+        {d.points === true && d.https === false ? <Badge tone="bg-amber-tint text-amber"><TriangleAlert className="size-3" /> {d.host} points here, being set up</Badge>
+          : d.points === true ? <Badge tone="bg-pine-tint text-pine"><CheckCircle2 className="size-3" /> {d.host} works</Badge>
           : d.points === false ? <Badge tone="bg-amber-tint text-amber"><TriangleAlert className="size-3" /> {d.host} doesn&apos;t point here yet</Badge> : null}
       </div>
       <p className="mt-1 max-w-[72ch] text-[13px] text-muted">
@@ -124,9 +126,10 @@ function LinkDns() {
       </dl>
       <ol className="mt-3 list-decimal space-y-0.5 pl-5 text-[13px] text-muted">
         <li>Add the record above. Use a sub-name like &quot;link&quot;, so your main website is not touched.</li>
-        <li>Put the full address in Public address, e.g. https://link.{d.record.domain || "yourbusiness.com"}, and save.</li>
+        <li>Put the full address in {campaignId ? "Link address above" : "Public address"}, e.g. https://link.{d.record.domain || "yourbusiness.com"}, and save.</li>
         <li>Wait 5 to 30 minutes, then press Check again. Start cold emails only when it says it works.</li>
       </ol>
+      {d.points === true && d.https === false && <p className="mt-2 text-[12.5px] text-amber">The DNS is right. We&apos;ve been told to switch on {d.host} on our side; it usually works within a day. Press Check again later.</p>}
       {d.points === false && d.found_ips.length > 0 && <p className="mt-2 text-[12.5px] text-amber">{d.host} points to {d.found_ips.join(", ")} now. Change it to {d.record.value || "your server's IP"}.</p>}
       <Button size="sm" className="mt-3" loading={q.isFetching} onClick={() => q.refetch()}>Check again</Button>
     </section>
