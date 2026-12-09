@@ -761,6 +761,7 @@ TENANT_COLUMNS = [
     ("news_contacts", "confirmed_at", "TEXT"),
     ("campaigns", "account_id", "INTEGER NOT NULL DEFAULT 1"), ("suppression", "allowed", "INTEGER NOT NULL DEFAULT 0"),
     ("messages", "quality", "INTEGER"), ("campaigns", "profile_id", "INTEGER"), ("campaigns", "playbook", "TEXT"),
+    ("campaigns", "sales_plan", "TEXT"),
     ("leads", "campaign_id", "INTEGER REFERENCES campaigns(id)"), ("leads", "mailbox_id", "INTEGER"),
     ("leads", "company_id", "INTEGER"), ("messages", "mailbox_id", "INTEGER"),
     ("campaigns", "mode", "TEXT NOT NULL DEFAULT 'settings'"), ("campaigns", "mailbox_ids", "TEXT NOT NULL DEFAULT '[]'"),
@@ -779,6 +780,7 @@ TENANT_COLUMNS = [
     ("leads", "utm", "TEXT"),
     ("leads", "ad_name", "TEXT"),
     ("leads", "suspect", "TEXT"),
+    ("leads", "found_by", "TEXT"),
     ("inbound_log", "origin", "TEXT"),
     ("inbound_log", "source", "TEXT"),
     ("inbound_log", "fingerprint", "TEXT"),
@@ -835,6 +837,7 @@ def _migrate(conn):
     _add_column(conn, "leads", "utm", "TEXT")   # JSON utm_* / page / referrer from the website form
     _add_column(conn, "leads", "ad_name", "TEXT")   # ad / campaign name the lead came from
     _add_column(conn, "leads", "suspect", "TEXT")   # why an inbound lead looks fake (held until the owner decides)
+    _add_column(conn, "leads", "found_by", "TEXT")   # JSON: Sales Plan buyer / search term + place that found it (hunter.py)
     _add_column(conn, "inbound_log", "origin", "TEXT")
     _add_column(conn, "inbound_log", "source", "TEXT")
     _add_column(conn, "inbound_log", "fingerprint", "TEXT")   # source + platform lead id + email (duplicates)

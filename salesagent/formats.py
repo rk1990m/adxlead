@@ -89,9 +89,31 @@ HIRING = re.compile(r"^Hiring(?: on [^:]{1,40}| \(HN[^)]*\))?:\s*(.+)$", re.I)
 SAFE = re.compile(r"[^A-Za-z0-9 .,&+#/()'-]")
 
 
-def signal_phrase(lead):
+def _safe_words(text, limit=80):
+    text = re.sub(r"\S*(@|https?:|www\.)\S*", "", str(text or ""))
+    return re.sub(r"\s+", " ", SAFE.sub("", text)).strip(" .,-")[:limit].strip(" .,-")
+
+
+def fit_signal_phrase(audit):
+    """The first fit signal the auditor found on the lead's own site (audit facts["fit"]["signals"], see salesplan.py):
+    its evidence if short and clean, else its name. Outsiders' text: no links, emails or odd characters. "" if none."""
+    fit = ((audit or {}).get("facts") or {}).get("fit") if isinstance((audit or {}).get("facts"), dict) else None
+    for sg in ((fit or {}).get("signals") or []) if isinstance(fit, dict) else []:
+        if not isinstance(sg, dict):
+            continue
+        ev = _safe_words(sg.get("evidence"), 120)
+        if 3 <= len(ev) <= 80:
+            return ev
+        name = _safe_words(sg.get("name"), 60)
+        if len(name) >= 3:
+            return name
+    return ""
+
+
+def signal_phrase(lead, audit=None):
     """Why we write now, as words that can go in an email ("you're hiring a React Developer"), or "" when the lead's
-    signal isn't one we can say (map listings, reviews, amounts). Outsiders' text: no links, emails or odd characters."""
+    signal isn't one we can say (map listings, reviews, amounts). Outsiders' text: no links, emails or odd characters.
+    Without a hiring / funding signal, the first fit signal found on their website (Sales Plan campaigns)."""
     raw = ""
     try:
         raw = (lead["signal"] or "").strip()
@@ -106,15 +128,15 @@ def signal_phrase(lead):
             return f"you're hiring {'an' if title[0].lower() in 'aeiou' else 'a'} {title}"
     if raw.lower().startswith("raised "):
         return "your recent funding news"
-    return ""
+    return fit_signal_phrase(audit)
 
 
-def values(lead, cfg, audit_link=None, role=None):
+def values(lead, cfg, audit_link=None, role=None, audit=None):
     offer = cfg.get("offer", {})
     from .optout import greeting_name
     return {"first_name": greeting_name(lead) or "there", "company": lead["company"] or "your team",
             "city": lead["city"] or "your area", "business_type": lead["niche"] or "your business",
-            "role": role or "developer", "signal": signal_phrase(lead), "audit_link": audit_link or "", "my_name": offer.get("sender_name") or "",
+            "role": role or ("new team member" if cfg.get("sales_plan") else "developer"), "signal": signal_phrase(lead, audit), "audit_link": audit_link or "", "my_name": offer.get("sender_name") or "",
             "my_company": offer.get("company") or ""}
 
 
@@ -164,7 +186,7 @@ def personal_line(lead, cfg):
     return line
 
 
-def render(conn, lead, cfg, step, audit_link=None, role=None):
+def render(conn, lead, cfg, step, audit_link=None, role=None, audit=None):
     """(format_id, subject, body) for this lead and step from the approved formats, or None."""
     fmt = pick(conn, lead, cfg, step)
     if fmt is None:
@@ -172,7 +194,7 @@ def render(conn, lead, cfg, step, audit_link=None, role=None):
     st = fmt["steps"].get(str(step)) or {}
     if not st.get("body"):
         return None
-    vals = values(lead, cfg, audit_link, role)
+    vals = values(lead, cfg, audit_link, role, audit)
     body = fill(st["body"], vals)
     if step == 1:
         extra = personal_line(lead, cfg)

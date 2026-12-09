@@ -43,7 +43,7 @@ function Dropdown({ id, label, active, open, onToggle, items }: {
         {label} <ChevronDown className={cx("size-4 transition-transform duration-150", open && "rotate-180")} />
       </button>
       {open && (
-        <div id={id} className="absolute left-0 top-full mt-2 w-80 rounded-lg border border-line bg-white p-2 shadow-[0_8px_24px_rgba(20,23,28,0.08)]">
+        <div id={id} className="absolute left-0 top-full mt-2 max-h-[75vh] w-80 overflow-y-auto rounded-lg border border-line bg-white p-2 shadow-[0_8px_24px_rgba(20,23,28,0.08)]">
           {items.map((i) => (
             <Link key={i.href} href={i.href} className="block rounded-md px-3 py-2.5 hover:bg-paper">
               <span className="block text-[15px] font-medium">{i.title}</span>

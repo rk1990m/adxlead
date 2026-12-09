@@ -548,3 +548,24 @@ def test_crm_contacts_switch_stays_in_its_account(world, client, monkeypatch):  
     sign_in_as(client, 2)
     assert client.get("/api/v1/newsletter").get_json()["crm"]["on"] is False      # the owner's switch never shows
     assert crm_list.settings(world["tc"]) == {}
+
+
+def test_sales_plans_stay_in_their_account(client, world, monkeypatch):  # noqa: F811
+    from salesagent import llm, salesplan
+    owner = webapp.conn()
+    oid = campaigns.default_id(owner)
+    salesplan.save(owner, oid, {"offer": "Owner secret offer", "approved": True})
+    monkeypatch.setattr(llm, "available", lambda: False)
+    h = sign_in_as(client, 2)
+    tcid = campaigns.default_id(world["tc"])
+    r = client.get(f"/api/v1/campaigns/{tcid}/sales-plan")
+    assert r.status_code == 200 and r.get_json()["plan"] is None
+    r = client.put(f"/api/v1/campaigns/{tcid}/sales-plan", json={"plan": {"offer": "Fresh apples", "sources": {"maps": True}},
+                                                                 "approve": True}, headers=h)
+    assert r.status_code == 200 and r.get_json()["plan"]["approved"]
+    assert salesplan.stored(campaigns.get(owner, oid))["offer"] == "Owner secret offer"
+    if tcid != oid:
+        assert client.get(f"/api/v1/campaigns/{oid}/sales-plan").status_code == 404
+    else:   # same id in both databases: the customer only ever sees its own plan
+        assert client.get(f"/api/v1/campaigns/{oid}/sales-plan").get_json()["plan"]["offer"] == "Fresh apples"
+    assert "Owner secret" not in client.post(f"/api/v1/campaigns/{tcid}/sales-plan/draft", json={}, headers=h).get_data(as_text=True)

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Check } from "lucide-react";
 import { CtaBand, PageIntro } from "@/components/site/chrome";
 import { btn, btnGhost } from "@/components/site/styles";
-import { FAQ, FEATURES, INBOUND_FEATURES } from "@/components/site/content";
+import { FAQ, FEATURES, INBOUND_FEATURES, SALES_PLAN } from "@/components/site/content";
 import { pageMeta } from "@/components/site/meta";
 import { VideoSlot } from "@/components/site/video";
 import { JsonLd, breadcrumbs, faqPage, softwareApp } from "@/components/site/schema";
@@ -50,12 +50,26 @@ export default function Features() {
       </PageIntro>
       <nav aria-label="Sections" className="sticky top-16 z-30 border-b border-line bg-paper/95">
         <ul className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-5 py-2 text-[15px] sm:px-8">
+          <li><a href="#sales-plan" className="block min-h-11 whitespace-nowrap rounded-md px-3 py-2.5 font-medium hover:text-lav-ink">Sales plan</a></li>
           <li><a href="#outbound" className="block min-h-11 whitespace-nowrap rounded-md px-3 py-2.5 font-medium hover:text-lav-ink">Outbound</a></li>
           {FEATURES.map((f) => <li key={f.id}><a href={`#${f.id}`} className="block min-h-11 whitespace-nowrap rounded-md px-3 py-2.5 text-muted hover:text-ink">{f.title}</a></li>)}
           <li><a href="#inbound" className="block min-h-11 whitespace-nowrap rounded-md px-3 py-2.5 font-medium hover:text-lav-ink">Inbound</a></li>
           {INBOUND_FEATURES.map((f) => <li key={f.id}><a href={`#${f.id}`} className="block min-h-11 whitespace-nowrap rounded-md px-3 py-2.5 text-muted hover:text-ink">{f.title}</a></li>)}
         </ul>
       </nav>
+
+      <section id="sales-plan" className="scroll-mt-32 border-b border-line">
+        <div className="mx-auto grid max-w-6xl gap-10 px-5 py-16 sm:px-8 lg:grid-cols-[1fr_1fr]">
+          <div>
+            <h2 className="text-[2rem]">Sales plan: {SALES_PLAN.title.toLowerCase()}</h2>
+            <p className="mt-4 max-w-[52ch] text-[17px] text-muted">{SALES_PLAN.text}</p>
+            <p className="mt-4 max-w-[52ch] text-[15px] text-muted">{SALES_PLAN.limits} <Link href="/help/sales-plan" className="text-lav-ink underline underline-offset-4">Set up your sales plan</Link>.</p>
+          </div>
+          <ul className="space-y-3 self-center border-l-2 border-lav pl-6 text-[16px]">
+            {SALES_PLAN.points.map((p) => <li key={p} className="flex gap-3"><Check className="mt-1 size-4 shrink-0 text-lav-ink" aria-hidden />{p}</li>)}
+          </ul>
+        </div>
+      </section>
 
       <section id="outbound" className="scroll-mt-32 border-b border-line bg-white">
         <div className="mx-auto max-w-6xl px-5 py-14 sm:px-8">

@@ -33,6 +33,29 @@ OSM_TAGS = {
 COUNTRY_HINTS = {"uk": "GB", "united kingdom": "GB", "england": "GB", "australia": "AU",
                  "usa": "US", "united states": "US"}
 
+# Country names a Sales Plan market may use -> ISO code. Only used for plan searches (`country_code`), so the
+# guess for a campaign's own cities stays as it always was.
+COUNTRY_CODES = {
+    "india": "IN", "uae": "AE", "united arab emirates": "AE", "bangladesh": "BD", "nepal": "NP", "sri lanka": "LK",
+    "pakistan": "PK", "saudi arabia": "SA", "ksa": "SA", "qatar": "QA", "oman": "OM", "kuwait": "KW",
+    "bahrain": "BH", "singapore": "SG", "malaysia": "MY", "indonesia": "ID", "thailand": "TH", "vietnam": "VN",
+    "philippines": "PH", "hong kong": "HK", "china": "CN", "japan": "JP", "south korea": "KR", "taiwan": "TW",
+    "egypt": "EG", "nigeria": "NG", "kenya": "KE", "south africa": "ZA", "morocco": "MA", "turkey": "TR",
+    "turkiye": "TR", "russia": "RU", "germany": "DE", "france": "FR", "netherlands": "NL", "belgium": "BE",
+    "spain": "ES", "italy": "IT", "portugal": "PT", "ireland": "IE", "poland": "PL", "sweden": "SE",
+    "norway": "NO", "denmark": "DK", "finland": "FI", "switzerland": "CH", "austria": "AT", "greece": "GR",
+    "canada": "CA", "mexico": "MX", "brazil": "BR", "argentina": "AR", "chile": "CL", "colombia": "CO",
+    "new zealand": "NZ", "israel": "IL", "uk": "GB", "united kingdom": "GB", "england": "GB", "australia": "AU",
+    "usa": "US", "us": "US", "united states": "US", "united states of america": "US",
+}
+
+
+def country_code(place):
+    """ISO code for a Sales Plan place ("Bangladesh", "Dubai, UAE", "Austin, TX"), or None."""
+    text = (place or "").strip()
+    last = text.split(",")[-1].strip().lower()
+    return COUNTRY_CODES.get(text.lower()) or COUNTRY_CODES.get(last) or guess_country(text)
+
 
 def guess_country(city):
     c = city.lower()
@@ -55,7 +78,7 @@ def search_google(niche, city, limit):
             "X-Goog-FieldMask": "places.displayName,places.websiteUri,places.nationalPhoneNumber,"
                                 "places.formattedAddress,places.rating,places.userRatingCount",
         },
-        json={"textQuery": f"{niche} in {city}", "pageSize": min(limit, 20)},
+        json={"textQuery": f"{niche} in {city}" if city else niche, "pageSize": min(limit, 20)},
     )
     r.raise_for_status()
     out = []
@@ -109,14 +132,26 @@ def pick_engine(mcfg):
     return "osm"
 
 
+def all_searches(mcfg):
+    """The campaign's own niche x city searches, then the Sales Plan's (keyword, place) pairs, each once."""
+    out = [(n, c) for c in mcfg.get("cities", []) for n in mcfg.get("niches", [])]
+    seen = {(n.lower(), c.lower()) for n, c in out}
+    for kw, place in mcfg.get("plan_searches") or []:
+        if kw and place and (kw.lower(), place.lower()) not in seen:
+            seen.add((kw.lower(), place.lower()))
+            out.append((kw, place))
+    return out
+
+
 def hunt(cfg):
     mcfg = cfg.get("hunter", {}).get("maps", {})
     limit = int(mcfg.get("per_search", 20))
     engine = pick_engine(mcfg)
     log.info("Maps engine: %s", engine)
     # "searches" ([niche, city] pairs) is set by the Hunter to skip searches the master database already has.
+    # "plan_searches" ([keyword, place] pairs from an approved Sales Plan) come after the campaign's own.
     searches = [tuple(s) for s in mcfg["searches"]] if "searches" in mcfg else \
-        [(n, c) for c in mcfg.get("cities", []) for n in mcfg.get("niches", [])]
+        all_searches(mcfg)
     if engine == "scraper":
         try:
             for row in gmaps_scraper.scrape(searches, mcfg.get("scraper", {})):

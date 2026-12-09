@@ -15,6 +15,7 @@ import { InterestPanel, emptyInterest } from "@/components/interest-panel";
 import { InboundPanel } from "@/components/inbound-panel";
 import { FormatsPanel, emptyFormats } from "@/components/formats-panel";
 import { DemandHints } from "@/components/demand";
+import { SalesPlanPanel } from "@/components/sales-plan-panel";
 
 const lines = (v?: string[]) => (v || []).join("\n");
 const split = (v: string) => v.split(/\n|,/).map((x) => x.trim()).filter(Boolean);
@@ -454,6 +455,10 @@ export function CampaignForm({ data, campaign }: { data: CampaignsResponse; camp
             </div>
           )}
         </Panel>}
+
+        {show(1) && (campaign?.id
+          ? <SalesPlanPanel campaignId={campaign.id} />
+          : <Panel title="Sales plan"><p className="text-[13px] text-muted">Save the campaign first to build its sales plan.</p></Panel>)}
 
         {show(1) && <Panel title="Who buys from you">
           <div className="mb-5 rounded-[var(--radius-control)] border border-line bg-canvas p-3">

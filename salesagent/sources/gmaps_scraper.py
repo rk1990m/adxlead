@@ -40,6 +40,12 @@ def _one_line(text):
     return " ".join(str(text or "").replace("#!#", " ").split())
 
 
+def _query(niche, place):
+    """One scraper search: "fruit importer in Dubai" / "fruit importer in Bangladesh" (place = city or country)."""
+    n, p = _one_line(niche), _one_line(place)
+    return f"{n} in {p}" if p else n
+
+
 def available(cfg):
     binary = cfg.get("binary")
     if binary:
@@ -96,7 +102,7 @@ def scrape(searches, cfg, runner=None):
     work = ROOT / "data" / "gmaps-work" / uuid.uuid4().hex[:8]
     work.mkdir(parents=True, exist_ok=True)
     qfile, rfile = work / "queries.txt", work / "results.jsonl"
-    qfile.write_text("".join(f"{_one_line(n)} in {_one_line(c)} #!#{i}\n" for i, (n, c) in enumerate(searches)), encoding="utf-8")
+    qfile.write_text("".join(f"{_query(n, c)} #!#{i}\n" for i, (n, c) in enumerate(searches)), encoding="utf-8")
     runner = runner or subprocess.run
     if not cfg.get("binary") and cfg.get("network", NETWORK):
         cfg = {**cfg, "_network_ready": network_ready(cfg.get("network", NETWORK))}

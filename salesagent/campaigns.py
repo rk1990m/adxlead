@@ -221,6 +221,30 @@ def merged(base, camp):
             if not on and not own:
                 hunter.setdefault(src, {})["enabled"] = False
 
+    plan = out["sales_plan"]
+    if plan:
+        # An approved Sales Plan decides which lead sources fit this offer, unless the campaign set a source up
+        # itself. Maps keywords x cities come from salesplan.search_queries (the hunter reads the plan directly);
+        # job searches get the plan's job roles only when the campaign has no search terms of its own.
+        for src in SOURCES:
+            mine = h.get(src) or {}
+            own = bool(mine.get("niches") or mine.get("search_terms") or mine.get("keywords") or mine.get("enabled"))
+            if own:
+                continue
+            on = bool(plan["sources"].get(src))
+            hs = hunter.setdefault(src, {})
+            hs["enabled"] = on
+            if on and own_only:
+                # targets inherited from the main Settings belong to another offer: never search them here
+                for k in ("niches", "cities", "search_terms", "keywords"):
+                    hs.pop(k, None)
+            if on and src == "job_boards" and plan["job_roles"] and not hs.get("search_terms"):
+                hs["search_terms"] = list(plan["job_roles"])
+            if on and src == "hiring" and plan["job_roles"] and not hs.get("keywords"):
+                hs["keywords"] = list(plan["job_roles"])
+        if out.get("playbook"):
+            out["playbook"] = {**out["playbook"], "report": bool(plan["report"])}
+
     out["_campaign"] = info(camp)
     return out
 

@@ -208,10 +208,28 @@ SERVICES = (("seo", "seo"), ("search engine", "seo"), ("google ads", "ads"), ("p
             ("logistic", "logistics"), ("printing", "printing"), ("branding", "branding"), ("logo", "branding"))
 
 
+_STOP = {"the", "and", "for", "our", "with", "from", "you", "your", "that", "this", "are", "all", "any", "best", "top",
+         "quality", "premium", "high", "fresh", "new", "service", "services", "solutions", "products", "provide", "offer",
+         "we", "who", "into", "per"}
+
+
 def offer_category(cfg):
     """The kind of offer a campaign makes, used to remember what a business declined: its playbook type, and for
     custom offers also the service its offer words name (custom:seo, custom:accounting...)."""
     cfg = cfg or {}
+    plan = cfg.get("sales_plan")
+    if isinstance(plan, dict) and plan.get("approved"):
+        # Sales Plan campaigns (any business): group by the plan's kind of offer, so similar offers from different
+        # accounts count as one (an apple exporter and a rice exporter pitch importers the same way).
+        like = re.sub(r"[^a-z0-9_]+", "_", str(plan.get("like") or "").lower()).strip("_")
+        if like in ("developers", "web_agency", "ai_automation", "marketing"):
+            return like                                   # same as the playbook types
+        if not like:
+            words = [w for w in re.findall(r"[a-z0-9]+", str(plan.get("offer") or "").lower())
+                     if len(w) > 2 and w not in _STOP][:3]
+            like = "_".join(words)
+        if like:
+            return f"custom:{like}"[:40]
     kind = str((cfg.get("playbook") or {}).get("type") or "other")[:20]
     if kind in ("custom", "other"):
         o = cfg.get("offer") or {}

@@ -19,6 +19,18 @@ COUNTRIES = {
     "CA": ("Canada", "Canada"),
 }
 
+# Countries Indeed/Glassdoor know (JobSpy `country_indeed`), for Sales Plan markets outside COUNTRIES. A market
+# Indeed doesn't cover is searched on LinkedIn only (LinkedIn uses the location text).
+INDEED_COUNTRIES = {
+    "IN": "India", "AE": "United Arab Emirates", "SA": "Saudi Arabia", "QA": "Qatar", "OM": "Oman", "KW": "Kuwait",
+    "BH": "Bahrain", "SG": "Singapore", "MY": "Malaysia", "ID": "Indonesia", "TH": "Thailand", "VN": "Vietnam",
+    "PH": "Philippines", "HK": "Hong Kong", "PK": "Pakistan", "EG": "Egypt", "NG": "Nigeria", "ZA": "South Africa",
+    "MA": "Morocco", "DE": "Germany", "FR": "France", "NL": "Netherlands", "BE": "Belgium", "ES": "Spain",
+    "IT": "Italy", "PT": "Portugal", "IE": "Ireland", "PL": "Poland", "SE": "Sweden", "NO": "Norway",
+    "DK": "Denmark", "FI": "Finland", "CH": "Switzerland", "AT": "Austria", "NZ": "New Zealand", "MX": "Mexico",
+    "BR": "Brazil", "JP": "Japan",
+}
+
 # Recruiters and staffing firms are not buyers - skip them
 RECRUITER_WORDS = ("staffing", "recruit", "talent", "headhunt", "consulting group", "solutions inc",
                    "teksystems", "robert half", "randstad", "insight global", "dice", "hays",
@@ -54,6 +66,35 @@ def company_website(row):
     return None
 
 
+def _targets(countries, sites):
+    """(code, JobSpy country_indeed, location text, sites) for the configured country codes, as always."""
+    for code in countries:
+        if code not in COUNTRIES:
+            continue
+        country_indeed, location = COUNTRIES[code]
+        # ZipRecruiter only covers US/Canada
+        yield code, country_indeed, location, [s for s in sites if s != "zip_recruiter" or code in ("US", "CA")]
+
+
+def plan_targets(names, sites):
+    """Search targets for Sales Plan market countries (names like "UAE", "Bangladesh"). Glassdoor and ZipRecruiter
+    only for the countries they always ran in; a country Indeed doesn't know gets LinkedIn only."""
+    from .maps import country_code
+    out, seen = [], set()
+    for name in names or []:
+        code = country_code(name)
+        if code in COUNTRIES:
+            item = next(_targets([code], sites))
+        elif code in INDEED_COUNTRIES:
+            item = (code, INDEED_COUNTRIES[code], name, [s for s in sites if s in ("indeed", "linkedin")])
+        else:
+            item = (code, "USA", name, [s for s in sites if s == "linkedin"])   # country_indeed unused by LinkedIn
+        if item[3] and (code or name.lower()) not in seen:
+            seen.add(code or name.lower())
+            out.append(item)
+    return out
+
+
 def hunt(cfg, scrape=None):
     jcfg = cfg.get("hunter", {}).get("job_boards", {})
     if scrape is None:
@@ -64,17 +105,19 @@ def hunt(cfg, scrape=None):
             return
     sites = jcfg.get("sites", ["indeed", "linkedin", "glassdoor", "zip_recruiter"])
     countries = jcfg.get("countries", cfg.get("target_countries", ["US", "GB", "AU"]))
+    # The campaign's own search terms win; without them an approved Sales Plan's job roles (any role) are searched,
+    # in the plan's market countries (`plan_countries`, set by the Hunter).
+    terms = jcfg.get("search_terms", ["web developer"])
+    from_plan = not jcfg.get("search_terms") and bool(jcfg.get("plan_terms"))
+    if from_plan:
+        terms = list(jcfg["plan_terms"])
     per_search = int(jcfg.get("results_per_search", 15))
     limit = int(jcfg.get("max_results", 60))
     exclude = jcfg.get("exclude_companies", [])
     seen, count = set(), 0
-    for term in jcfg.get("search_terms", ["web developer"]):
-        for code in countries:
-            if code not in COUNTRIES:
-                continue
-            country_indeed, location = COUNTRIES[code]
-            # ZipRecruiter only covers US/Canada
-            use_sites = [s for s in sites if s != "zip_recruiter" or code in ("US", "CA")]
+    targets = plan_targets(jcfg.get("plan_countries"), sites) if from_plan and jcfg.get("plan_countries") else None
+    for term in terms:
+        for code, country_indeed, location, use_sites in targets or _targets(countries, sites):
             try:
                 df = scrape(site_name=use_sites, search_term=term, location=location,
                             results_wanted=per_search, hours_old=int(jcfg.get("hours_old", 72)),
@@ -96,10 +139,11 @@ def hunt(cfg, scrape=None):
                     "email": emails.split(",")[0].strip() if emails else None,
                     "country": code,
                     "city": _val(row, "location"),
-                    "niche": "hiring developers",
+                    "niche": f"hiring {term}" if from_plan else "hiring developers",
                     "signal": f"Hiring on {_val(row, 'site') or 'job board'}: {_val(row, 'title')} "
                               f"({_val(row, 'location') or location})",
                     "signal_url": _val(row, "job_url"),
+                    **({"_plan_role": term, "_plan_country": location} if from_plan else {}),
                 }
                 count += 1
                 if count >= limit:

@@ -63,6 +63,43 @@ export default async function SolutionPage({ params }: { params: Promise<{ slug:
         </div>
       </section>
 
+      {s.plan && (
+        <section className="border-b border-line bg-white">
+          <div className="mx-auto grid max-w-6xl gap-10 px-5 py-16 sm:px-8 lg:grid-cols-[1fr_1.6fr]">
+            <div>
+              <h2 className="text-[1.75rem]">How it finds your buyers</h2>
+              <p className="mt-4 max-w-[44ch] text-[16px] text-muted">You add your website and describe your business in your own words. AdxLead drafts a sales plan, you correct it and approve it, and finding, checking, writing and replying follow that plan. <Link href="/help/sales-plan" className="text-lav-ink underline underline-offset-4">How to set up your sales plan</Link>.</p>
+            </div>
+            <figure>
+              <dl className="divide-y divide-line border-y border-line">
+                {s.plan.rows.map(([k, v]) => (
+                  <div key={k} className="grid gap-1 py-3.5 sm:grid-cols-[11rem_1fr] sm:gap-6">
+                    <dt className="text-[15px] font-medium">{k}</dt>
+                    <dd className="text-[16px] text-muted">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              <figcaption className="mt-3 text-[13px] text-muted">{s.plan.label}</figcaption>
+            </figure>
+          </div>
+        </section>
+      )}
+
+      {(s.goal || s.inbound || s.limits) && (
+        <section className="border-b border-line">
+          <div className="mx-auto grid max-w-6xl gap-10 px-5 py-16 sm:px-8 lg:grid-cols-3">
+            {s.goal && <div><h2 className="text-[1.5rem]">The goal</h2><p className="mt-3 text-[16px] text-muted">{s.goal}</p></div>}
+            {s.inbound && <div><h2 className="text-[1.5rem]">When buyers come to you</h2><p className="mt-3 text-[16px] text-muted">{s.inbound}</p></div>}
+            {s.limits && (
+              <div>
+                <h2 className="text-[1.5rem]">What it doesn&apos;t do</h2>
+                <ul className="mt-3 space-y-2 text-[16px] text-muted">{s.limits.map((x) => <li key={x}>{x}</li>)}</ul>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       <section className="border-b border-line">
         <div className="mx-auto grid max-w-6xl gap-10 px-5 py-16 sm:px-8 lg:grid-cols-[1fr_1.6fr]">
           <h2 className="text-[1.75rem]">Questions</h2>

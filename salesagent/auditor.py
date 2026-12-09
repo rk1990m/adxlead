@@ -46,6 +46,7 @@ CHECKS = {
     "automation": ["no_chat", "no_online_booking", "no_whatsapp", "no_contact_form"],
     "marketing": ["no_analytics", "no_social_links", "no_meta_description", "no_title", "slow", "not_mobile"],
     "hiring": ["hiring_brief"],        # not a website problem: roles they hire for + their tech (developer offers)
+    "fit": ["fit"],                    # Sales Plan buyer fit: plan fit words / not-fit hints / signals on their own site
 }
 CHECK_LABELS = {
     "no_https": "No HTTPS", "not_mobile": "Not mobile friendly", "slow": "Slow homepage", "low_pagespeed": "Low PageSpeed score",
@@ -55,6 +56,7 @@ CHECK_LABELS = {
     "no_chat": "No live chat or chatbot", "no_online_booking": "No online booking", "no_whatsapp": "No WhatsApp link",
     "no_analytics": "No visitor tracking", "no_social_links": "No social media links",
     "hiring_brief": "Roles they are hiring for and their tech stack",
+    "fit": "Fits your Sales Plan (buyer words, not-fit hints, buying signals)",
 }
 WEBSITE_CODES = set(CHECKS["website"]) | set(CHECKS["automation"]) | set(CHECKS["marketing"])
 TECH = [("React", r"react|__next|_next/static|data-reactroot"), ("Next.js", r"__next|_next/static"), ("Vue", r"vue(\.min)?\.js|data-v-"),
@@ -92,6 +94,94 @@ def hiring_brief(lead, facts, fetch=None):
     return out
 
 
+# ------------------------------------------------------------------ Sales Plan fit check
+SITE_TEXT_MAX = 12000          # visible text kept with the shared base audit, so any campaign's fit check reuses it
+PRODUCT_WORDS = ("product", "service", "catalog", "catalogue", "range", "what-we-do", "solutions", "shop", "store")
+NO_SPACE_SCRIPT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]")   # CJK, kana, hangul, Thai
+FIT_SUFFIX = r"(?:s|es|r|rs|er|ers|d|ed|ing)?"
+
+
+def visible_text(soup):
+    """Readable page text (no scripts/styles), whitespace collapsed."""
+    parts = (t for t in soup.find_all(string=True)
+             if t.parent is not None and t.parent.name not in ("script", "style", "noscript", "template"))
+    return " ".join(" ".join(parts).split())
+
+
+def product_link(soup, base_url):
+    """One products / services page on the company's own site, if the homepage links it."""
+    host = urlparse(base_url).netloc
+    for a in soup.find_all("a", href=True)[:400]:
+        href, text = a["href"], (a.get_text() or "").lower()
+        if any(w in href.lower() or w in text for w in PRODUCT_WORDS):
+            full = urljoin(base_url, href).split("#")[0]
+            if urlparse(full).netloc == host and full.rstrip("/") != base_url.rstrip("/"):
+                return full
+    return None
+
+
+def _term_re(term):
+    """Case-insensitive pattern for a plan word/phrase: whole words (any language), simple endings allowed
+    (import -> imports/importer/importing). Scripts written without spaces (Chinese, Japanese, Thai) match as text."""
+    words = term.split()
+    if not words:
+        return None
+    if NO_SPACE_SCRIPT.search(term):
+        return re.compile(r"\s*".join(re.escape(w) for w in words), re.I)
+    body = r"\s+".join(re.escape(w) for w in words)
+    return re.compile(r"(?<!\w)" + body + FIT_SUFFIX + r"(?!\w)", re.I)
+
+
+def _find(term, text):
+    rx = _term_re(term)
+    return rx.search(text) if rx else None
+
+
+def _snippet(text, m, size=160):
+    start = max(0, m.start() - 60)
+    out = " ".join(text[start:start + size].split())
+    return out[:size]
+
+
+def _not_fit_parts(hint):
+    """'juice shops / cafes (consumers)' -> ['juice shops', 'cafes', 'consumers']: each part matched on its own."""
+    parts = re.split(r"[,/;()\[\]]|\s+or\s+|\s+and\s+", hint or "", flags=re.I)
+    return [p.strip(" .-") for p in parts if len(p.strip(" .-")) >= 3]
+
+
+def fit_check(plan, text):
+    """What the lead's own pages say against the campaign's approved Sales Plan.
+    {"matched": [fit words found], "not_fit": [not-fit hints found], "signals": [{"name", "evidence"}], "score": 0-100}
+    50 = nothing either way (unknown); fit words and signals raise it, not-fit hints lower it."""
+    text = text or ""
+    matched = [w for w in plan.get("fit_words") or [] if _find(w, text)]
+    not_fit = []
+    for hint in plan.get("not_fit") or []:
+        hit = next((p for p in _not_fit_parts(hint) if _find(p, text)), None)
+        if hit and hit not in not_fit:
+            not_fit.append(hit)
+    signals = []
+    for sg in plan.get("signals") or []:
+        for term in sg.get("look_for") or []:
+            m = _find(term, text)
+            if m:
+                signals.append({"name": sg["name"], "evidence": _snippet(text, m)})
+                break
+    m, s, n = len(matched), len(signals), len(not_fit)
+    score = 50 + min(36, 12 * m) + min(20, 10 * s) - min(50, 25 * n)
+    if n and not m:
+        score = min(score, 15)
+    return {"matched": matched[:12], "not_fit": not_fit[:8], "signals": signals[:8], "score": max(0, min(100, score))}
+
+
+def fit_points(facts):
+    """-30..+30 added to a lead's score from the Sales Plan fit check (none without a plan = 0)."""
+    fit = facts.get("fit") if isinstance(facts, dict) else None
+    if not isinstance(fit, dict) or not isinstance(fit.get("score"), (int, float)):
+        return 0
+    return round((fit["score"] - 50) * 0.6)
+
+
 NEED_BASE = {"job_boards": 60, "hiring": 60, "funding": 55, "agency_reviews": 45, "import": 40, "manual": 50, "maps": 30}
 
 
@@ -109,6 +199,7 @@ def score_need(lead, facts, emails):
         from .optout import kind
         s += 10 if kind(emails[0]) == "person" else 0
     s += 5 if lead["contact_name"] else 0
+    s += fit_points(facts)                            # Sales Plan campaigns only (facts["fit"])
     return max(0, min(100, s))
 ALWAYS = ("unreachable", "no_website")
 ALL_CHECKS = sorted({c for group in CHECKS.values() for c in group})
@@ -123,9 +214,18 @@ SOCIAL_RE = re.compile(r"(?:facebook|instagram|linkedin|twitter|x|youtube|tiktok
 
 
 def campaign_checks(cfg):
-    """The check codes this campaign wants (see CHECKS)."""
+    """The check codes this campaign wants (see CHECKS). An approved Sales Plan always adds the fit check."""
     picked = [c for c in (cfg.get("auditor", {}).get("checks") or []) if c in ALL_CHECKS]
-    return set(picked or CHECKS["website"])
+    out = set(picked or CHECKS["website"])
+    if plan_of(cfg):
+        out.add("fit")
+    return out
+
+
+def plan_of(cfg):
+    """The campaign's APPROVED Sales Plan (campaigns.for_lead puts it in cfg), or None."""
+    plan = cfg.get("sales_plan") if isinstance(cfg, dict) else None
+    return plan if isinstance(plan, dict) and plan.get("approved") else None
 
 
 def clean_emails(found, domain=None):
@@ -423,11 +523,25 @@ def audit_lead(conn, lead, cfg):
                 issues += found
                 facts.update(facts_html)
                 emails += extract_emails(r.text, soup)
+                texts = [visible_text(soup)]
                 for link in contact_links(soup, r.url):
                     try:
-                        emails += extract_emails(net.fetch_page(link, timeout=timeout).text)
+                        page = net.fetch_page(link, timeout=timeout)
+                        psoup = BeautifulSoup(page.text, "html.parser")
+                        emails += extract_emails(page.text, psoup)
+                        texts.append(visible_text(psoup))
                     except Exception:
                         pass
+                if "fit" in wanted:               # a products / services page says what they buy and sell
+                    plink = product_link(soup, r.url)
+                    if plink:
+                        try:
+                            texts.append(visible_text(BeautifulSoup(net.fetch_page(plink, timeout=timeout).text,
+                                                                    "html.parser")))
+                        except Exception:
+                            pass
+                # kept with the shared base audit so other campaigns' fit checks need no new fetch
+                facts["site_text"] = "\n".join(t[:4000] for t in texts if t)[:SITE_TEXT_MAX]
                 if acfg.get("use_pagespeed"):
                     ps = pagespeed(r.url)
                     if ps is not None:
@@ -463,10 +577,21 @@ def audit_lead(conn, lead, cfg):
     issues = [i for i in issues if i["code"] in wanted or i["code"] in ALWAYS]   # only what this campaign sells
     if "hiring_brief" in wanted:
         facts["hiring"] = hiring_brief(lead, facts)
-    if wanted & WEBSITE_CODES:
-        score = score_lead(lead["source"], issues)
+    plan = plan_of(cfg)
+    if plan:
+        # the plan's buyer words / not-fit hints / signals on their own pages (+ the listing: Maps category, job title)
+        listing = " ".join(str(lead[k] or "") for k in ("niche", "signal") if k in lead.keys())
+        facts["fit"] = fit_check(plan, f"{facts.get('title') or ''}\n{listing}\n{facts.get('site_text') or ''}")
+        if not plan.get("report"):
+            # not a website offer: website defects are neither scored nor kept for the emails
+            issues = [i for i in issues if i["code"] not in WEBSITE_CODES]
+    if plan and not plan.get("report"):
+        score = score_need(lead, facts, emails)      # buyer fit + signals + reachability
+    elif wanted & WEBSITE_CODES:
+        score = max(0, min(100, score_lead(lead["source"], issues) + fit_points(facts)))
     else:
         score = score_need(lead, facts, emails)      # offers like developers: signal strength, not website flaws
+    facts.pop("site_text", None)                     # page text stays in the shared audit only
     db.save_audit(conn, lead["id"], score, issues, facts)
     update = {"status": "audited", "score": score, "email": emails[0] if emails else None}
     socials = facts.get("socials") or {}

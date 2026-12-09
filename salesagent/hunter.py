@@ -1,10 +1,12 @@
 """Agent 1 - Hunter: collects prospects from every enabled source."""
+import json
 import logging
 
 import copy
 
-from . import campaigns, db, master, net, plans
+from . import campaigns, db, master, net, plans, salesplan
 from .sources import SOURCES
+from .sources import maps as maps_source
 
 log = logging.getLogger(__name__)
 
@@ -22,7 +24,7 @@ def run(conn, cfg, only=None, campaign_id=None, target=None, progress=None):
         r = plans.rules(conn, c["account_id"] or 1)
         if r.get("expired"):
             continue                      # trial over: nothing new is found
-        m = campaigns.merged(cfg, c)
+        m = with_plan(campaigns.merged(cfg, c))
         want = int(target or 0)
         hc = m.get("hunter") or {}
         if not want and (hc.get("daily_auto") or hc.get("daily_leads")):  # the daily run: the campaign's own goal
@@ -42,6 +44,70 @@ def run(conn, cfg, only=None, campaign_id=None, target=None, progress=None):
         total += (_trial_from_master(conn, m, c, r, budget) if r.get("search") is False
                   else _run_one(conn, m, only, c["id"], budget))
     return total
+
+
+PLAN_QUERIES = 40           # Google Maps searches an approved Sales Plan adds per run (salesplan.search_queries)
+
+
+def with_plan(cfg):
+    """An approved Sales Plan (cfg["sales_plan"], set by campaigns.merged) adds targets AFTER the campaign's own:
+    Google Maps keyword x place pairs (buyer search terms and each market's own-language terms; a place is a city,
+    or the country when the plan names no city) as `maps.plan_searches`, and its job roles for the job boards as
+    `job_boards.plan_terms` / `plan_countries` (only when the campaign set no search terms of its own).
+    Without an approved plan the cfg is returned unchanged."""
+    plan = cfg.get("sales_plan")
+    h = cfg.get("hunter") or {}
+    if not plan or not plan.get("approved") or h.get("_plan_applied"):
+        return cfg
+    cfg = copy.deepcopy(cfg)
+    h = cfg.setdefault("hunter", {})
+    h["_plan_applied"] = True
+    src = plan.get("sources") or {}
+    if src.get("maps"):
+        pairs = [[kw, place] for kw, place in salesplan.search_queries(plan, PLAN_QUERIES) if kw and place]
+        if pairs:
+            h.setdefault("maps", {})["plan_searches"] = pairs
+    jb = h.setdefault("job_boards", {})
+    if src.get("job_boards") and plan.get("job_roles") and not jb.get("search_terms"):
+        jb["plan_terms"] = list(plan["job_roles"])
+        countries = [m["country"] for m in plan.get("markets") or [] if m.get("country")]
+        if countries:
+            jb["plan_countries"] = countries
+    return cfg
+
+
+def _plan_index(cfg):
+    """(plan pairs, term -> who it is for) so each lead found by a plan search records what found it."""
+    plan = cfg.get("sales_plan") or {}
+    pairs = {(kw.lower(), place.lower()) for kw, place in cfg.get("hunter", {}).get("maps", {}).get("plan_searches") or []}
+    terms = {}
+    for b in plan.get("buyers") or []:
+        for t in b.get("search_terms") or [b.get("name")]:
+            if t:
+                terms.setdefault(t.lower(), {"buyer": b.get("name")})
+    for m in plan.get("markets") or []:
+        for t in m.get("local_terms") or []:
+            terms.setdefault(t.lower(), {"market": m.get("country"), "language": m.get("language"), "local": True})
+    return pairs, terms
+
+
+def _found_by(index, source, row):
+    """JSON for leads.found_by when a Sales Plan search found this row, else None. Fills a missing country from the
+    plan's place. Removes the source's private "_plan_*" keys from the row."""
+    role, country = row.pop("_plan_role", None), row.pop("_plan_country", None)
+    for k in [k for k in row if k.startswith("_")]:
+        row.pop(k)
+    if index is None:
+        return None
+    if role:
+        return json.dumps({"plan": True, "source": source, "role": role, "place": country or ""})
+    niche, city = row.get("niche") or "", row.get("city") or ""
+    pairs, terms = index
+    if source != "maps" or (niche.lower(), city.lower()) not in pairs:
+        return None
+    if not row.get("country"):
+        row["country"] = maps_source.country_code(city)
+    return json.dumps({"plan": True, "source": "maps", "term": niche, "place": city, **terms.get(niche.lower(), {})})
 
 
 BACKLOG_DAYS = 2            # keep about this many days of first emails waiting, no more
@@ -90,13 +156,13 @@ def scaled(cfg, target):
     h = cfg.setdefault("hunter", {})
     want = int(target * 1.5)
     maps = h.setdefault("maps", {})
-    pairs = max(1, len(maps.get("niches") or []) * len(maps.get("cities") or []))
+    pairs = max(1, len(maps_source.all_searches(maps)))
     per = max(20, min(120, -(-want // pairs)))
     maps["per_search"] = max(int(maps.get("per_search", 20)), per)
     sc = maps.setdefault("scraper", {})
     sc["depth"] = max(int(sc.get("depth", 2)), min(10, -(-per // 20) + 1))
     jb = h.setdefault("job_boards", {})
-    terms = max(1, len(jb.get("search_terms") or []))
+    terms = max(1, len(jb.get("search_terms") or jb.get("plan_terms") or []))
     jb["results_per_search"] = max(int(jb.get("results_per_search", 15)), min(100, -(-want // terms)))
     jb["max_results"] = max(int(jb.get("max_results", 60)), want)
     for name in ("hiring", "funding"):
@@ -138,9 +204,10 @@ def _trial_from_master(conn, cfg, camp, r, budget=None):
     room = max(0, int(r.get("leads", 100)) - plans.leads_total(conn, camp["account_id"]))
     if not room:
         return 0
+    cfg = with_plan(cfg)          # an approved Sales Plan's searches too (answered from the master, never live)
     h = cfg.get("hunter", {})
-    pairs = [(n, c) for c in (h.get("maps", {}).get("cities") or []) for n in (h.get("maps", {}).get("niches") or [])]
-    pairs += [(t, "") for t in (h.get("job_boards", {}).get("search_terms") or [])]
+    pairs = [tuple(p) for p in maps_source.all_searches(h.get("maps", {}))]
+    pairs += [(t, "") for t in (h.get("job_boards", {}).get("search_terms") or h.get("job_boards", {}).get("plan_terms") or [])]
     marks = ",".join("?" * len(ACTIVE))
     if db.is_tenant(conn):     # a customer database: the owner's leads live in the attached platform database
         blocked = {row[0] for row in conn.execute("SELECT company_id FROM platform.leads WHERE company_id IS NOT NULL")}
@@ -171,8 +238,9 @@ def _from_master(conn, cfg, campaign_id, budget=None):
     """Maps searches the master database already has (scraped in the last master.SEARCH_DAYS days) are
     answered from it; only the rest are scraped. Returns (leads added, cfg limited to the searches left)."""
     mcfg = cfg.get("hunter", {}).get("maps", {})
-    pairs = [(n, c) for c in mcfg.get("cities", []) for n in mcfg.get("niches", [])]
+    pairs = maps_source.all_searches(mcfg)          # the campaign's own searches, then an approved plan's
     known = [p for p in pairs if master.recently_searched(conn, "maps", *p)]
+    index = _plan_index(cfg) if mcfg.get("plan_searches") else None
     n = 0
     for niche, city in known:
         for co in master.companies_for(conn, niche, city):
@@ -181,6 +249,9 @@ def _from_master(conn, cfg, campaign_id, budget=None):
             row = master.lead_row(conn, co, niche=niche, city=city)
             if campaign_id:
                 row["campaign_id"] = campaign_id
+            fb = _found_by(index, "maps", row)
+            if fb:
+                row["found_by"] = fb
             if db.add_lead(conn, keyword=niche, location=city, **row):
                 n += 1
                 _took(budget)
@@ -194,7 +265,9 @@ def _from_master(conn, cfg, campaign_id, budget=None):
 
 def _run_one(conn, cfg, only, campaign_id, budget=None):
     added = 0
+    cfg = with_plan(cfg)
     hcfg = cfg.get("hunter", {})
+    index = _plan_index(cfg) if hcfg.get("_plan_applied") else None
     for name, fn in SOURCES.items():
         if only and name not in only:
             continue
@@ -222,6 +295,9 @@ def _run_one(conn, cfg, only, campaign_id, budget=None):
                 row["email"] = row["email"].lower()
             if campaign_id:
                 row["campaign_id"] = campaign_id
+            fb = _found_by(index, name, row)
+            if fb:
+                row["found_by"] = fb
             if not _room(budget):
                 continue          # enough: let the source finish so its searches are still recorded
             if db.add_lead(conn, **row):

@@ -48,8 +48,25 @@ NEED_LABELS = {"price_list": "a price list", "booking": "a booking page or booki
 OPEN_HOURS = (9, 19)          # callback promise: "within 10 minutes" Mon-Sat 9:00-19:00 in the user's time zone
 
 
+def sales_plan(cfg):
+    """The campaign's APPROVED Sales Plan (salesplan.py, set by campaigns.merged), or None."""
+    p = (cfg or {}).get("sales_plan")
+    return p if isinstance(p, dict) and p.get("approved") else None
+
+
+def plan_facts(cfg):
+    """The seller's own facts from the approved Sales Plan (the user's / website's words): list of strings."""
+    p = sales_plan(cfg)
+    return [str(f) for f in (p.get("facts") or []) if str(f).strip()] if p else []
+
+
 def goal_of(cfg):
+    """The campaign's own goal; when it has none, the approved Sales Plan's goal; else None (old behaviour)."""
     g = (cfg or {}).get("goal")
+    if g in GOALS:
+        return g
+    p = sales_plan(cfg)
+    g = (p or {}).get("goal")
     return g if g in GOALS else None
 
 

@@ -269,6 +269,23 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   automatic then template + approval, at most 100 cold emails in total however many leads it adds or imports (`TRIAL.rules.emails`,
   `plans.trial_emails_left`, enforced in the send pass; replies not counted), no AI on replies or qualifying, 1 AI draft, 2 proposals, no bulk email,
   nothing new after it ends. Applied through `plans.rules` -> `campaigns.with_plan` (`cfg["_plan"]`).
+- Sales Plan (`salesplan.py` contract, `salesplan_ai.py` draft/revise/fallback, `campaigns.sales_plan` JSON, owner 2026-12-09: AdxLead
+  must work for ANY business, e.g. an apple exporter -> fruit importers in UAE/Bangladesh): AI reads the website + the user's own words +
+  answers and drafts buyers (search terms), markets (countries, cities, language, own-language terms), contact roles, fit words, not-fit,
+  signals, job roles, angle, goal (goals.GOALS), facts (ONLY the user's/website's words), questions, report, sources. Shown in plain words
+  in the campaign form (`components/sales-plan-panel.tsx`), corrected/edited/approved by the user; only an APPROVED plan
+  (`salesplan.for_campaign`, cfg["sales_plan"]) drives agents: campaigns.merged (sources on/off), Hunter (`hunter.with_plan`,
+  `salesplan.search_queries` -> `maps.plan_searches`, job roles -> `job_boards.plan_terms/plan_countries`, trial reads the same pairs
+  from the master only, `leads.found_by` JSON), Auditor (check group `fit`, facts["fit"] {matched, not_fit, signals[{name, evidence}],
+  score}, `fit_points`; report=false -> no website-defect scoring), Qualifier (plan rules + fit evidence fenced; rules-only disqualify on
+  not-fit without fit words), Writer (`build_plan_prompt`, `plan_template`, plan facts added to guard/quality facts), formats {signal}
+  fallback, goals.goal_of falls back to plan.goal, closer `plan_lines` (never guesses beyond facts -> needs_human), master.offer_category
+  `custom:<like>`. Insights `plan_suggestions` (>= 20 emailed per group, 2+ groups) -> `GET /campaigns/<id>/sales-plan/suggestions`,
+  `POST .../suggestions/<sid>/apply {confirm}` (un-approves). Routes `GET|PUT /campaigns/<id>/sales-plan` (PUT ignores
+  questions/approved/approved_at/updated_at from the client), `POST /campaigns/<id>/sales-plan/draft {notes, answers, feedback}` (20 AI
+  drafts/account/day, trial draft limit). Prohibited offers (abuse.PROHIBITED) get a plan with every source off. Site: /solutions pages
+  for exporters, manufacturers, wholesalers-distributors, professional-services, real-estate, education-training, healthcare-suppliers,
+  logistics; /help/sales-plan. Tests: test_salesplan, test_hunter_salesplan, test_fit_check, test_writer_salesplan, test_plan_suggestions.
 - `site_import.py`: website -> offer, facts, prices, ideal customer (Claude copies only what the site says,
   pages fetched with `net.fetch_page`); AI target suggestions; price file parsing. Nothing is saved there.
 

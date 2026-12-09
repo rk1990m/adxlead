@@ -4091,3 +4091,169 @@ def campaign_formats_draft():
         log.warning("format draft failed: %s", exc)
         return jsonify(error="draft_failed", message="The AI couldn't write formats right now. Try again in a minute."), 502
     return jsonify(items=items, placeholders=list(formats.PLACEHOLDERS), steps=formats.STEP_NAMES)
+
+
+# ------------------------------------------------------------------ Sales Plan suggestions (insights.plan_suggestions)
+@bp.get("/campaigns/<int:cid>/sales-plan/suggestions")
+@api_login_required
+def sales_plan_suggestions(cid):
+    """Ideas for the campaign's Sales Plan from its own results (which buyer types / markets reply). Read only."""
+    from .. import salesplan as _sp
+    c = conn()
+    camp = campaigns.get(c, cid) or abort(404)
+    plan = _sp.stored(camp)
+    return jsonify(items=insights.plan_suggestions(c, cid, plan) if plan else [])
+
+
+@bp.post("/campaigns/<int:cid>/sales-plan/suggestions/<sid>/apply")
+@api_login_required
+def sales_plan_suggestion_apply(cid, sid):
+    """Apply one suggestion to the stored plan. The changed plan is no longer approved: the user approves it again."""
+    from .. import salesplan as _sp
+    if body().get("confirm") is not True:
+        return jsonify(error="confirm", message="Confirm the change first."), 400
+    c = conn()
+    camp = campaigns.get(c, cid) or abort(404)
+    plan = _sp.stored(camp)
+    if not plan:
+        return jsonify(error="no_plan", message="This campaign has no Sales Plan yet."), 404
+    hit = next((s for s in insights.plan_suggestions(c, cid, plan) if s["id"] == str(sid)), None)
+    if not hit:
+        return jsonify(error="gone", message="This suggestion no longer applies. Reload the list."), 404
+    try:
+        new = insights.apply_change(plan, hit["change"])
+    except insights.ChangeError as exc:
+        return jsonify(error="change", message=str(exc)), 409
+    new["approved"], new["approved_at"] = False, ""
+    saved = _sp.save(c, cid, new)
+    db.log_event(c, None, "sales_plan.suggestion_applied", json.dumps({"campaign_id": cid, "change": hit["change"]}))
+    return jsonify(plan=saved)
+
+
+# ------------------------------------------------------------------ Sales Plan (salesplan.py, salesplan_ai.py)
+SALES_PLAN_AI_PER_DAY = 20          # AI drafts/revisions per account per day
+
+
+def _plan_content(p):
+    """A plan without its approval/time stamps, to tell whether anything really changed."""
+    return {k: v for k, v in (p or {}).items() if k not in ("approved", "approved_at", "updated_at")}
+
+
+def _sales_plan_ai_slot(c):
+    """Count one AI Sales Plan draft for today in the account's own database; False when today's are used up."""
+    key = f"sales_plan_ai:{datetime.now(timezone.utc).date().isoformat()}"
+    row = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    used = int(row[0]) if row and str(row[0]).isdigit() else 0
+    if used >= SALES_PLAN_AI_PER_DAY:
+        return False
+    c.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(used + 1)))
+    c.commit()
+    return True
+
+
+def _sales_plan_out(p):
+    from .. import salesplan
+    return jsonify(plan=p, examples=list(salesplan.EXAMPLES), goals=[{"id": k, "label": v["label"]} for k, v in goals.GOALS.items()])
+
+
+@bp.get("/campaigns/<int:cid>/sales-plan")
+@api_login_required
+def campaign_sales_plan_get(cid):
+    from .. import salesplan
+    camp = campaigns.get(conn(), cid) or abort(404)
+    return _sales_plan_out(salesplan.stored(camp))
+
+
+@bp.post("/campaigns/<int:cid>/sales-plan/draft")
+@api_login_required
+def campaign_sales_plan_draft(cid):
+    """AI drafts (or, with feedback, revises) the campaign's Sales Plan from its website, the business profile, the
+    user's own words and answers. Saved NOT approved; an approved plan stays approved only if nothing changed."""
+    from .. import salesplan, salesplan_ai
+    c = conn()
+    camp = campaigns.get(c, cid) or abort(404)
+    d = body()
+    notes = str(d.get("notes") or "")[:4000]
+    feedback = str(d.get("feedback") or "")[:2000]
+    answers = {str(k)[:30]: str(v)[:600] for k, v in (d.get("answers") or {}).items()} if isinstance(d.get("answers"), dict) else {}
+    answers = dict(list(answers.items())[:10])
+    if llm.available():
+        try:
+            plans.use_ai_draft(c, _account(), cfg())
+        except plans.NotInPlan as exc:
+            return jsonify(error="not_in_plan", message=str(exc)), 402
+        if not _sales_plan_ai_slot(c):
+            return jsonify(error="rate_limited", message="You've used today's AI drafts for Sales Plans. "
+                                                        "Edit the plan yourself, or try again tomorrow."), 429
+    lcfg = campaigns.merged(cfg(), camp)
+    offer = {"one_liner": str((lcfg.get("offer") or {}).get("one_liner") or "")[:1500]}
+    profile = _profile(c, camp["profile_id"], db.account_id_of(c)) or {}
+    site_text = ""
+    url = str((lcfg.get("offer") or {}).get("website") or profile.get("website") or "").strip()
+    if url:
+        try:      # read_site fetches through net.fetch_page (SSRF guard)
+            site_text = "\n".join(f"{pg['title']}. {pg['description']} {pg['text']}" for pg in site_import.read_site(url, max_pages=3))[:8000]
+        except Exception as exc:
+            log.info("Sales Plan draft: could not read %s: %s", url[:80], exc)
+    old = salesplan.stored(camp)
+    if feedback and old:
+        new = salesplan_ai.revise(old, feedback, profile, offer, site_text, notes, answers, cfg())
+    else:
+        new = salesplan_ai.draft(profile, offer, site_text, "\n".join(x for x in (notes, feedback) if x), answers, cfg())
+    if old and old["approved"] and _plan_content(old) == _plan_content(new):
+        new = old                                    # nothing changed: stays approved
+    elif old and old["approved_at"]:
+        new = {**new, "approved_at": old["approved_at"]}     # kept so the app can say "changed after approval"
+    plan = salesplan.save(c, camp["id"], new)
+    db.log_event(c, None, "sales_plan_drafted", camp["name"])
+    return _sales_plan_out(plan)
+
+
+@bp.put("/campaigns/<int:cid>/sales-plan")
+@api_login_required
+def campaign_sales_plan_put(cid):
+    """The user's edits to the plan; approve=true approves it (only an approved plan drives the agents)."""
+    from .. import salesplan
+    c = conn()
+    camp = campaigns.get(c, cid) or abort(404)
+    d = body()
+    if not isinstance(d.get("plan"), dict):
+        return jsonify(error="bad_request", message="Send the plan."), 400
+    old = salesplan.stored(camp)
+    # the server decides these four (the app sends the plan back as it loaded it)
+    edited = {k: v for k, v in d["plan"].items() if k not in ("questions", "approved", "approved_at", "updated_at")}
+    new = salesplan.clean({**(old or {}), **edited, "approved": False, "updated_at": "",
+                           "approved_at": (old or {}).get("approved_at", "")})   # kept: "changed after approval"
+    if d.get("approve"):
+        if (cat := abuse.prohibited("", f"{new['offer']}\n{new['summary']}")):
+            return jsonify(error="prohibited", message=f"This offer looks like {cat}, which AdxLead can't be used to promote."), 400
+        if not any(new["sources"].values()):
+            return jsonify(error="bad_request", message="Turn on at least one way to find buyers before approving."), 400
+        new = salesplan.approve(new)
+    plan = salesplan.save(c, camp["id"], new)
+    if plan["approved"]:
+        _sales_plan_fill_campaign(c, campaigns.get(c, camp["id"]), plan)
+        db.log_event(c, None, "sales_plan_approved", camp["name"])
+    return _sales_plan_out(plan)
+
+
+def _sales_plan_fill_campaign(c, camp, plan):
+    """Approving a plan fills the older campaign fields that are still empty (ideal customer, playbook roles and
+    angle), so agents that read them work the same way. Nothing the user set is overwritten."""
+    s = campaigns._json(camp["settings"])
+    q = s.setdefault("qualifier", {})
+    if not str(q.get("ideal_customer") or "").strip():
+        parts = ["; ".join(b["name"] + (f" ({b['why']})" if b["why"] else "") for b in plan["buyers"])]
+        if plan["not_fit"]:
+            parts.append("Not a fit: " + "; ".join(plan["not_fit"]))
+        q["ideal_customer"] = ". ".join(p for p in parts if p)[:1500]
+    pb = playbook.for_campaign(camp)
+    raw = playbook.clean(json.loads(camp["playbook"] or "{}")) if pb else playbook.clean(
+        {"type": plan["like"] if plan["like"] in playbook.TYPES else "custom"})
+    raw["contact_roles"] = raw["contact_roles"] or plan["contact_roles"]
+    raw["angle"] = raw["angle"] or plan["angle"]
+    raw["buyer"] = raw["buyer"] or q["ideal_customer"][:800]
+    raw["report"] = bool(plan["report"])
+    c.execute("UPDATE campaigns SET settings=?, playbook=?, updated_at=? WHERE id=?",
+              (json.dumps(s), json.dumps(playbook.clean(raw)), db.now(), camp["id"]))
+    c.commit()

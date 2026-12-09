@@ -102,9 +102,28 @@ def _fence(text):
 def reply_problems(reply, cfg, their_text="", lead=None):
     """Reasons an automatic reply must wait for the owner (it may have been steered by the prospect's email).
     The lead's own website may be named back to them; any other domain waits for the owner."""
-    facts = pricing.price_summary_text() if campaigns.uses_cloudesk_pricing(cfg) else ""
+    facts = (pricing.price_summary_text() if campaigns.uses_cloudesk_pricing(cfg) else "") + " " + \
+        "; ".join(goals.plan_facts(cfg))           # true numbers the user gave in the Sales Plan (MOQ, prices...)
     own = (lead["website"], lead["domain"]) if lead is not None else ()
     return guard.problems(reply, cfg.get("offer", {}), facts, extra_urls=own, outside_text=their_text, max_len=900)
+
+
+def plan_lines(cfg):
+    """What the reply AI may say from the approved Sales Plan: the seller's offer and the user's own facts (MOQ,
+    shipping, certificates...). Anything they ask that isn't here goes to the owner. Empty without a plan."""
+    plan = goals.sales_plan(cfg)
+    if not plan:
+        return ""
+    lines = []
+    if plan.get("offer"):
+        lines.append(f"What we sell: {plan['offer']}")
+    facts = goals.plan_facts(cfg)
+    if facts:
+        lines.append("More facts you may use (the owner's own words, nothing else):\n" + "\n".join("- " + f for f in facts))
+    lines.append("If they ask something these facts don't answer (a price, minimum order, delivery time, certificates, "
+                 "samples, payment terms...), never guess: say you'll check and come back to them, and set needs_human "
+                 "to true so the owner answers.")
+    return "\n".join(lines)
 
 
 def analyse(conn, lead, text, cfg):
@@ -116,6 +135,7 @@ def analyse(conn, lead, text, cfg):
         prompt = f"""You are {offer.get('sender_name')} from {offer.get('company')}, handling a prospect's reply.
 About us: {offer.get('one_liner')}
 Facts you may use (nothing else): {'; '.join(offer.get('proof_points', []))}. {prices}
+{plan_lines(cfg)}
 {booking.prompt_lines(conn, lead, cfg)}
 {goals.prompt_lines(conn, lead, cfg, text)}
 
@@ -232,7 +252,7 @@ def handle_reply(conn, lead, msg, cfg, now):
     review = None
     if a["reply"] and not risky:
         facts = (pricing.price_summary_text() if campaigns.uses_cloudesk_pricing(cfg) else "") + " " + \
-            "; ".join(cfg.get("offer", {}).get("proof_points", []))
+            "; ".join(cfg.get("offer", {}).get("proof_points", []) + goals.plan_facts(cfg))
         review = quality.review("", a["reply"], cfg, lead, "reply", facts,
                                 f"{lead['company']}; their message: {msg['body'][:400]}")
         if not review["ok"]:

@@ -263,6 +263,32 @@ them first and people who booked a call.
 - Telegram: Settings, Integrations, "Telegram notifications", Connect Telegram, then press Start in the bot and Check.
   It sends only that account's booking news (new call, 1-hour reminder, changes). Disconnect there or block the bot.
 
+## 9a. Sales plan (works for any business)
+
+- What it is: the campaign's plan of who buys from the customer and how to reach them. It makes AdxLead work for any
+  business that sells to businesses (exporters, manufacturers, distributors, CA/legal/HR/insurance/consulting firms,
+  commercial real estate, corporate training, healthcare suppliers, logistics...), not only IT and web agencies.
+- Where: Campaigns, create or open a campaign, its Sales plan. The customer enters the website and describes the
+  business in their own words; AI reads the website and drafts the plan, and may ask a few questions it couldn't answer.
+- What the plan holds: buyer types; countries and cities; Google Maps searches per city, including searches in the
+  market's local language; job-board roles to search; who to email (for example the owner or the purchase manager); fit
+  words and not-a-fit rules checked on each lead's own website; signs they need it now; what the first email talks about;
+  the goal (quote, sample, meeting, consultation, site visit...); and a facts list.
+- Approve and correct: the customer reads it in plain words, edits anything, and presses "Looks right, use this plan" (or "Change details", then "Save and approve"). The
+  first button is "Understand my business". Only an APPROVED plan is
+  used; until then the campaign works as before. After any change it must be approved again.
+- Facts rule: emails and replies may only state facts the customer or their website gave (the facts list). Prices come only
+  from the campaign's price list. If a buyer needs something (capacity, certificates, delivery times), the customer adds it
+  as a fact.
+- Suggestions: AdxLead learns which buyer types and countries reply and suggests changes. A group needs about 20 emailed
+  leads before it is judged. Suggestions never change the plan on their own; the customer accepts or ignores them.
+- Limits (say these honestly): no customs import/export shipment data (paid services; a customer who has such a list can
+  import it as a CSV); no cold email to consumers (a business that sells to consumers gets the inbound agent only: website
+  and ad forms, email enquiries); prohibited offers (section 12) stay blocked whatever the plan says.
+- Guide: https://adxlead.com/help/sales-plan . Pages per business type: https://adxlead.com/solutions/exporters (and
+  manufacturers, wholesalers-distributors, professional-services, real-estate, education-training, healthcare-suppliers,
+  logistics).
+
 ## 10. Team
 
 - Settings, Team, enter the email, Send invite. They get a link to set their password (works for 7 days).

@@ -1,5 +1,13 @@
 /** Public changelog (/changelog). Customer-facing changes only, newest first. Add an entry when something ships. */
 export const CHANGES: { date: string; title: string; items: string[] }[] = [
+  { date: "2026-12-09", title: "Sales Plan: AdxLead now works out who buys from any business", items: [
+    "Add your website and describe your business in your own words: AdxLead drafts a sales plan with your buyers, the countries and cities to search, who to write to and what the first email talks about.",
+    "Google Maps searches per country, including searches in the local language.",
+    "Fit words and not-a-fit rules checked on each buyer's own website, plus signs they need it now.",
+    "You correct and approve the plan; only an approved plan is used, and emails state only facts you or your website gave.",
+    "Suggestions from the buyer types and countries that reply. Nothing changes until you accept it.",
+    "New pages for exporters, manufacturers, wholesalers and distributors, professional services, commercial real estate, education and training, healthcare suppliers and logistics.",
+  ] },
   { date: "2026-12-08", title: "Inbound and outbound in one place, open sign-up and better reports", items: [
     "Sign-up is open: confirm your business email and your 14-day trial starts at once.",
     "Reports show which lead source brings replies, meetings and won deals, and who buys from you.",

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { CtaBand } from "@/components/site/chrome";
 import { btn, btnGhost } from "@/components/site/styles";
-import { FAQ, SOLUTIONS } from "@/components/site/content";
+import { FAQ, SALES_PLAN, SOLUTIONS } from "@/components/site/content";
 import { HeroDemo } from "@/components/site/hero-demo";
 import { pageMeta } from "@/components/site/meta";
 import { PricingTable } from "@/components/site/pricing";
@@ -75,7 +75,7 @@ export default function Home() {
               <Link href="/features" className={btnGhost}>How it works</Link>
             </div>
             <p className="mt-3 text-[14px] text-muted">Up to 100 free leads. No credit card. Approval mode on by default.</p>
-            <p className="mt-6 text-[14px] text-muted">For developer and IT services companies, web, marketing and AI automation agencies, and anyone selling to businesses.</p>
+            <p className="mt-6 text-[14px] text-muted">For agencies, IT and professional services, exporters, manufacturers, distributors and anyone selling to businesses.</p>
           </div>
           <HeroDemo />
         </div>
@@ -95,8 +95,12 @@ export default function Home() {
       <section className="border-b border-line">
         <div className="mx-auto grid max-w-6xl gap-12 px-5 py-20 sm:px-8 lg:grid-cols-[1fr_1.4fr]">
           <div>
-            <h2 className="max-w-[18ch] text-[2.25rem]">Built for agencies and people who sell to businesses</h2>
-            <p className="mt-4 max-w-[45ch] text-[17px] text-muted">Each kind of business looks for different signs of need, so each campaign gets its own playbook: who to look for, what to check, what to say first.</p>
+            <h2 className="max-w-[18ch] text-[2.25rem]">{SALES_PLAN.title}</h2>
+            <p className="mt-4 max-w-[45ch] text-[17px] text-muted">{SALES_PLAN.text}</p>
+            <ul className="mt-6 max-w-[45ch] list-disc space-y-1.5 pl-5 text-[15px] text-muted marker:text-lav-ink">
+              {SALES_PLAN.points.map((p) => <li key={p}>{p}</li>)}
+            </ul>
+            <p className="mt-4 max-w-[45ch] text-[14px] text-muted">{SALES_PLAN.limits}</p>
             <Link href="/agencies" className="mt-6 inline-block text-[16px] text-lav-ink underline underline-offset-4">AdxLead for agencies</Link>
           </div>
           <ul className="divide-y divide-line border-y border-line">
