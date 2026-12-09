@@ -855,6 +855,7 @@ def _migrate(conn):
     _add_column(conn, "support_messages", "attachments", "TEXT")
     _add_column(conn, "campaigns", "profile_id", "INTEGER")      # business profile the campaign sells for
     _add_column(conn, "campaigns", "playbook", "TEXT")           # JSON playbook (playbook.py)
+    _add_column(conn, "campaigns", "sales_plan", "TEXT")         # JSON Sales Plan (salesplan.py), drives agents once approved
     conn.execute("INSERT OR IGNORE INTO accounts (id, name, plan, created_at) VALUES (1, 'Owner', 'owner', ?)", (now(),))   # SaaS: the account that owns it
     _add_column(conn, "leads", "campaign_id", "INTEGER REFERENCES campaigns(id)")
     _add_column(conn, "leads", "mailbox_id", "INTEGER")          # the mailbox that wrote to this lead first

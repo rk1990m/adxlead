@@ -164,6 +164,8 @@ def merged(base, camp):
     if pb is None and camp["is_default"] and (camp["pricing"] if "pricing" in camp.keys() else "") == "cloudesk":
         pb = _pb.clean({**_pb.preset("developers"), "type": "developers"})    # Cloudesk Work sells developers
     out["playbook"] = pb
+    from . import salesplan as _sp
+    out["sales_plan"] = _sp.for_campaign(camp)          # approved Sales Plan or None (salesplan.py)
     if not checks and pb:
         from .auditor import CHECKS
         checks = [c for g in _pb.preset(pb["type"])["checks"] for c in CHECKS.get(g, [])]
