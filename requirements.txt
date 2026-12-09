@@ -12,3 +12,4 @@ cryptography>=42
 openpyxl>=3.1
 icalendar>=6.0
 recurring-ical-events>=3.0
+Pillow>=10.3   # vault.clean_image: uploaded logos / screenshots are decoded and redrawn
