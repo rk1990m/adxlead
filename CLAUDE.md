@@ -564,6 +564,7 @@ React 19, Tailwind v4, TanStack Query) built to `frontend/out` and served by Fla
 - Google Tag Manager (GTM-WGBP4KCH, `components/landing/google-tag-manager.tsx`) runs on the public website pages
   only, after consent for UK/EU/EEA/Swiss time zones (`components/site/consent.tsx`, footer "Cookie settings"); elsewhere by default with an opt-out (`web/app.py::_is_site_page` -> `CSP_LANDING`). Never in the app, login, audit, proposal or unsubscribe
   pages; site links into the app are plain `<a>` (full page load) so GTM is not carried into the dashboard.
+- Long user forms open and close (owner 2026-12-11): `components/ui/fold.tsx` `FoldPanel` (heading toggles, `useRememberedOpen` per browser, `forceOpen` while something must be fixed or isn't saved) with a `Guide` inside (what it's for / how to fill it / good to know, plain words). Used on Settings (Your business = `BusinessForm sections`, Integrations = `IntegrationGroup collapsible` + `GROUP_GUIDE`, Telegram, Calendly, CRM, Bulk email steps, Security, Team, Your data) and Mailboxes (lists, main mailbox, daily limit, mailbox dialog guide). A new settings form gets a FoldPanel + Guide too.
 - Every screen reads real data from `/api/v1`; no hardcoded numbers or demo data. Loading, error and empty states.
 - Writes send the `X-CSRF-Token` header (`lib/api.ts` does it). Proposals are only sent after a confirm dialog
   (`POST /deals/<id>/send {confirm:true}`), never in tests.

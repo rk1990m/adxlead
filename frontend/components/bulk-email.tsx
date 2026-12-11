@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleDashed } from "lucide-react";
 import { api } from "@/lib/api";
 import { Badge, Button, ErrorState, Field, Panel, PasswordInput, Select, SkeletonRows, Switch, cx } from "@/components/ui";
+import { FoldPanel } from "@/components/ui/fold";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import type { KeyField } from "@/components/integration-group";
 
@@ -152,7 +153,8 @@ export function BulkEmailTab({ keys }: { keys: KeyField[] }) {
         </div>
       </Step>}
 
-      {s.provider && <Panel title="What happens">
+      {s.provider && <FoldPanel id="settings:bulk-what-happens" title="What happens"
+        guide={{ what: "Nothing to fill here. It shows who is on your list and what is kept in step with your bulk email service." }}>
         <dl className="mb-4 flex flex-wrap gap-x-8 gap-y-2 text-[13px]">
           <div><dt className="text-muted">On your list</dt><dd className="num text-[18px] font-semibold">{s.added}</dd></div>
           <div><dt className="text-muted">Unsubscribed here, removed there</dt><dd className="num text-[18px] font-semibold">{s.removed}</dd></div>
@@ -177,22 +179,18 @@ export function BulkEmailTab({ keys }: { keys: KeyField[] }) {
             ))}
           </ul>
         )}
-      </Panel>}
+      </FoldPanel>}
     </div>
   );
 }
 
 function Step({ n, title, help, done, children }: { n: number; title: string; help: string; done: boolean; children: React.ReactNode }) {
   return (
-    <Panel>
-      <div className="flex gap-3">
-        <span className={cx("num flex size-7 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold", done ? "bg-pine text-white" : "bg-sunken text-muted")}>{n}</span>
-        <div className="min-w-0 flex-1">
-          <h3 className="text-[14.5px] font-semibold">{title}</h3>
-          <p className="mb-3 max-w-[72ch] text-[13px] text-muted">{help}</p>
-          {children}
-        </div>
-      </div>
-    </Panel>
+    <FoldPanel id={`settings:bulk-step-${n}`} defaultOpen={!done}
+      title={<span className="inline-flex items-center gap-2.5"><span className={cx("num flex size-6 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold", done ? "bg-pine text-white" : "bg-sunken text-muted")}>{n}</span>{title}</span>}
+      badge={done ? <Badge tone="bg-pine-tint text-pine"><CheckCircle2 className="size-3" /> Done</Badge> : undefined}
+      guide={{ what: help }}>
+      {children}
+    </FoldPanel>
   );
 }

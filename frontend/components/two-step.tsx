@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import qrcode from "qrcode-generator";
 import { CheckCircle2, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api";
-import { Badge, Button, ErrorState, Field, Input, Panel, PasswordInput, SkeletonRows } from "@/components/ui";
+import { Badge, Button, ErrorState, Field, Input, PasswordInput, SkeletonRows } from "@/components/ui";
+import { FoldPanel } from "@/components/ui/fold";
 import { useToast } from "@/components/ui/feedback";
 
 type Status = { enabled: boolean; recovery_left: number };
@@ -39,7 +40,10 @@ export function TwoStepPanel() {
   });
 
   return (
-    <Panel title={<span className="flex items-center gap-2"><ShieldCheck className="size-4 text-muted" /> Two-step sign-in</span>}>
+    <FoldPanel id="settings:two-step" forceOpen={!!codes || !!setup} title={<span className="inline-flex items-center gap-2"><ShieldCheck className="size-4 text-muted" /> Two-step sign-in</span>}
+      badge={q.data?.enabled ? <Badge tone="bg-pine-tint text-pine">On</Badge> : undefined}
+      guide={{ what: "A 6-digit code from your phone is asked for after your password, so a stolen password alone can't open the account.",
+        steps: ["Install an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password or Authy).", "Press Set up two-step sign-in and scan the code with the app.", "Type the 6-digit code the app shows, then save the recovery codes somewhere safe."] }}>
       {q.error ? <ErrorState error={q.error} retry={q.refetch} /> : !q.data ? <SkeletonRows rows={2} /> : (
         <div className="space-y-4 text-[13px]">
           <p className="max-w-[72ch] text-muted">Your account runs every customer account, so a password alone shouldn&apos;t be enough. With this on, signing in also asks for a 6-digit code from an app on your phone (Google Authenticator, Microsoft Authenticator, 1Password, Authy).</p>
@@ -83,6 +87,6 @@ export function TwoStepPanel() {
           )}
         </div>
       )}
-    </Panel>
+    </FoldPanel>
   );
 }

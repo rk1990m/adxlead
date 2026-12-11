@@ -2,7 +2,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { Badge, Button, Field, Panel, PasswordInput } from "@/components/ui";
+import { Badge, Button, Field, PasswordInput } from "@/components/ui";
+import { FoldPanel } from "@/components/ui/fold";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 
 type CalendlyState = { connected: boolean; name: string; email: string; scheduling_url: string; last_sync: string | null;
@@ -26,8 +27,10 @@ export function CalendlyCard({ canManage }: { canManage: boolean }) {
     onSuccess: (s) => { set(s); toast.success("Calendly disconnected."); }, onError: toast.error });
   const s = q.data;
   return (
-    <Panel title="Calendly">
-      <p className="mb-3 max-w-[72ch] text-[13px] text-muted">For campaigns whose calls are booked on Calendly: each meeting with one of your leads gets the call brief in your 1-hour reminder and, afterwards, the &quot;did it happen?&quot; question and no-show follow-up. Pick Calendly in a campaign&apos;s Interested leads panel.</p>
+    <FoldPanel id="settings:calendly" title="Calendly" badge={s?.connected ? <Badge tone="bg-pine-tint text-pine">Connected</Badge> : undefined}
+      guide={{ what: "If your calls are booked on Calendly, each meeting with one of your leads gets the call brief in your 1-hour reminder and, afterwards, the \"did it happen?\" question and no-show follow-up.",
+        steps: ["Connect Calendly below with a personal access token.", "Open a campaign, go to Interested leads and pick Calendly."],
+        note: "Optional. Skip it if you use AdxLead's booking page or your own booking link." }}>
       {!s ? null : s.connected ? (
         <div className="space-y-2 text-[13px]">
           <div className="flex flex-wrap items-center gap-3">
@@ -52,6 +55,6 @@ export function CalendlyCard({ canManage }: { canManage: boolean }) {
           {!canManage && <p className="mt-2 text-[12.5px] text-muted">Only the account owner can connect Calendly.</p>}
         </div>
       )}
-    </Panel>
+    </FoldPanel>
   );
 }

@@ -2,7 +2,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { Badge, Button, ErrorState, Panel, SkeletonRows } from "@/components/ui";
+import { Badge, Button, ErrorState, SkeletonRows } from "@/components/ui";
+import { FoldPanel, Guide } from "@/components/ui/fold";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { MailboxDialog } from "@/components/mailbox-dialog";
 import { MailboxHealth } from "@/components/mailbox-health";
@@ -65,33 +66,40 @@ export function MailboxesManager({ onEditMain }: { onEditMain?: () => void }) {
     </li>
   );
   return (
-    <div className="space-y-6">
-      <section className="space-y-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h2 className="text-[15px] font-semibold">Cold email mailboxes</h2>
-            <p className="max-w-[70ch] text-[13px] text-muted">Send the first emails and follow-ups. Use addresses on a separate sending domain so your main domain stays safe. A campaign can use several: cold emails are spread across them, each within its own daily limit.</p>
-          </div>
-          <Button variant="primary" onClick={() => add("cold")}>Add cold mailbox</Button>
+    <div className="space-y-3">
+      <FoldPanel id="mailboxes:cold" title={`Cold email mailboxes (${cold.length})`} defaultOpen pad={false}
+        action={<Button size="sm" variant="primary" onClick={() => add("cold")}>Add cold mailbox</Button>}>
+        <div className="px-4 pt-4">
+          <Guide guide={{
+            what: "These send the first emails and follow-ups to new leads. A campaign can use several: cold emails are spread across them, each within its own daily limit.",
+            steps: [
+              "Press Add cold mailbox.",
+              "Fill in the email address, its app password and the SMTP and IMAP servers (Gmail: smtp.gmail.com and imap.gmail.com).",
+              "Set how many cold emails it may send a day. New mailboxes start low and grow during warm-up.",
+              "Open a campaign and pick this mailbox in its Mailboxes step.",
+            ],
+            note: "Use addresses on a separate sending domain (for example yourbusiness-mail.com), so your main domain stays safe.",
+          }} />
         </div>
-        <Panel pad={false}>
-          {cold.length ? <ul className="divide-y divide-line">{cold.map(row)}</ul>
-            : <p className="px-4 py-5 text-[13px] text-muted">No cold email mailbox yet, so no cold emails go out. Add one, or move a mailbox here from Hot leads.</p>}
-        </Panel>
-      </section>
-      <section className="space-y-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h2 className="text-[15px] font-semibold">Hot leads emails</h2>
-            <p className="max-w-[70ch] text-[13px] text-muted">When someone replies, answers, proposals and payment emails come from these addresses, in the same thread. Use people&apos;s addresses on your main domain; add one per person who handles leads. They never send cold emails. Each campaign picks which ones it uses; a campaign that picks none uses all of them, sharing new hot leads between them.</p>
-          </div>
-          <Button onClick={() => add("replies")}>Add hot leads email</Button>
+        {cold.length ? <ul className="divide-y divide-line border-t border-line">{cold.map(row)}</ul>
+          : <p className="border-t border-line px-4 py-5 text-[13px] text-muted">No cold email mailbox yet, so no cold emails go out. Add one, or move a mailbox here from Hot leads.</p>}
+      </FoldPanel>
+      <FoldPanel id="mailboxes:hot" title={`Hot leads emails (${hot.length})`} pad={false}
+        action={<Button size="sm" onClick={() => add("replies")}>Add hot leads email</Button>}>
+        <div className="px-4 pt-4">
+          <Guide guide={{
+            what: "When someone replies, answers, proposals and payment emails come from these addresses, in the same email thread. They never send cold emails.",
+            steps: [
+              "Press Add hot leads email.",
+              "Use a real person's address on your main domain, for example priya@yourbusiness.com. Add one per person who handles leads.",
+              "Fill in its app password and servers, the same way as a cold mailbox.",
+            ],
+            note: "Optional. Without one, replies go from the cold mailbox that first wrote to the lead. A campaign that picks none uses all of them.",
+          }} />
         </div>
-        <Panel pad={false}>
-          {hot.length ? <ul className="divide-y divide-line">{hot.map(row)}</ul>
-            : <p className="px-4 py-5 text-[13px] text-muted">Not set. Replies go from the cold mailbox that first wrote to the lead.</p>}
-        </Panel>
-      </section>
+        {hot.length ? <ul className="divide-y divide-line border-t border-line">{hot.map(row)}</ul>
+          : <p className="border-t border-line px-4 py-5 text-[13px] text-muted">Not set. Replies go from the cold mailbox that first wrote to the lead.</p>}
+      </FoldPanel>
       <p className="text-[12.5px] text-faint">Passwords are encrypted and never shown again.</p>
       <MailboxDialog open={open} onClose={() => setOpen(false)} mailbox={editing} role={newRole} />
     </div>

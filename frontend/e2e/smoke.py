@@ -145,6 +145,9 @@ with sync_playwright() as p:
     page.get_by_role("dialog").get_by_role("button", name="Cancel").click()   # never actually send in tests
 
     page.goto(BASE + "/settings?tab=general")
+    links = page.get_by_role("button", name="Links and the next step")       # sections open and close on their heading
+    if links.get_attribute("aria-expanded") != "true":
+        links.click()
     link = f"https://calendly.com/test/{int(time.time())}"
     page.get_by_label("Calendly link").fill(link)
     page.get_by_role("button", name="Save changes").click()
@@ -163,7 +166,7 @@ with sync_playwright() as p:
     expect(page.get_by_role("cell", name="You", exact=False).first).to_be_visible()
     page.screenshot(path=str(OUT / "desktop-admin.png"), full_page=True)
     page.goto(BASE + "/settings?tab=integrations")
-    expect(page.get_by_text("Writes emails, qualifies leads", exact=False)).to_have_count(0)
+    expect(page.get_by_text("The AI writes emails", exact=False)).to_have_count(0)
 
     page.goto(BASE + "/inbox")
     expect(page.get_by_text("Test Shopify Store").first).to_be_visible()

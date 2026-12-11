@@ -5,6 +5,7 @@ import { CalendarClock, Send } from "lucide-react";
 import { api } from "@/lib/api";
 import type { Booking } from "@/lib/campaigns";
 import { Badge, Button, EmptyState, Panel } from "@/components/ui";
+import { FoldPanel } from "@/components/ui/fold";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 
 function when(iso: string) {
@@ -62,8 +63,10 @@ export function TelegramCard() {
   const off = useMutation({ mutationFn: () => api.del<TelegramState>("/telegram"), onSuccess: (s) => { set(s); toast.success("Telegram disconnected."); }, onError: toast.error });
   const s = q.data;
   return (
-    <Panel title="Telegram notifications">
-      <p className="mb-3 text-[13px] text-muted">Get booking news on your phone: a new call, a reminder 1 hour before, and changes. Nothing else is sent.</p>
+    <FoldPanel id="settings:telegram" title="Telegram notifications" badge={s?.connected ? <Badge tone="bg-pine-tint text-pine">Connected</Badge> : undefined}
+      guide={{ what: "Get booking news on your phone: a new call, a reminder 1 hour before, and changes. Nothing else is sent.",
+        steps: ["Press Connect Telegram. It opens our bot in Telegram.", "Press Start in the bot.", "Come back here and press Check."],
+        note: "Optional. The connect link works for 30 minutes. Without Telegram, the same news comes by email." }}>
       {!s ? null : !s.available ? <p className="text-[13px] text-muted">Not available yet.</p>
         : s.connected ? (
           <div className="flex flex-wrap items-center gap-3">
@@ -77,6 +80,6 @@ export function TelegramCard() {
             <span className="text-[12.5px] text-muted">Opens our bot; press Start there. The link works for 30 minutes.</span>
           </div>
         )}
-    </Panel>
+    </FoldPanel>
   );
 }

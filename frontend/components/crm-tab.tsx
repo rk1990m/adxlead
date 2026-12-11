@@ -2,7 +2,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { Badge, Button, ErrorState, Field, Input, Panel, PasswordInput, Select, SkeletonRows } from "@/components/ui";
+import { Badge, Button, ErrorState, Field, Input, PasswordInput, Select, SkeletonRows } from "@/components/ui";
+import { FoldPanel } from "@/components/ui/fold";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 import { Choice } from "@/components/campaign-form";
 
@@ -47,7 +48,10 @@ export function CrmTab({ canManage }: { canManage: boolean }) {
   const ready = mode === "zoho" ? !!(f.client_id.trim() && f.client_secret.trim() && f.refresh_token.trim()) : !!f.token.trim();
   return (
     <div className="space-y-4">
-      <Panel title="Where you work">
+      <FoldPanel id="settings:crm-where" title="Where you work" defaultOpen
+        guide={{ what: "Choose where your contacts and deals live. AdxLead keeps finding leads and sending emails either way.",
+          steps: ["Keep AdxLead's own CRM if you don't use another one. Nothing to connect.", "Already use HubSpot, Pipedrive or Zoho CRM? Pick it, then follow the steps in Connect below."],
+          note: "Only the account owner can connect or disconnect a CRM." }}>
         <div className="grid gap-2 sm:grid-cols-2">
           <Choice on={mode === "adxlead"} onClick={() => setPicked("adxlead")} title="AdxLead's own CRM"
             body="Leads, Pipeline, Inbox, Proposals and Calendar right here. Nothing to connect." />
@@ -59,9 +63,10 @@ export function CrmTab({ canManage }: { canManage: boolean }) {
           <Button className="mt-3" loading={disconnect.isPending}
             onClick={async () => { if (await confirm({ title: `Disconnect ${NAME[current]}?`, body: `AdxLead stops sending changes. What is already in ${NAME[current]} stays there.`, confirm: "Disconnect" })) disconnect.mutate(); }}>Disconnect {NAME[current]}</Button>
         )}
-      </Panel>
+      </FoldPanel>
       {mode !== "adxlead" && mode !== current && (
-        <Panel title={`Connect ${NAME[mode]}`}>
+        <FoldPanel id={`settings:crm-connect-${mode}`} title={`Connect ${NAME[mode]}`} forceOpen
+          guide={{ what: `Lets AdxLead add your leads, deals and notes to ${NAME[mode]}.`, note: "The key is saved encrypted and never shown again." }}>
           <ol className="mb-3 list-decimal space-y-1 pl-5 text-[13px] text-muted">{STEPS[mode].map((t) => <li key={t}>{t}</li>)}</ol>
           {current !== "adxlead" && <p className="mb-3 text-[13px] text-muted">Connecting {NAME[mode]} replaces {NAME[current]}.</p>}
           <div className="grid max-w-xl gap-3">
@@ -78,10 +83,11 @@ export function CrmTab({ canManage }: { canManage: boolean }) {
           </div>
           <Button className="mt-3" variant="primary" disabled={!ready || !canManage} loading={connect.isPending} onClick={() => connect.mutate(mode)}>Connect</Button>
           {!canManage && <p className="mt-2 text-[12.5px] text-muted">Only the account owner can connect a CRM.</p>}
-        </Panel>
+        </FoldPanel>
       )}
       {d.connected && mode === current && current !== "adxlead" && (
-        <Panel title={NAME[current]} action={<Badge tone="bg-pine-tint text-pine">Connected</Badge>}>
+        <FoldPanel id="settings:crm-connected" title={NAME[current]} badge={<Badge tone="bg-pine-tint text-pine">Connected</Badge>} defaultOpen
+          guide={{ what: `Choose which ${NAME[current]} deal stage matches each AdxLead status.`, steps: ["For each status on the left, pick the stage on the right.", "Press Save."] }}>
           <p className="text-[13px] text-muted">A lead appears in {NAME[current]} when the conversation starts (they reply or write to you). Deals move with the stages below. If you close a deal as won or lost in {NAME[current]}, AdxLead stops emailing that lead.</p>
           {(d.waiting > 0 || d.error) && <p className="mt-2 text-[13px]">{d.waiting} change{d.waiting === 1 ? "" : "s"} waiting to send.{d.error && <span className="text-danger"> Last error: {d.error}</span>}</p>}
           <h3 className="mt-4 text-[13px] font-medium">AdxLead status → {NAME[current]} deal stage</h3>
@@ -89,7 +95,7 @@ export function CrmTab({ canManage }: { canManage: boolean }) {
           {st.error ? <ErrorState error={st.error} retry={st.refetch} /> : !st.data ? <SkeletonRows rows={3} /> : (
             <StageMap name={NAME[current]} statuses={d.statuses} stages={st.data.stages} mapping={st.data.mapping} disabled={!canManage || save.isPending} onSave={(m) => save.mutate(m)} />
           )}
-        </Panel>
+        </FoldPanel>
       )}
     </div>
   );
