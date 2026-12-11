@@ -79,9 +79,10 @@ def _website(v):
 
 
 def import_rows(pc, rows, keyword="", location="", fname=""):
-    """Rows -> master companies. Returns {rows, added, known, skipped, with_website}."""
+    """Rows -> master companies. Returns {rows, added, known, skipped, with_website, import_id}."""
     keyword, location = _line(keyword, 80), _line(location, 80)
     out = {"rows": 0, "added": 0, "known": 0, "skipped": 0, "with_website": 0}
+    site_ids = []                   # businesses of this list that have a website: "Fetch website data" scans them
     country = None
     if location:
         from .sources import maps
@@ -103,13 +104,32 @@ def import_rows(pc, rows, keyword="", location="", fname=""):
         cid = master.upsert_company(pc, clean, source="import", keyword=keyword or None, location=location)
         master.fill_details(pc, cid, {"contact_name": row.get("contact_name"), "contact_role": row.get("contact_role")})
         out["known" if before else "added"] += 1
-        out["with_website"] += 1 if website else 0
+        if website and cid not in site_ids:
+            site_ids.append(cid)
     if keyword and location and out["added"] + out["known"]:
         master.record_search(pc, "maps", keyword, location, out["added"] + out["known"])
-    pc.execute("INSERT INTO master_imports (fname, keyword, location, rows, added, known, skipped, created_at) VALUES (?,?,?,?,?,?,?,?)",
-               (_line(fname, 120), keyword, location, out["rows"], out["added"], out["known"], out["skipped"], _iso(_now())))
+    out["with_website"] = len(site_ids)
+    cur = pc.execute("INSERT INTO master_imports (fname, keyword, location, rows, added, known, skipped, created_at, company_ids) "
+                     "VALUES (?,?,?,?,?,?,?,?,?)", (_line(fname, 120), keyword, location, out["rows"], out["added"], out["known"],
+                                                    out["skipped"], _iso(_now()), json.dumps(site_ids)))
     pc.commit()
+    out["import_id"] = cur.lastrowid
     return out
+
+
+def import_ids(pc, import_id):
+    """The businesses with a website that one uploaded list added or matched."""
+    row = pc.execute("SELECT company_ids FROM master_imports WHERE id=?", (import_id,)).fetchone()
+    try:
+        return [int(i) for i in json.loads(row["company_ids"] or "[]")] if row else []
+    except (TypeError, ValueError):
+        return []
+
+
+def _import_row(r):
+    d = dict(r)
+    d["with_website"] = len(json.loads(d.pop("company_ids", None) or "[]"))
+    return d
 
 
 def _waiting_sql():
@@ -131,15 +151,35 @@ def stats(pc):
             "scanned": one("SELECT COUNT(*) FROM master_audits WHERE audited_at>=?", fresh),
             "waiting": one("SELECT COUNT(*) " + _waiting_sql(), *_cuts()),
             "with_email": one("SELECT COUNT(DISTINCT company_id) FROM master_emails WHERE status<>'invalid' AND company_id IS NOT NULL"),
-            "imports": [dict(r) for r in pc.execute("SELECT * FROM master_imports ORDER BY id DESC LIMIT 20")],
+            "imports": [_import_row(r) for r in pc.execute("SELECT * FROM master_imports ORDER BY id DESC LIMIT 20")],
             "scan_max": SCAN_MAX, "max_rows": MAX_ROWS}
 
 
-def scan(pc, limit=SCAN_MAX, progress=None, sleep=time.sleep):
-    """Look at up to `limit` websites that have no recent audit. Returns {scanned, emails, failed, waiting}."""
+def to_scan(pc, ids, force=False):
+    """Of these businesses, the ones with a website to fetch: all of them with force (the admin picked them one by
+    one), else only those without a scan in the last 30 days (an uploaded list: already-fresh data is kept)."""
+    ids = [int(i) for i in ids][:SCAN_MAX]
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    sql = ("SELECT c.id, c.website, c.domain FROM master_companies c LEFT JOIN master_audits a ON a.company_id=c.id "
+           f"WHERE c.id IN ({marks}) AND COALESCE(c.website,'')<>''")
+    params = list(ids)
+    if not force:
+        sql += " AND (a.company_id IS NULL OR a.audited_at<?)"
+        params.append(_cuts()[0])
+    return pc.execute(sql + " ORDER BY c.id", params).fetchall()
+
+
+def scan(pc, limit=SCAN_MAX, progress=None, sleep=time.sleep, ids=None, force=False):
+    """Look at up to `limit` websites that have no recent audit, or the businesses in `ids` (see to_scan).
+    Returns {scanned, emails, failed, details, waiting}."""
     limit = max(1, min(int(limit or SCAN_MAX), SCAN_MAX))
-    rows = pc.execute("SELECT c.id, c.website, c.domain " + _waiting_sql() + " ORDER BY c.last_seen DESC LIMIT ?",
-                      (*_cuts(), limit)).fetchall()
+    if ids is not None:
+        rows = to_scan(pc, ids, force)[:limit]
+    else:
+        rows = pc.execute("SELECT c.id, c.website, c.domain " + _waiting_sql() + " ORDER BY c.last_seen DESC LIMIT ?",
+                          (*_cuts(), limit)).fetchall()
     out = {"scanned": 0, "emails": 0, "failed": 0, "details": 0}
     for i, r in enumerate(rows):
         pc.execute("INSERT INTO master_scan_tries (company_id, tried_at) VALUES (?,?) "
@@ -173,9 +213,10 @@ def scan(pc, limit=SCAN_MAX, progress=None, sleep=time.sleep):
                 out["details"] += 1
             out["scanned"] += 1
         pc.commit()
-        if progress and (i + 1) % 10 == 0:
+        if progress and ((i + 1) % 10 == 0 or len(rows) < 10):
             progress(f"Scanned {i + 1} of {len(rows)} websites")
-        sleep(SCAN_PAUSE)
+        if i + 1 < len(rows):
+            sleep(SCAN_PAUSE)
     out["waiting"] = pc.execute("SELECT COUNT(*) " + _waiting_sql(), _cuts()).fetchone()[0]
     return out
 

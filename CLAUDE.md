@@ -397,7 +397,10 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   file + optional keyword, location; vault purpose `master_csv`, 5 MB, 20,000 rows) -> master companies only (source import): no campaign, no
   leads, nobody emailed. Keyword + place given = counts as that Maps search (`master.record_search("maps")`), so users' same search is answered
   from the master for 30 days. `POST /admin/master/scan {count}` = background job (`worker.JOBS master_scan`, at most 1,000 websites a press,
-  1 s apart, `auditor.fetch_site`) saving emails / phone / socials / the shared audit; failed sites wait 7 days (`master_scan_tries`).
+  1 s apart, `auditor.fetch_site`) saving emails / phone / socials / the shared audit; failed sites wait 7 days (`master_scan_tries`). "Fetch website data" (owner 2026-12-11): the same route with `{import_id}` (one uploaded list, ids kept in
+  `master_imports.company_ids`, skips sites scanned in 30 days) or `{ids}` (rows ticked or one row's Fetch in the list, read again even if
+  recent, max 1,000) -> `master_import.to_scan` + `scan(ids=, force=)`. Admin sections and their settings groups open and close on their
+  heading (`AdminSection`, `IntegrationGroup collapsible`, choice kept per browser by `useRememberedOpen`).
   `GET /admin/master` = counts + `master_imports` log. List (owner 2026-12-11, `components/master-companies-admin.tsx` under the
   import): `GET /admin/master/companies?q=&filter=&page=` (`master_import.list_companies`, filters `LIST_FILTERS`: all, imported,
   website_only, not_scanned, with_email, no_email, no_website) and `GET /admin/master/companies.csv` (`export_rows`, 50,000 max,

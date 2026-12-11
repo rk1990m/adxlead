@@ -1,8 +1,9 @@
 "use client";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, CircleDashed, TriangleAlert } from "lucide-react";
+import { CheckCircle2, ChevronDown, CircleDashed, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
+import { useRememberedOpen } from "@/lib/hooks";
 import { Badge, Button, Field, Input, Panel, PasswordInput, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 
@@ -22,8 +23,10 @@ const GROUP_INFO: Record<string, string> = {
   Optional: "Extra data sources. Leave empty if you don't use them.",
 };
 
-/** One group of keys from Settings (AI, Email, Payments...): shows what is set, edit, test, disconnect. */
-export function IntegrationGroup({ group, fields }: { group: string; fields: KeyField[] }) {
+/** One group of keys from Settings (AI, Email, Payments...): shows what is set, edit, test, disconnect.
+ *  collapsible: the header (name, status, buttons) always shows and the saved values open and close on a click;
+ *  closed by default unless a value has to be entered again, and this browser remembers the choice. */
+export function IntegrationGroup({ group, fields, collapsible = false }: { group: string; fields: KeyField[]; collapsible?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
@@ -32,6 +35,9 @@ export function IntegrationGroup({ group, fields }: { group: string; fields: Key
   const connected = fields.filter((f) => !f.help.toLowerCase().includes("optional") || f.is_set).every((f) => f.is_set) && fields.some((f) => f.is_set);
   const anySet = fields.some((f) => f.is_set);
   const broken = fields.some((f) => f.unreadable);
+  const [remembered, setOpen] = useRememberedOpen(`group:${group}`, broken);
+  const open = !collapsible || editing || remembered || broken;
+  const bodyId = `group-${group.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`;
 
   function startEdit() {
     setVals(Object.fromEntries(fields.map((f) => [f.name, f.secret ? "" : f.value || ""])));
@@ -54,7 +60,13 @@ export function IntegrationGroup({ group, fields }: { group: string; fields: Key
   });
 
   return (
-    <Panel title={<span className="flex items-center gap-2">{group}
+    <Panel title={<span className="flex items-center gap-2">
+      {collapsible ? (
+        <button type="button" aria-expanded={open} aria-controls={bodyId} disabled={editing || broken} onClick={() => setOpen(!open)}
+          className="-my-1 -ml-1 flex items-center gap-1.5 rounded-md px-1 py-1 text-left hover:bg-sunken focus-visible:outline-2 disabled:hover:bg-transparent">
+          <ChevronDown className={cx("size-4 text-muted transition-transform", !open && "-rotate-90")} aria-hidden />{group}
+        </button>
+      ) : group}
       {broken ? <Badge tone="bg-danger-tint text-danger"><TriangleAlert className="size-3" /> Re-enter</Badge>
         : connected ? <Badge tone="bg-pine-tint text-pine"><CheckCircle2 className="size-3" /> Connected</Badge>
         : anySet ? <Badge tone="bg-amber-tint text-amber">Partly set up</Badge>
@@ -63,6 +75,7 @@ export function IntegrationGroup({ group, fields }: { group: string; fields: Key
         {anySet && (GROUP_TEST[group] || []).map((t) => <Button key={t.id} size="sm" loading={test.isPending && test.variables === t.id} onClick={() => test.mutate(t.id)}>{t.label}</Button>)}
         <Button size="sm" variant={anySet ? "secondary" : "primary"} onClick={startEdit}>{anySet ? "Edit" : "Set up"}</Button>
       </div>}>
+      {open && <div id={bodyId}>
       <p className="mb-3 text-[13px] text-muted">{GROUP_INFO[group]}</p>
       {editing ? (
         <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} className="space-y-3">
@@ -90,6 +103,7 @@ export function IntegrationGroup({ group, fields }: { group: string; fields: Key
         </dl>
       )}
       {group === "Website" && <LinkDns />}
+      </div>}
     </Panel>
   );
 }

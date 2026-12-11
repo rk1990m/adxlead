@@ -52,3 +52,20 @@ export function useCampaignFilter(): [string, (v: string) => void, Meta["campaig
   };
   return [list.length > 1 ? valid : "", set, list];
 }
+
+/** Open/closed state of a section that this browser remembers (localStorage "adx:open:<key>").
+ *  Starts at `fallback` until the browser's saved choice is read, so the static page renders the same on the server. */
+export function useRememberedOpen(key: string, fallback: boolean): [boolean, (open: boolean) => void] {
+  const [open, setOpen] = useState(fallback);
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem(`adx:open:${key}`);
+      if (v === "1" || v === "0") setOpen(v === "1");
+    } catch { /* storage blocked: the default stays */ }
+  }, [key]);
+  const set = (v: boolean) => {
+    setOpen(v);
+    try { localStorage.setItem(`adx:open:${key}`, v ? "1" : "0"); } catch { /* storage blocked: lasts this page only */ }
+  };
+  return [open, set];
+}

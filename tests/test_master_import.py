@@ -17,7 +17,7 @@ CSV = ("title,website,phone,address,category,emails\n"
 
 def test_rows_become_master_companies_and_no_leads(conn):
     out = mi.import_rows(conn, mi.parse(CSV), "Dentist", "Dubai", "maps.csv")
-    assert out == {"rows": 5, "added": 4, "known": 0, "skipped": 1, "with_website": 1}
+    assert out == {"rows": 5, "added": 4, "known": 0, "skipped": 1, "with_website": 1, "import_id": 1}
     smile = conn.execute("SELECT * FROM master_companies WHERE domain='smile.example'").fetchone()
     assert smile["phone"] == "+971 4 123 4567" and smile["city"] == "Dubai" and smile["category"] == "Dentist"
     assert [r["email"] for r in conn.execute("SELECT email FROM master_emails")] == ["hello@smile.example"]
@@ -204,3 +204,50 @@ def test_admin_list_and_csv_download(client):  # noqa: F811
     text = r.get_data(as_text=True)
     assert text.splitlines()[0].startswith("company,type,city,country,keywords,emails,phone,website,contact_person")
     assert "'=HYPERLINK(1)" in text                   # a spreadsheet never runs a name as a formula
+
+
+def test_fetch_website_data_for_one_list_or_picked_businesses(conn, monkeypatch):
+    seen = []
+    monkeypatch.setattr(auditor, "fetch_site", lambda url, *a, **k: (seen.append(url), ([], {"title": "t"}, []))[1])
+    out = mi.import_rows(conn, mi.parse(CSV), fname="a.csv")
+    ids = mi.import_ids(conn, out["import_id"])
+    assert out["with_website"] == 1 and len(ids) == 1                    # only Smile Clinic has its own website
+    assert mi.stats(conn)["imports"][0]["with_website"] == 1 and "company_ids" not in mi.stats(conn)["imports"][0]
+    assert mi.scan(conn, ids=ids, sleep=lambda s: None)["scanned"] == 1
+    assert mi.to_scan(conn, ids) == []                                   # the list again: scanned today, kept
+    assert len(mi.to_scan(conn, ids, force=True)) == 1                   # picked by hand: fetched again
+    no_site = conn.execute("SELECT id FROM master_companies WHERE website IS NULL").fetchone()[0]
+    assert mi.to_scan(conn, [no_site], force=True) == []
+    assert mi.scan(conn, ids=ids + [no_site], force=True, sleep=lambda s: None)["scanned"] == 1
+    assert seen == ["https://www.smile.example/home"] * 2
+
+
+def test_admin_fetch_route_for_a_list_and_picked_rows(client, monkeypatch):  # noqa: F811
+    owner = Api(client)
+    r = client.post("/api/v1/admin/master/import", data={"file": (io.BytesIO(CSV.encode()), "a.csv")}, headers=owner.h(),
+                    content_type="multipart/form-data")
+    imp = r.get_json()["import_id"]
+    monkeypatch.setattr(auditor, "fetch_site", lambda url, *a, **k: ([], {"title": "t"}, []))
+    monkeypatch.setattr(mi, "SCAN_PAUSE", 0)
+    import time
+
+    def run(payload):
+        for _ in range(50):
+            res = owner.post("/admin/master/scan", payload)
+            if res.status_code != 409:                                   # an earlier fetch is still running
+                return res
+            time.sleep(0.1)
+        return res
+    assert owner.post("/admin/master/scan", {"ids": ["x"]}).status_code == 400
+    assert run({"import_id": imp}).status_code == 202
+    for _ in range(50):
+        if owner.get("/admin/master").get_json()["scanned"] == 1:
+            break
+        time.sleep(0.1)
+    assert run({"import_id": imp}).get_json()["error"] == "nothing"     # already fetched today
+    pc = webapp.platform_conn()
+    site = pc.execute("SELECT id FROM master_companies WHERE website IS NOT NULL").fetchone()[0]
+    no_site = pc.execute("SELECT id FROM master_companies WHERE website IS NULL").fetchone()[0]
+    assert run({"ids": [no_site]}).get_json()["error"] == "nothing"
+    assert run({"ids": [site]}).status_code == 202                       # picked rows are fetched again
+    assert owner.post("/admin/master/scan", {"ids": list(range(mi.SCAN_MAX + 1))}).status_code == 400

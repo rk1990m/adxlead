@@ -865,6 +865,7 @@ def _migrate(conn):
     _add_column(conn, "master_companies", "socials", "TEXT")
     _add_column(conn, "master_companies", "contact_name", "TEXT")   # contact person: admin lists or the business's own site
     _add_column(conn, "master_companies", "contact_role", "TEXT")
+    _add_column(conn, "master_imports", "company_ids", "TEXT")   # JSON ids with a website, for "Fetch website data"
     _add_column(conn, "support_messages", "attachments", "TEXT")
     _add_column(conn, "campaigns", "profile_id", "INTEGER")      # business profile the campaign sells for
     _add_column(conn, "campaigns", "playbook", "TEXT")           # JSON playbook (playbook.py)
