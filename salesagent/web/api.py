@@ -490,6 +490,28 @@ def admin_master():
     return jsonify(master_import.stats(_app().platform_conn()))
 
 
+@bp.get("/admin/master/companies")
+@admin_required
+def admin_master_companies():
+    """Admin > Business database: the businesses themselves, with search and filters."""
+    from .. import master_import
+    a = request.args
+    return jsonify(master_import.list_companies(_app().platform_conn(), a.get("q", ""), a.get("filter", "all"),
+                                                _int(a.get("page"), 1), _int(a.get("per_page"), 50)))
+
+
+@bp.get("/admin/master/companies.csv")
+@admin_required
+def admin_master_companies_csv():
+    from .. import master_import
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    for row in master_import.export_rows(_app().platform_conn(), request.args.get("q", ""), request.args.get("filter", "all")):
+        w.writerow([_cell(v) if isinstance(v, str) else v for v in row])   # names and emails come from the web
+    return Response(buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=adxlead-business-database.csv"})
+
+
 @bp.post("/admin/master/import")
 @admin_required
 def admin_master_import():

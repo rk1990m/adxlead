@@ -154,6 +154,9 @@ def erase(conn, email):
                     n += _erase_in(other, email)
             finally:
                 other.close()
+    for r in conn.execute("SELECT company_id FROM master_emails WHERE email=? AND company_id IS NOT NULL", (email,)).fetchall():
+        # the named contact of that business may be this person: forget the name too
+        conn.execute("UPDATE master_companies SET contact_name=NULL, contact_role=NULL WHERE id=?", (r["company_id"],))
     conn.execute("DELETE FROM master_emails WHERE email=?", (email,))
     conn.execute("DELETE FROM master_signals WHERE email=?", (email,))
     conn.execute("INSERT OR IGNORE INTO erased (email_hash, created_at) VALUES (?,?)", (_hash(email), _now()))
@@ -319,6 +322,31 @@ def best_email(conn, company_id, exclude=()):
     rows = conn.execute("SELECT email, status FROM master_emails WHERE company_id=? AND status!='invalid' "
                         "ORDER BY status='valid' DESC, replied DESC, delivered DESC, id", (company_id,)).fetchall()
     return next((r["email"] for r in rows if r["email"] not in exclude), None)
+
+
+DETAIL_FIELDS = (("city", "city", 80), ("country", "country", 60), ("category", "type", 80), ("phone", "phone", 40),
+                 ("contact_name", "contact_name", 80), ("contact_role", "contact_role", 80))
+
+
+def fill_details(conn, company_id, details):
+    """Fill the company's EMPTY fields (city, country, type, phone, contact person) from what its own website
+    publishes (auditor.business_details) or an admin list. Never overwrites a value already there."""
+    if not company_id or not details:
+        return
+    row = conn.execute("SELECT * FROM master_companies WHERE id=?", (company_id,)).fetchone()
+    if not row:
+        return
+    keys = row.keys()
+    fill = {}
+    for col, key, size in DETAIL_FIELDS:
+        val = " ".join(str(details.get(key) or "").split())[:size]
+        if val and col in keys and not row[col]:
+            fill[col] = val
+    if fill.get("contact_role") and not (row["contact_name"] or fill.get("contact_name")):
+        fill.pop("contact_role")                        # a role without a name says nothing
+    if fill:
+        conn.execute(f"UPDATE master_companies SET {', '.join(f'{k}=?' for k in fill)} WHERE id=?", (*fill.values(), company_id))
+        conn.commit()
 
 
 def save_contacts(conn, company_id, socials=None, phone=None):

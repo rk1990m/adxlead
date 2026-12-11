@@ -863,6 +863,8 @@ def _migrate(conn):
     _add_column(conn, "master_emails", "verified", "TEXT")       # valid | risky | invalid | unknown from the address checker
     _add_column(conn, "master_emails", "verified_at", "TEXT")
     _add_column(conn, "master_companies", "socials", "TEXT")
+    _add_column(conn, "master_companies", "contact_name", "TEXT")   # contact person: admin lists or the business's own site
+    _add_column(conn, "master_companies", "contact_role", "TEXT")
     _add_column(conn, "support_messages", "attachments", "TEXT")
     _add_column(conn, "campaigns", "profile_id", "INTEGER")      # business profile the campaign sells for
     _add_column(conn, "campaigns", "playbook", "TEXT")           # JSON playbook (playbook.py)

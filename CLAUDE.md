@@ -79,7 +79,7 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   selectors, DMARC, MX) checked daily per mailbox domain; failing SPF or DMARC (or a free gmail.com-type address)
   holds that mailbox to 10 cold emails/day. Bounces > 5% of >= 20 cold emails in 7 days auto-pause the mailbox
   and alert the owner. Tests stub DNS in conftest (`fake_txt`).
-- Master database (`master.py`, tables `master_*`, backend only - no screen shows it): every company any search
+- Master database (`master.py`, tables `master_*`, no customer screen shows it; the owner sees it in Admin > Business database): every company any search
   found, once (same domain, or same name + city without a website). Finding it again adds only the keyword and
   source. A lead = company x campaign (`leads.company_id`, unique per campaign; `db.add_lead` puts the company in
   the master first). Email status is learned from all sending: delivered on send, valid on reply, invalid on
@@ -398,7 +398,14 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   leads, nobody emailed. Keyword + place given = counts as that Maps search (`master.record_search("maps")`), so users' same search is answered
   from the master for 30 days. `POST /admin/master/scan {count}` = background job (`worker.JOBS master_scan`, at most 1,000 websites a press,
   1 s apart, `auditor.fetch_site`) saving emails / phone / socials / the shared audit; failed sites wait 7 days (`master_scan_tries`).
-  `GET /admin/master` = counts + `master_imports` log. Tests `tests/test_master_import.py`.
+  `GET /admin/master` = counts + `master_imports` log. List (owner 2026-12-11, `components/master-companies-admin.tsx` under the
+  import): `GET /admin/master/companies?q=&filter=&page=` (`master_import.list_companies`, filters `LIST_FILTERS`: all, imported,
+  website_only, not_scanned, with_email, no_email, no_website) and `GET /admin/master/companies.csv` (`export_rows`, 50,000 max,
+  `_cell` against formulas): company, type, city, country, keywords, emails, phone, website, contact person (master
+  `contact_name/contact_role` from the admin CSV or the site, else the owner's own leads; customer leads are never read), scanned.
+  The scan (and `auditor.audit_lead`) also reads the site's own schema.org JSON-LD (`auditor.business_details`: type, city,
+  country, phone, email, founder/employee Person) and fills only EMPTY fields (`master.fill_details`); `master.erase` clears the
+  contact person of the businesses that had that email. Tests `tests/test_master_import.py`.
 - Worker (`worker.py`, `python -m salesagent worker`, systemd `salesagent-worker.service`, platform table `job_queue`): Find leads
   (`campaign_find`, `find_all`) goes to the queue when the worker's heartbeat (setting `worker_seen`, every 20 s from its own
   thread) is under 90 s old, else runs in a dashboard thread as before (`api.start_job(queued=...)`). Only `worker.JOBS` types

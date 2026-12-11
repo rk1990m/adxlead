@@ -54,12 +54,12 @@ export function MasterImportAdmin() {
           <Button loading={scan.isPending} disabled={!d.waiting || scanning} onClick={() => scan.mutate()}>
             {scanning ? "Scanning..." : `Scan websites (up to ${Math.min(d.waiting, d.scan_max)})`}
           </Button>
-          <span className="text-[13px] text-muted">Opens each business&apos;s own website and saves the email, phone and social pages it shows. One website a second; a website that fails is tried again after a week.</span>
+          <span className="text-[13px] text-muted">Opens each business&apos;s own website and saves the email, phone and social pages it shows, plus the city, country, type and contact person when the site publishes them for search engines. Only empty fields are filled. One website a second; a website that fails is tried again after a week.</span>
         </div>
       </Panel>
 
       <Panel title="Add a list">
-        <p className="mb-3 max-w-[72ch] text-[13px] text-muted">A CSV file with a first line naming the columns. Read: name or title, website, phone, address, city, country, category, email. Up to {d.max_rows.toLocaleString()} rows and 5 MB a file. The businesses go into the database only: no campaign, no leads, and nobody is emailed.</p>
+        <p className="mb-3 max-w-[72ch] text-[13px] text-muted">A CSV file with a first line naming the columns. Read: name or title, website, phone, address, city, country, category, email, contact person, designation. Up to {d.max_rows.toLocaleString()} rows and 5 MB a file. The businesses go into the database only: no campaign, no leads, and nobody is emailed.</p>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="What you searched (optional)"><Input value={keyword} onChange={(e) => setKeyword(e.target.value)} maxLength={80} placeholder="dentist" /></Field>
           <Field label="Where (optional)"><Input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={80} placeholder="Dubai" /></Field>

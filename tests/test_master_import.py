@@ -60,7 +60,7 @@ def test_scan_fills_in_emails_and_waits_before_retrying_a_failed_site(conn, monk
     monkeypatch.setattr(auditor, "fetch_site", fetch)
     assert mi.stats(conn)["waiting"] == 3
     out = mi.scan(conn, 50, sleep=lambda s: None)
-    assert out == {"scanned": 1, "emails": 1, "failed": 2, "waiting": 0}
+    assert out == {"scanned": 1, "emails": 1, "failed": 2, "details": 0, "waiting": 0}
     cid = conn.execute("SELECT id FROM master_companies WHERE domain='smile.example'").fetchone()[0]
     assert master.cached_audit(conn, cid)["facts"]["title"] == "Smile"
     assert [r["email"] for r in conn.execute("SELECT email FROM master_emails")] == ["info@smile.example"]
@@ -76,7 +76,7 @@ def test_scan_is_capped_per_run(conn, monkeypatch):
     monkeypatch.setattr(mi, "SCAN_MAX", 2)
     mi.import_rows(conn, mi.parse("name,website\n" + "".join(f"Co{i},co{i}.example\n" for i in range(5))))
     monkeypatch.setattr(auditor, "fetch_site", lambda url, *a, **k: ([], {"title": "t"}, []))
-    assert mi.scan(conn, 999, sleep=lambda s: None) == {"scanned": 2, "emails": 0, "failed": 0, "waiting": 3}
+    assert mi.scan(conn, 999, sleep=lambda s: None) == {"scanned": 2, "emails": 0, "failed": 0, "details": 0, "waiting": 3}
 
 
 def test_admin_routes_import_through_the_vault_and_start_a_scan(client, monkeypatch):  # noqa: F811
@@ -124,3 +124,83 @@ def test_customers_cannot_reach_the_business_database(client):  # noqa: F811
     r = client.post("/api/v1/admin/master/import", data={"file": (io.BytesIO(CSV.encode()), "a.csv")}, headers=h,
                     content_type="multipart/form-data")
     assert r.status_code == 403 and pc.execute("SELECT COUNT(*) FROM master_companies").fetchone()[0] == 0
+    assert client.get("/api/v1/admin/master/companies").status_code == 403
+    assert client.get("/api/v1/admin/master/companies.csv").status_code == 403
+
+
+LD = """<html><head><script type="application/ld+json">{"@context": "https://schema.org", "@graph": [
+  {"@type": "WebSite", "name": "Smile"},
+  {"@type": ["Dentist", "LocalBusiness"], "name": "Smile Clinic", "telephone": "+91 98765 43210",
+   "email": "mailto:Hello@smile.example",
+   "address": {"@type": "PostalAddress", "addressLocality": "Pune", "addressCountry": {"@type": "Country", "name": "India"}},
+   "founder": {"@type": "Person", "name": "Priya Shah", "jobTitle": "Lead Dentist"}}]}</script>
+<script type="application/ld+json">{not json</script></head><body></body></html>"""
+
+
+def test_business_details_read_from_the_sites_own_json_ld():
+    from bs4 import BeautifulSoup
+    got = auditor.business_details(BeautifulSoup(LD, "html.parser"))
+    assert got == {"type": "Dentist", "city": "Pune", "country": "India", "phone": "+91 98765 43210",
+                   "email": "hello@smile.example", "contact_name": "Priya Shah", "contact_role": "Lead Dentist"}
+    plain = auditor.business_details(BeautifulSoup('<script type="application/ld+json">{"@type": "Organization", '
+                                                   '"name": "A", "employee": {"@type": "Person", "name": "Solo"}}</script>', "html.parser"))
+    assert plain == {}                                 # generic type, one-word name: nothing guessed
+    assert auditor.business_details(BeautifulSoup("<p>no data</p>", "html.parser")) == {}
+
+
+def test_scan_fills_empty_fields_from_the_site_and_never_overwrites(conn, monkeypatch):
+    mi.import_rows(conn, mi.parse("name,website,city\nSmile,smile.example,Mumbai\n"))
+    biz = {"type": "Dentist", "city": "Pune", "country": "India", "phone": "+91 98765 43210",
+           "email": "hello@smile.example", "contact_name": "Priya Shah", "contact_role": "Lead Dentist"}
+    monkeypatch.setattr(auditor, "fetch_site", lambda url, *a, **k: ([], {"title": "t", "business": biz}, []))
+    monkeypatch.setattr(auditor, "has_mx", lambda d: True)
+    out = mi.scan(conn, 10, sleep=lambda s: None)
+    assert out["scanned"] == 1 and out["details"] == 1 and out["emails"] == 1
+    row = conn.execute("SELECT * FROM master_companies").fetchone()
+    assert row["city"] == "Mumbai"                     # the admin's own value stays
+    assert (row["country"], row["category"], row["phone"]) == ("India", "Dentist", "+91 98765 43210")
+    assert (row["contact_name"], row["contact_role"]) == ("Priya Shah", "Lead Dentist")
+    assert [r["email"] for r in conn.execute("SELECT email FROM master_emails")] == ["hello@smile.example"]
+
+
+def test_contact_person_from_the_csv_and_erase_forgets_it(conn):
+    mi.import_rows(conn, mi.parse("name,website,email,contact person,designation\n"
+                                  "Smile,smile.example,hi@smile.example,Priya Shah,Owner\n"))
+    row = conn.execute("SELECT contact_name, contact_role FROM master_companies").fetchone()
+    assert tuple(row) == ("Priya Shah", "Owner")
+    master.erase(conn, "hi@smile.example")
+    assert tuple(conn.execute("SELECT contact_name, contact_role FROM master_companies").fetchone()) == (None, None)
+
+
+def test_list_search_filters_and_owner_lead_contact(conn):
+    mi.import_rows(conn, mi.parse("name,website,email,phone\nSmile,smile.example,hi@smile.example,\n"
+                                  "Bare,bare.example,,\nNo Site,,,0412345678\n"), "dentist", "Pune")
+    db.add_lead(conn, company="Bare", website="https://bare.example", domain="bare.example", contact_name="Ravi Kumar",
+                contact_role="Owner", source="import")
+    got = mi.list_companies(conn)
+    assert got["total"] == 3 and [c["company"] for c in got["items"]] == ["No Site", "Bare", "Smile"]
+    bare = got["items"][1]
+    assert bare["contact_person"] == "Ravi Kumar" and bare["keywords"] == ["dentist"] and bare["city"] == "Pune"
+    assert got["items"][2]["emails"] == ["hi@smile.example"]
+    names = lambda **k: [c["company"] for c in mi.list_companies(conn, **k)["items"]]  # noqa: E731
+    assert names(filt="website_only") == ["Bare"]
+    assert names(filt="no_website") == ["No Site"]
+    assert names(filt="with_email") == ["Smile"]
+    assert names(filt="not_scanned") == ["Bare", "Smile"]
+    assert names(q="hi@smile") == ["Smile"] and names(q="DENTIST") == ["No Site", "Bare", "Smile"]
+    assert names(filt="nonsense") == ["No Site", "Bare", "Smile"]            # an unknown filter shows everything
+    page2 = mi.list_companies(conn, page=2, per_page=2)
+    assert page2["total"] == 3 and [c["company"] for c in page2["items"]] == ["Smile"]
+
+
+def test_admin_list_and_csv_download(client):  # noqa: F811
+    owner = Api(client)
+    pc = webapp.platform_conn()
+    mi.import_rows(pc, mi.parse("name,website,email\n=HYPERLINK(1),evil.example,\nSmile,smile.example,hi@smile.example\n"))
+    got = owner.get("/admin/master/companies?filter=with_email").get_json()
+    assert got["total"] == 1 and got["items"][0]["company"] == "Smile"
+    r = client.get("/api/v1/admin/master/companies.csv")
+    assert r.status_code == 200 and r.mimetype == "text/csv"
+    text = r.get_data(as_text=True)
+    assert text.splitlines()[0].startswith("company,type,city,country,keywords,emails,phone,website,contact_person")
+    assert "'=HYPERLINK(1)" in text                   # a spreadsheet never runs a name as a formula
