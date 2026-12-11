@@ -12,6 +12,7 @@ import { IntegrationGroup, type KeyField } from "@/components/integration-group"
 import { BusinessForm, type BizField } from "@/components/settings-form";
 import { DemandTable } from "@/components/demand";
 import { CouponsAdmin } from "@/components/coupons-admin";
+import { MasterImportAdmin } from "@/components/master-import-admin";
 
 type Limits = { business_profiles: number | null; campaigns: number | null; mailboxes: number | null; contacted_per_month: number | null; inbound_per_month?: number | null };  // null = no limit
 type Overview = {
@@ -320,6 +321,14 @@ export default function AdminPage() {
             <p className="max-w-[72ch] text-[13px] text-muted">Combined across every user for the last six months: which business types replied to which kind of offer. Customers see the rows for their own kind of offer in their campaign. No company, address or user is ever shown.</p>
           </div>
           <DemandTable path="/admin/demand" />
+        </section>
+
+        <section aria-labelledby="mi-h" className="space-y-3">
+          <div>
+            <h2 id="mi-h" className="text-[15px] font-semibold">Business database</h2>
+            <p className="max-w-[72ch] text-[13px] text-muted">The shared list of businesses every search adds to. Add your own lists here so users find leads already waiting. No screen shows this list to customers.</p>
+          </div>
+          <MasterImportAdmin />
         </section>
 
         <section aria-labelledby="cp-h" className="space-y-3">

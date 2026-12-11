@@ -466,6 +466,68 @@ def score_lead(source, issues):
     return max(0, min(100, score))
 
 
+def fetch_site(website, timeout=15, slow_after=3.0, wanted=None, use_pagespeed=False):
+    """Look at one business website: (issues, facts, emails found). The shared base audit: audit_lead and the
+    laptop data worker (dataworker.py) both use it. Raises net.BlockedURL for an internal address."""
+    wanted = set(wanted if wanted is not None else ALL_CHECKS)
+    issues, facts, emails = [], {}, []
+    try:
+        t0 = time.monotonic()
+        r = net.fetch_page(website, timeout=timeout)
+        elapsed = time.monotonic() - t0
+        if r.status_code >= 400:
+            issues.append({"code": "unreachable", "text": f"The website returns an error (HTTP {r.status_code})."})
+        else:
+            found, facts_html, soup = analyse_html(r.text, r.url, elapsed, slow_after)
+            facts_html["tech"] = detect_tech(r.text)
+            if "hiring_brief" in wanted:          # their own job board, linked from their own site
+                from . import ats
+                board = ats.find_board(r.text)
+                page = None if board else ats.careers_url(soup, r.url)
+                if page:
+                    try:
+                        board = ats.find_board(net.fetch_page(page, timeout=timeout).text)
+                    except Exception:
+                        board = None
+                if board:
+                    facts_html["ats"] = {"board": board[0], "token": board[1]}
+            issues += found
+            facts.update(facts_html)
+            emails += extract_emails(r.text, soup)
+            texts = [visible_text(soup)]
+            for link in contact_links(soup, r.url):
+                try:
+                    page = net.fetch_page(link, timeout=timeout)
+                    psoup = BeautifulSoup(page.text, "html.parser")
+                    emails += extract_emails(page.text, psoup)
+                    texts.append(visible_text(psoup))
+                except Exception:
+                    pass
+            if "fit" in wanted:               # a products / services page says what they buy and sell
+                plink = product_link(soup, r.url)
+                if plink:
+                    try:
+                        texts.append(visible_text(BeautifulSoup(net.fetch_page(plink, timeout=timeout).text,
+                                                                "html.parser")))
+                    except Exception:
+                        pass
+            # kept with the shared base audit so other campaigns' fit checks need no new fetch
+            facts["site_text"] = "\n".join(t[:4000] for t in texts if t)[:SITE_TEXT_MAX]
+            if use_pagespeed:
+                ps = pagespeed(r.url)
+                if ps is not None:
+                    facts["pagespeed_mobile"] = ps
+                    if ps < 50:
+                        issues.append({"code": "low_pagespeed",
+                                       "text": f"Google PageSpeed gives the mobile site {ps}/100."})
+    except net.BlockedURL:
+        raise
+    except Exception as exc:
+        issues.append({"code": "unreachable", "text": "The website did not load when we checked it."})
+        facts["error"] = str(exc)[:200]
+    return issues, facts, emails
+
+
 def audit_lead(conn, lead, cfg):
     from . import campaigns
     cfg = campaigns.for_lead(conn, cfg, lead)
@@ -501,62 +563,15 @@ def audit_lead(conn, lead, cfg):
         issues.append({"code": "no_website", "text": "We could not find a website for this company."})
     else:
         try:
-            t0 = time.monotonic()
-            r = net.fetch_page(website, timeout=timeout)
-            elapsed = time.monotonic() - t0
-            if r.status_code >= 400:
-                issues.append({"code": "unreachable", "text": f"The website returns an error (HTTP {r.status_code})."})
-            else:
-                found, facts_html, soup = analyse_html(r.text, r.url, elapsed, slow_after)
-                facts_html["tech"] = detect_tech(r.text)
-                if "hiring_brief" in wanted:          # their own job board, linked from their own site
-                    from . import ats
-                    board = ats.find_board(r.text)
-                    page = None if board else ats.careers_url(soup, r.url)
-                    if page:
-                        try:
-                            board = ats.find_board(net.fetch_page(page, timeout=timeout).text)
-                        except Exception:
-                            board = None
-                    if board:
-                        facts_html["ats"] = {"board": board[0], "token": board[1]}
-                issues += found
-                facts.update(facts_html)
-                emails += extract_emails(r.text, soup)
-                texts = [visible_text(soup)]
-                for link in contact_links(soup, r.url):
-                    try:
-                        page = net.fetch_page(link, timeout=timeout)
-                        psoup = BeautifulSoup(page.text, "html.parser")
-                        emails += extract_emails(page.text, psoup)
-                        texts.append(visible_text(psoup))
-                    except Exception:
-                        pass
-                if "fit" in wanted:               # a products / services page says what they buy and sell
-                    plink = product_link(soup, r.url)
-                    if plink:
-                        try:
-                            texts.append(visible_text(BeautifulSoup(net.fetch_page(plink, timeout=timeout).text,
-                                                                    "html.parser")))
-                        except Exception:
-                            pass
-                # kept with the shared base audit so other campaigns' fit checks need no new fetch
-                facts["site_text"] = "\n".join(t[:4000] for t in texts if t)[:SITE_TEXT_MAX]
-                if acfg.get("use_pagespeed"):
-                    ps = pagespeed(r.url)
-                    if ps is not None:
-                        facts["pagespeed_mobile"] = ps
-                        if ps < 50:
-                            issues.append({"code": "low_pagespeed",
-                                           "text": f"Google PageSpeed gives the mobile site {ps}/100."})
+            got_issues, got_facts, got_emails = fetch_site(website, timeout, slow_after, wanted, acfg.get("use_pagespeed"))
+            issues += got_issues
+            facts.update(got_facts)
+            emails += got_emails
         except net.BlockedURL as exc:
             # internal/private address: never audit, never email
             db.update_lead(conn, lead["id"], fit_reason=f"blocked website address ({exc})")
             db.set_status(conn, lead["id"], "disqualified", "website address not allowed")
             return None
-        except Exception as exc:
-            issues.append({"code": "unreachable", "text": "The website did not load when we checked it."})
-            facts["error"] = str(exc)[:200]
 
     if lead["email"]:
         emails.insert(0, lead["email"])  # e.g. found by the Google Maps scraper

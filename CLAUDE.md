@@ -392,6 +392,13 @@ Hunter -> Auditor -> Qualifier -> Sequencer/Sender -> Closer -> Deal agent
   403 for customers too, `api._customer_paused`). Tests: `tests/test_abuse.py`.
 - Across accounts a company is protected by `master.blocked` (open conversation 60 days, recent pitch 30 days), not by `sequencer.busy_elsewhere` (per account).
 
+- Business database import (`master_import.py`, Admin "Business database" `components/master-import-admin.tsx`, owner 2026-12-11): the owner
+  uploads a CSV of businesses he collected himself (e.g. a Maps export from a browser extension) -> `POST /admin/master/import` (multipart
+  file + optional keyword, location; vault purpose `master_csv`, 5 MB, 20,000 rows) -> master companies only (source import): no campaign, no
+  leads, nobody emailed. Keyword + place given = counts as that Maps search (`master.record_search("maps")`), so users' same search is answered
+  from the master for 30 days. `POST /admin/master/scan {count}` = background job (`worker.JOBS master_scan`, at most 1,000 websites a press,
+  1 s apart, `auditor.fetch_site`) saving emails / phone / socials / the shared audit; failed sites wait 7 days (`master_scan_tries`).
+  `GET /admin/master` = counts + `master_imports` log. Tests `tests/test_master_import.py`.
 - Worker (`worker.py`, `python -m salesagent worker`, systemd `salesagent-worker.service`, platform table `job_queue`): Find leads
   (`campaign_find`, `find_all`) goes to the queue when the worker's heartbeat (setting `worker_seen`, every 20 s from its own
   thread) is under 90 s old, else runs in a dashboard thread as before (`api.start_job(queued=...)`). Only `worker.JOBS` types

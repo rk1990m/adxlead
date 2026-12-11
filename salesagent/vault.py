@@ -33,6 +33,8 @@ log = logging.getLogger(__name__)
 PURPOSES = {
     "leads_csv": {"types": {".csv"}, "max_bytes": 5 * 1024 * 1024, "label": "a CSV file (.csv)"},
     "price_list": {"types": {".csv", ".xlsx"}, "max_bytes": 2 * 1024 * 1024, "label": "an Excel (.xlsx) or CSV file"},
+    # Admin > Business database: a list of businesses for the master (owner only)
+    "master_csv": {"types": {".csv"}, "max_bytes": 5 * 1024 * 1024, "label": "a CSV file (.csv)"},
     "newsletter_csv": {"types": {".csv"}, "max_bytes": 5 * 1024 * 1024, "label": "a CSV file (.csv)"},
     "logo": {"types": {".png", ".jpg", ".jpeg", ".webp"}, "max_bytes": 1024 * 1024, "label": "a PNG, JPG or WebP image"},
     # a screenshot for the help assistant: redrawn smaller, read by the AI once, never saved or served

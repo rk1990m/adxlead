@@ -120,3 +120,11 @@ def test_help_screenshot_purpose_redraws_and_keeps_nothing(conn):
     assert not any(vault.vault_dir(conn).iterdir())          # quarantine copy deleted
     with pytest.raises(vault.Rejected):
         vault.receive(conn, up(b"GIF89a....", "s.gif"), "help_screenshot")
+
+
+def test_master_list_is_its_own_purpose_csv_only(conn):
+    data, _name = vault.receive(conn, up(b"title,website\nAcme,acme.com\n", "maps.csv"), "master_csv")
+    assert data.startswith(b"title") and conn.execute("SELECT purpose FROM vault_files").fetchone()[0] == "master_csv"
+    for bad in (up(b"MZ\x90\x00", "maps.csv"), up(b"title\nAcme\n", "maps.xlsx")):
+        with pytest.raises(vault.Rejected):
+            vault.receive(conn, bad, "master_csv")

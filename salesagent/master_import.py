@@ -1,0 +1,170 @@
+"""Admin: put a list of businesses straight into the master database, without a campaign.
+
+The owner collects a list themselves (for example a Google Maps export from a browser extension) and uploads the CSV
+in Admin > Business database. Each row becomes a master company (found once, like any search result); no lead is made
+and nobody is emailed. With a keyword and place given, the import counts as that Maps search, so for
+master.SEARCH_DAYS a user's search for the same keyword + place is answered from the master (hunter._from_master).
+
+`scan` then looks at the websites of master companies that have no recent audit (auditor.fetch_site: the same base
+audit as the Hunter's, SSRF-guarded, one site at a time with a pause) and saves emails, phone, socials and the audit,
+so leads made from these companies later start with their contact details.
+"""
+import csv
+import io
+import re
+import time
+from datetime import datetime, timedelta, timezone
+
+from . import auditor, master, net
+
+MAX_ROWS = 20000               # rows read from one file
+SCAN_MAX = 1000                # websites per "Scan websites" press (the job must end well inside worker.STUCK_AFTER)
+SCAN_PAUSE = 1.0               # seconds between two websites
+RETRY_DAYS = 7                 # a website that failed is tried again after this
+
+ALIASES = {                    # our own CSV names, then the column names common Maps export tools use
+    "company": ["company", "company name", "business", "business name", "name", "title", "place name", "client"],
+    "website": ["website", "url", "domain", "site", "web", "website url"],
+    "email": ["email", "e-mail", "contact email", "emails"],
+    "phone": ["phone", "telephone", "phone number", "phones", "mobile"],
+    "address": ["address", "full address", "street", "street address"],
+    "city": ["city", "town", "location"],
+    "country": ["country", "country code"],
+    "category": ["category", "categories", "type", "main category", "business type"],
+}
+EMAIL_RE = re.compile(r"^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,190}\.[a-z]{2,24}$")
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _iso(dt):
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _line(text, size):
+    return " ".join(str(text or "").split())[:size]
+
+
+def parse(text):
+    """CSV text -> rows {company, website, email, phone, address, city, country, category} (at most MAX_ROWS)."""
+    reader = csv.DictReader(io.StringIO(text))
+    for i, raw in enumerate(reader):
+        if i >= MAX_ROWS:
+            break
+        low = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items() if isinstance(v, str) or v is None}
+        yield {f: next((low[a] for a in names if low.get(a)), None) for f, names in ALIASES.items()}
+
+
+def _phone(v):
+    s = re.sub(r"[^0-9+()\-. ]", "", str(v or ""))[:40].strip()
+    return s if sum(ch.isdigit() for ch in s) >= 6 else None
+
+
+def _website(v):
+    """A company's own http(s) website, or None (social pages, maps links and odd values are dropped)."""
+    v = (v or "").strip()[:300]
+    if not v or " " in v or v.lower().startswith(("javascript:", "data:", "mailto:", "file:")):
+        return None, None
+    url = net.normalize_url(v)
+    domain = net.domain_of(url)
+    if not domain or "." not in domain or net.is_platform(domain):
+        return None, None
+    return url, domain
+
+
+def import_rows(pc, rows, keyword="", location="", fname=""):
+    """Rows -> master companies. Returns {rows, added, known, skipped, with_website}."""
+    keyword, location = _line(keyword, 80), _line(location, 80)
+    out = {"rows": 0, "added": 0, "known": 0, "skipped": 0, "with_website": 0}
+    country = None
+    if location:
+        from .sources import maps
+        country = maps.guess_country(location)
+    for row in rows:
+        out["rows"] += 1
+        website, domain = _website(row.get("website"))
+        name = _line(row.get("company"), 200) or domain
+        if not name:
+            out["skipped"] += 1
+            continue
+        email = (row.get("email") or "").split(",")[0].strip().lower()
+        city = _line(row.get("city"), 80) or location or None
+        clean = {"company": name, "website": website, "domain": domain, "phone": _phone(row.get("phone")),
+                 "address": _line(row.get("address"), 200) or None, "city": city,
+                 "country": _line(row.get("country"), 60) or country, "category": _line(row.get("category"), 80) or keyword or None,
+                 "email": email if EMAIL_RE.match(email) and master.email_status(pc, email) != "invalid" else None}
+        before = master.find_company(pc, domain, name, city)
+        master.upsert_company(pc, clean, source="import", keyword=keyword or None, location=location)
+        out["known" if before else "added"] += 1
+        out["with_website"] += 1 if website else 0
+    if keyword and location and out["added"] + out["known"]:
+        master.record_search(pc, "maps", keyword, location, out["added"] + out["known"])
+    pc.execute("INSERT INTO master_imports (fname, keyword, location, rows, added, known, skipped, created_at) VALUES (?,?,?,?,?,?,?,?)",
+               (_line(fname, 120), keyword, location, out["rows"], out["added"], out["known"], out["skipped"], _iso(_now())))
+    pc.commit()
+    return out
+
+
+def _waiting_sql():
+    return ("FROM master_companies c LEFT JOIN master_audits a ON a.company_id=c.id "
+            "LEFT JOIN master_scan_tries t ON t.company_id=c.id "
+            "WHERE COALESCE(c.website,'')<>'' AND (a.company_id IS NULL OR a.audited_at<?) AND (t.company_id IS NULL OR t.tried_at<?)")
+
+
+def _cuts():
+    now = _now()
+    return _iso(now - timedelta(days=master.AUDIT_DAYS)), _iso(now - timedelta(days=RETRY_DAYS))
+
+
+def stats(pc):
+    fresh, _retry = _cuts()
+    one = lambda sql, *a: pc.execute(sql, a).fetchone()[0]  # noqa: E731
+    return {"companies": one("SELECT COUNT(*) FROM master_companies"),
+            "with_website": one("SELECT COUNT(*) FROM master_companies WHERE COALESCE(website,'')<>''"),
+            "scanned": one("SELECT COUNT(*) FROM master_audits WHERE audited_at>=?", fresh),
+            "waiting": one("SELECT COUNT(*) " + _waiting_sql(), *_cuts()),
+            "with_email": one("SELECT COUNT(DISTINCT company_id) FROM master_emails WHERE status<>'invalid' AND company_id IS NOT NULL"),
+            "imports": [dict(r) for r in pc.execute("SELECT * FROM master_imports ORDER BY id DESC LIMIT 20")],
+            "scan_max": SCAN_MAX, "max_rows": MAX_ROWS}
+
+
+def scan(pc, limit=SCAN_MAX, progress=None, sleep=time.sleep):
+    """Look at up to `limit` websites that have no recent audit. Returns {scanned, emails, failed, waiting}."""
+    limit = max(1, min(int(limit or SCAN_MAX), SCAN_MAX))
+    rows = pc.execute("SELECT c.id, c.website, c.domain " + _waiting_sql() + " ORDER BY c.last_seen DESC LIMIT ?",
+                      (*_cuts(), limit)).fetchall()
+    out = {"scanned": 0, "emails": 0, "failed": 0}
+    for i, r in enumerate(rows):
+        pc.execute("INSERT INTO master_scan_tries (company_id, tried_at) VALUES (?,?) "
+                   "ON CONFLICT(company_id) DO UPDATE SET tried_at=excluded.tried_at", (r["id"], _iso(_now())))
+        pc.commit()
+        try:
+            issues, facts, emails = auditor.fetch_site(r["website"])
+        except net.BlockedURL:
+            out["failed"] += 1
+            continue
+        except Exception:
+            out["failed"] += 1
+            continue
+        if facts.get("error"):
+            out["failed"] += 1
+        else:
+            domain = r["domain"] or net.domain_of(r["website"])
+            for e in auditor.clean_emails(emails, domain)[:10]:
+                if auditor.has_mx(e.split("@")[1]) is False or master.email_status(pc, e) == "invalid":
+                    continue
+                known = pc.execute("SELECT 1 FROM master_emails WHERE email=?", (e,)).fetchone()
+                master.add_email(pc, r["id"], e, "website")
+                out["emails"] += 0 if known else 1
+            master.save_audit(pc, r["id"], issues, facts)
+            if facts.get("socials") or facts.get("phones"):
+                master.save_contacts(pc, r["id"], facts.get("socials"), (facts.get("phones") or [None])[0])
+            out["scanned"] += 1
+        pc.commit()
+        if progress and (i + 1) % 10 == 0:
+            progress(f"Scanned {i + 1} of {len(rows)} websites")
+        sleep(SCAN_PAUSE)
+    out["waiting"] = pc.execute("SELECT COUNT(*) " + _waiting_sql(), _cuts()).fetchone()[0]
+    return out

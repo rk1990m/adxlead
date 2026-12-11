@@ -483,6 +483,52 @@ def billing_coupon():
     return jsonify(out)
 
 
+@bp.get("/admin/master")
+@admin_required
+def admin_master():
+    from .. import master_import
+    return jsonify(master_import.stats(_app().platform_conn()))
+
+
+@bp.post("/admin/master/import")
+@admin_required
+def admin_master_import():
+    """A list of businesses straight into the master database: no campaign, no leads, nobody emailed."""
+    from .. import master_import
+    f = request.files.get("file")
+    if not f:
+        return jsonify(error="no_file", message="Choose a CSV file."), 400
+    pc = _app().platform_conn()
+    try:                                    # quarantine + scan first; nothing reaches the database before that
+        data, fname = vault.receive(pc, f, "master_csv", session.get("user"), notify.owner)
+    except vault.Rejected as exc:
+        return jsonify(error="file_refused", message=exc.message), 400
+    rows = list(master_import.parse(data.decode("utf-8-sig", "replace")))
+    if not rows:
+        return jsonify(error="empty", message="No rows were found. The first line must name the columns (name, website, phone...)."), 400
+    out = master_import.import_rows(pc, rows, request.form.get("keyword") or "", request.form.get("location") or "", fname)
+    return jsonify(out)
+
+
+@bp.post("/admin/master/scan")
+@admin_required
+def admin_master_scan():
+    from .. import master_import
+    count = body().get("count") or master_import.SCAN_MAX
+    try:
+        count = max(1, min(int(count), master_import.SCAN_MAX))
+    except (TypeError, ValueError):
+        return jsonify(error="count", message="Enter how many websites to scan."), 400
+    if not master_import.stats(_app().platform_conn())["waiting"]:
+        return jsonify(error="nothing", message="Every website in the database has been scanned recently."), 400
+    job = start_job("master_scan", f"Business database: scan {count} websites",
+                    lambda progress: master_import.scan(_app().platform_conn(), count, progress),
+                    queued=("master_scan", {"count": count}))
+    if not job:
+        return jsonify(error="busy", message="A scan is already running."), 409
+    return jsonify(job=job), 202
+
+
 @bp.get("/admin/coupons")
 @admin_required
 def admin_coupons():

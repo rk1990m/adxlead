@@ -54,7 +54,13 @@ def _find_all(conn, cfg, payload, progress):
     return cli.find_and_prepare(conn, cfg)
 
 
-JOBS = {"campaign_find": _campaign_find, "find_all": _find_all}
+def _master_scan(conn, cfg, payload, progress):
+    from . import master_import
+    progress("Looking at websites...")
+    return master_import.scan(conn, int(payload.get("count") or master_import.SCAN_MAX), progress)
+
+
+JOBS = {"campaign_find": _campaign_find, "find_all": _find_all, "master_scan": _master_scan}
 
 
 # ---------------------------------------------------------------- used by the dashboard

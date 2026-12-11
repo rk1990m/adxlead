@@ -335,6 +335,11 @@ CREATE TABLE IF NOT EXISTS master_signals (    -- what recipients told any user:
 );
 CREATE INDEX IF NOT EXISTS master_signals_email ON master_signals(email, kind, at);
 CREATE INDEX IF NOT EXISTS master_signals_company ON master_signals(company_id, kind, at);
+CREATE TABLE IF NOT EXISTS master_imports (    -- Admin > Business database: lists the owner uploaded (master_import.py)
+  id INTEGER PRIMARY KEY, fname TEXT, keyword TEXT, location TEXT, rows INTEGER, added INTEGER, known INTEGER,
+  skipped INTEGER, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS master_scan_tries ( -- when a website scan last tried a company (failed sites wait RETRY_DAYS)
+  company_id INTEGER PRIMARY KEY, tried_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS master_searches (   -- when a source last scraped a keyword + place
     source TEXT NOT NULL,
     keyword TEXT NOT NULL,
@@ -564,7 +569,7 @@ def connect(path=None):
 # database file (data/accounts/<id>.db) with every other table; the platform database is ATTACHed to it, so
 # unqualified names like master_companies resolve there while leads, messages, settings... stay the account's own.
 PLATFORM_TABLES = {"master_companies", "master_keywords", "master_sources", "master_emails", "master_audits",
-                   "master_searches", "master_signals", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log",
+                   "master_searches", "master_signals", "master_imports", "master_scan_tries", "accounts", "erased", "waitlist", "users", "auth_tokens", "public_tokens", "signup_log",
                    "saas_events", "invites", "support_messages", "telegram_links", "telegram_chats",
                    "news_domain_owners", "news_events", "sheet_owners", "job_queue",
                    "saas_coupons", "saas_coupon_redemptions", "saas_coupon_tries"}
