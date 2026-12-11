@@ -1,10 +1,11 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, TriangleAlert } from "lucide-react";
+import { CheckCircle2, ChevronDown, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import { ago } from "@/lib/format";
+import { useRememberedOpen } from "@/lib/hooks";
 import { useAuth } from "@/components/providers";
 import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, Panel, SkeletonRows, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
@@ -13,6 +14,7 @@ import { BusinessForm, type BizField } from "@/components/settings-form";
 import { DemandTable } from "@/components/demand";
 import { CouponsAdmin } from "@/components/coupons-admin";
 import { MasterImportAdmin } from "@/components/master-import-admin";
+import { MasterCompaniesAdmin } from "@/components/master-companies-admin";
 
 type Limits = { business_profiles: number | null; campaigns: number | null; mailboxes: number | null; contacted_per_month: number | null; inbound_per_month?: number | null };  // null = no limit
 type Overview = {
@@ -186,6 +188,27 @@ function BulkCell({ id, name, b, isYou }: { id: number; name: string; b: Overvie
   );
 }
 
+/** One part of Admin that opens and closes on its heading, so the page stays short. The browser remembers the choice. */
+function AdminSection({ id, title, intro, defaultOpen = false, children }: { id: string; title: string; intro?: ReactNode; defaultOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useRememberedOpen(`admin:${id}`, defaultOpen);
+  return (
+    <section aria-labelledby={`${id}-h`} className="rounded-[var(--radius-panel)] border border-line bg-surface">
+      <h2 id={`${id}-h`} className="text-[15px] font-semibold">
+        <button type="button" aria-expanded={open} aria-controls={`${id}-body`} onClick={() => setOpen(!open)}
+          className="flex w-full items-center gap-2 rounded-[var(--radius-panel)] px-4 py-3 text-left hover:bg-sunken focus-visible:outline-2">
+          <ChevronDown className={cx("size-4 shrink-0 text-muted transition-transform", !open && "-rotate-90")} aria-hidden />{title}
+        </button>
+      </h2>
+      {open && (
+        <div id={`${id}-body`} className="space-y-3 border-t border-line p-4">
+          {intro && <p className="max-w-[72ch] text-[13px] text-muted">{intro}</p>}
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
+
 const AI_NAME: Record<string, string> = { claude: "Claude", openai: "OpenAI", gemini: "Gemini", openrouter: "OpenRouter" };
 const lim = (n: number | null | undefined) => (n == null ? "No limit" : n.toLocaleString());
 
@@ -205,42 +228,30 @@ export default function AdminPage() {
   return (
     <>
       <PageHeader title="Admin" description="Platform owner only. Your own business work is in the rest of the menu; here you run the platform for every account." />
-      <div className="space-y-6">
-        <section aria-labelledby="ai-h" className="space-y-3">
-          <div>
-            <h2 id="ai-h" className="text-[15px] font-semibold">AI for all accounts</h2>
-            <p className="max-w-[72ch] text-[13px] text-muted">Customers never add AI keys: they use these, and the cost is inside their plan. If one provider fails, the next one in the order is used.</p>
-          </div>
+      <div className="space-y-3">
+        <AdminSection id="ai" title="AI for all accounts" intro={<>Customers never add AI keys: they use these, and the cost is inside their plan. If one provider fails, the next one in the order is used.</>}>
           <Panel>
             {d.ai.ready ? (
               <p className="flex flex-wrap items-center gap-2 text-[13px]"><Badge tone="bg-pine-tint text-pine"><CheckCircle2 className="size-3" /> Working</Badge>
                 Writes with <b>{AI_NAME[d.ai.writer!]}</b>, checks with <b>{AI_NAME[d.ai.reviewer!]}</b>. Order: {d.ai.order.map((p) => AI_NAME[p]).join(", ")}.</p>
             ) : <p className="flex items-center gap-2 text-[13px] text-amber"><TriangleAlert className="size-4" /> No AI key yet. Leads aren't qualified and emails aren't written until you add one below.</p>}
           </Panel>
-          <IntegrationGroup group="AI" fields={keys("AI")} />
-          {keys("Optional").length > 0 && <IntegrationGroup group="Optional" fields={keys("Optional")} />}
+          <IntegrationGroup collapsible group="AI" fields={keys("AI")} />
+          {keys("Optional").length > 0 && <IntegrationGroup collapsible group="Optional" fields={keys("Optional")} />}
           <p className="pt-2 text-[13px] text-muted">How customers pay for AdxLead plans: Stripe in US dollars, Razorpay in rupees. Use keys separate from the Cloudesk Work ones.</p>
-          {keys("SaaS billing").length > 0 && <IntegrationGroup group="SaaS billing" fields={keys("SaaS billing")} />}
-        </section>
+          {keys("SaaS billing").length > 0 && <IntegrationGroup collapsible group="SaaS billing" fields={keys("SaaS billing")} />}
+        </AdminSection>
 
-        <section aria-labelledby="pm-h" className="space-y-3">
-          <div>
-            <h2 id="pm-h" className="text-[15px] font-semibold">AdxLead&apos;s own emails</h2>
-            <p className="max-w-[72ch] text-[13px] text-muted">Email confirmation, password reset and account approved or paused go from this mailbox, for example no-reply@adxlead.com. Keep it separate from your Cloudesk Work sales mailbox.</p>
-          </div>
+        <AdminSection id="pm" title={"AdxLead's own emails"} intro={<>Email confirmation, password reset and account approved or paused go from this mailbox, for example no-reply@adxlead.com. Keep it separate from your Cloudesk Work sales mailbox.</>}>
           {!d.platform.platform_mail
             ? <p className="flex items-start gap-2 text-[13px] text-amber"><TriangleAlert className="mt-0.5 size-4 shrink-0" />Not set yet: these emails go from your Cloudesk Work mailbox for now.</p>
             : <p className="flex items-center gap-2 text-[13px]"><Badge tone="bg-pine-tint text-pine"><CheckCircle2 className="size-3" /> Set up</Badge>Sending through {d.platform.platform_mail_via === "resend" ? "Resend" : "your SMTP mailbox"}.</p>}
           <p className="max-w-[72ch] text-[12.5px] text-muted">Fill either a Resend API key with a From address, or the SMTP fields (Hostinger: smtp.hostinger.com, port 465, your full email as login). With both, Resend is used.</p>
-          {keys("AdxLead email").length > 0 && <IntegrationGroup group="AdxLead email" fields={keys("AdxLead email")} />}
+          {keys("AdxLead email").length > 0 && <IntegrationGroup collapsible group="AdxLead email" fields={keys("AdxLead email")} />}
           <PlatformMailTest />
-        </section>
+        </AdminSection>
 
-        <section aria-labelledby="bk-h" className="space-y-3">
-          <div>
-            <h2 id="bk-h" className="text-[15px] font-semibold">Offsite backup</h2>
-            <p className="max-w-[72ch] text-[13px] text-muted">Every night each database is compressed, encrypted with your master key and copied to your own storage bucket (Amazon S3, Cloudflare R2 or Backblaze B2). The last 30 days are kept. Keep a copy of the server&apos;s .env file somewhere safe: without the master key the backups can&apos;t be opened.</p>
-          </div>
+        <AdminSection id="bk" title="Offsite backup" intro={<>Every night each database is compressed, encrypted with your master key and copied to your own storage bucket (Amazon S3, Cloudflare R2 or Backblaze B2). The last 30 days are kept. Keep a copy of the server&apos;s .env file somewhere safe: without the master key the backups can&apos;t be opened.</>}>
           <Panel>
             {!d.platform.offsite.configured
               ? <p className="flex items-start gap-2 text-[13px] text-amber"><TriangleAlert className="mt-0.5 size-4 shrink-0" />Not set up: backups exist only on this server.</p>
@@ -250,14 +261,13 @@ export default function AdminPage() {
                   ? <p className="flex items-center gap-2 text-[13px]"><Badge tone="bg-pine-tint text-pine"><CheckCircle2 className="size-3" /> Working</Badge>Last copy {ago(d.platform.offsite.last_at)}.</p>
                   : <p className="flex items-start gap-2 text-[13px] text-danger"><TriangleAlert className="mt-0.5 size-4 shrink-0" />{d.platform.offsite.ok ? `Last copy ${ago(d.platform.offsite.last_at)}: the nightly job hasn't run since.` : `Last try ${ago(d.platform.offsite.last_at)} failed: ${d.platform.offsite.result}`}</p>}
           </Panel>
-          {keys("Offsite backup").length > 0 && <IntegrationGroup group="Offsite backup" fields={keys("Offsite backup")} />}
-          {keys("Telegram bot").length > 0 && <IntegrationGroup group="Telegram bot" fields={keys("Telegram bot")} />}
-          {keys("Google Sheets").length > 0 && <IntegrationGroup group="Google Sheets" fields={keys("Google Sheets")} />}
-          {keys("Bulk email (Amazon SES)").length > 0 && <IntegrationGroup group="Bulk email (Amazon SES)" fields={keys("Bulk email (Amazon SES)")} />}
-        </section>
+          {keys("Offsite backup").length > 0 && <IntegrationGroup collapsible group="Offsite backup" fields={keys("Offsite backup")} />}
+          {keys("Telegram bot").length > 0 && <IntegrationGroup collapsible group="Telegram bot" fields={keys("Telegram bot")} />}
+          {keys("Google Sheets").length > 0 && <IntegrationGroup collapsible group="Google Sheets" fields={keys("Google Sheets")} />}
+          {keys("Bulk email (Amazon SES)").length > 0 && <IntegrationGroup collapsible group="Bulk email (Amazon SES)" fields={keys("Bulk email (Amazon SES)")} />}
+        </AdminSection>
 
-        <section aria-labelledby="pl-h" className="space-y-3">
-          <h2 id="pl-h" className="text-[15px] font-semibold">Platform</h2>
+        <AdminSection id="pl" title="Platform">
           <Panel>
             <dl className="grid gap-x-8 gap-y-3 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
               <Item label="Server IP" value={d.platform.server_ips.join(", ") || "Not found"} />
@@ -281,13 +291,9 @@ export default function AdminPage() {
               <p className="mt-3 text-[12.5px] text-amber">A job hasn&apos;t run on time. On the server, check the schedule with: crontab -l</p>}
           </Panel>
           {speed.length > 0 && <BusinessForm sticky={false} fields={speed} intro="How hard the Google Maps scraper works. Keep 1 while this server also runs your other websites." />}
-        </section>
+        </AdminSection>
 
-        <section aria-labelledby="ac-h" className="space-y-3">
-          <div>
-            <h2 id="ac-h" className="text-[15px] font-semibold">Accounts</h2>
-            <p className="max-w-[72ch] text-[13px] text-muted">Everyone using the platform, their plan and this month&apos;s use. New sign-ups wait here until you approve them; nothing is searched or sent before that. An account is paused automatically when, over {d.limits.days} days and at least {d.limits.min_sent} cold emails, more than {pct(d.limits.bounce)} bounce or more than {pct(d.limits.unsubscribe)} unsubscribe.</p>
-          </div>
+        <AdminSection id="ac" title="Accounts" defaultOpen intro={<>Everyone using the platform, their plan and this month&apos;s use. New sign-ups wait here until you approve them; nothing is searched or sent before that. An account is paused automatically when, over {d.limits.days} days and at least {d.limits.min_sent} cold emails, more than {pct(d.limits.bounce)} bounce or more than {pct(d.limits.unsubscribe)} unsubscribe.</>}>
           <Panel pad={false}>
             <div className="overflow-x-auto">
               <table className="w-full text-[13px]">
@@ -313,37 +319,22 @@ export default function AdminPage() {
               </table>
             </div>
           </Panel>
-        </section>
+        </AdminSection>
 
-        <section aria-labelledby="dm-h" className="space-y-3">
-          <div>
-            <h2 id="dm-h" className="text-[15px] font-semibold">What businesses answer</h2>
-            <p className="max-w-[72ch] text-[13px] text-muted">Combined across every user for the last six months: which business types replied to which kind of offer. Customers see the rows for their own kind of offer in their campaign. No company, address or user is ever shown.</p>
-          </div>
+        <AdminSection id="dm" title="What businesses answer" intro={<>Combined across every user for the last six months: which business types replied to which kind of offer. Customers see the rows for their own kind of offer in their campaign. No company, address or user is ever shown.</>}>
           <DemandTable path="/admin/demand" />
-        </section>
+        </AdminSection>
 
-        <section aria-labelledby="mi-h" className="space-y-3">
-          <div>
-            <h2 id="mi-h" className="text-[15px] font-semibold">Business database</h2>
-            <p className="max-w-[72ch] text-[13px] text-muted">The shared list of businesses every search adds to. Add your own lists here so users find leads already waiting. No screen shows this list to customers.</p>
-          </div>
+        <AdminSection id="mi" title="Business database" intro={<>The shared list of businesses every search adds to. Add your own lists here so users find leads already waiting. No screen shows this list to customers.</>}>
           <MasterImportAdmin />
-        </section>
+          <MasterCompaniesAdmin />
+        </AdminSection>
 
-        <section aria-labelledby="cp-h" className="space-y-3">
-          <div>
-            <h2 id="cp-h" className="text-[15px] font-semibold">Discount codes</h2>
-            <p className="text-[13px] text-muted">Codes customers enter on Account and plan. The price is worked out and checked on the server, so a changed request can&apos;t give a bigger discount.</p>
-          </div>
+        <AdminSection id="cp" title="Discount codes" intro={<>Codes customers enter on Account and plan. The price is worked out and checked on the server, so a changed request can&apos;t give a bigger discount.</>}>
           <CouponsAdmin />
-        </section>
+        </AdminSection>
 
-        <section aria-labelledby="pp-h" className="space-y-3">
-          <div>
-            <h2 id="pp-h" className="text-[15px] font-semibold">Plans</h2>
-            <p className="text-[13px] text-muted">What customers can buy, and the free trial (not shown on the pricing page). Prices and limits of paid plans can be changed in the server config (saas.plans).</p>
-          </div>
+        <AdminSection id="pp" title="Plans" intro={<>What customers can buy, and the free trial (not shown on the pricing page). Prices and limits of paid plans can be changed in the server config (saas.plans).</>}>
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
             {d.plans.map((p) => (
               <Panel key={p.id}>
@@ -359,7 +350,7 @@ export default function AdminPage() {
               </Panel>
             ))}
           </div>
-        </section>
+        </AdminSection>
       </div>
     </>
   );

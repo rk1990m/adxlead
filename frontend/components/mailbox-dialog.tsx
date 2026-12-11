@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { Mailbox, MailboxRole } from "@/lib/campaigns";
 import { Button, Dialog, Field, Input, PasswordInput } from "@/components/ui";
+import { Guide } from "@/components/ui/fold";
 import { useToast } from "@/components/ui/feedback";
 
 const EMPTY = { role: "cold" as MailboxRole, label: "", from_name: "", from_email: "", smtp_host: "", smtp_port: "", smtp_user: "", smtp_password: "", imap_host: "", imap_port: "", daily_limit: "" };
@@ -50,7 +51,16 @@ export function MailboxDialog({ open, onClose, mailbox, onSaved, role = "cold" }
             ))}
           </div>
         </fieldset>
-        <p className="text-[13px] text-muted">Use an address on your business domain. For Google Workspace or Gmail, turn on 2-Step Verification and create an app password.</p>
+        <Guide className="mb-0" guide={{
+          what: "The login details that let AdxLead send from this address and read the replies.",
+          steps: [
+            "Login: the full email address, on your business domain.",
+            "App password: for Google Workspace or Gmail, turn on 2-Step Verification in the Google account, then create an App password and paste it. Other providers: the mailbox password.",
+            "SMTP server and port: Gmail smtp.gmail.com and 587; Hostinger smtp.hostinger.com and 465; others are in your email provider's help pages.",
+            "IMAP server: Gmail imap.gmail.com, port 993. Leave it empty and we guess it from the SMTP server.",
+          ],
+          note: "From name is the name people see, for example Asha from Rank Studio. Name in the list is only for you.",
+        }} />
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Login (email address)" htmlFor="mb-user"><Input id="mb-user" type="email" autoComplete="off" required value={f.smtp_user} onChange={set("smtp_user")} placeholder="asha@yourbusiness.com" /></Field>
           <Field label="App password" htmlFor="mb-pass" hint={mailbox?.password_set ? "Saved. Leave empty to keep it." : "Encrypted when saved, never shown again."}>

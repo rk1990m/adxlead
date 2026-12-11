@@ -90,16 +90,18 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
 }
 
 // ------------------------------------------------------------------ surfaces
-export function Panel({ title, action, children, className, pad = true }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; pad?: boolean }) {
+/** A bordered box with an optional header. With no children (a collapsed section) only the header shows. */
+export function Panel({ title, action, children, className, pad = true }: { title?: ReactNode; action?: ReactNode; children?: ReactNode; className?: string; pad?: boolean }) {
+  const body = children !== null && children !== undefined && children !== false;
   return (
     <section className={cx("rounded-[var(--radius-panel)] border border-line bg-surface", className)}>
       {(title || action) && (
-        <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <header className={cx("flex items-center justify-between gap-3 px-4 py-3", body && "border-b border-line")}>
           <h2 className="text-[13px] font-semibold text-ink">{title}</h2>
           {action}
         </header>
       )}
-      <div className={pad ? "p-4" : ""}>{children}</div>
+      {body && <div className={pad ? "p-4" : ""}>{children}</div>}
     </section>
   );
 }

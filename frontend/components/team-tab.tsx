@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, UserPlus } from "lucide-react";
 import { api } from "@/lib/api";
 import { ago } from "@/lib/format";
-import { Badge, Button, ErrorState, Field, Input, Panel, PasswordInput, SkeletonRows } from "@/components/ui";
+import { Badge, Button, ErrorState, Field, Input, PasswordInput, SkeletonRows } from "@/components/ui";
+import { FoldPanel } from "@/components/ui/fold";
 import { useConfirm, useToast } from "@/components/ui/feedback";
 
 type Team = { members: { id: number; email: string; name: string | null; role: string; last_login_at: string | null }[];
@@ -28,7 +29,8 @@ export function TeamTab() {
   const full = d.used >= d.seats;
   return (
     <div className="max-w-2xl space-y-4">
-      <Panel title="Team members" action={<span className="num text-[12.5px] text-muted">{d.used} of {d.seats} seats used</span>}>
+      <FoldPanel id="settings:team-members" title="Team members" defaultOpen action={<span className="num text-[12.5px] text-muted">{d.used} of {d.seats} seats used</span>}
+        guide={{ what: "Everyone who can sign in to this account.", note: "Remove takes away someone's login at once. The account's data stays." }}>
         <ul className="divide-y divide-line text-[13px]">
           {d.members.map((m) => (
             <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
@@ -49,15 +51,17 @@ export function TeamTab() {
             </li>
           ))}
         </ul>
-      </Panel>
+      </FoldPanel>
       {d.can_manage ? (
-        <Panel title="Invite someone">
+        <FoldPanel id="settings:team-invite" title="Invite someone"
+          guide={{ what: "Give a colleague their own login to this account.", steps: ["Type their work email address.", "Press Send invite. They get an email with a link to set their password.", "The link works for 7 days. Use Send again if it ran out."],
+            note: "Team members can do everything except team, billing, data download and closing the account." }}>
           <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); invite.mutate(); }}>
             <div className="min-w-60 flex-1"><Field label="Their email" htmlFor="inv-email"><Input id="inv-email" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} disabled={full} /></Field></div>
             <Button type="submit" variant="primary" icon={<UserPlus className="size-4" />} loading={invite.isPending} disabled={full || !email.includes("@")}>Send invite</Button>
           </form>
           <p className="mt-2 text-[12.5px] text-muted">{full ? "Every seat on your plan is in use. Upgrade in Account and plan, or cancel a waiting invite." : "They get an email with a link to set their password. Team members can do everything except team, billing, data export and closing the account."}</p>
-        </Panel>
+        </FoldPanel>
       ) : <p className="text-[13px] text-muted">Only the account owner can invite or remove people.</p>}
     </div>
   );
@@ -76,17 +80,19 @@ export function DataTab({ canManage }: { canManage: boolean }) {
   if (!canManage) return <p className="text-[13px] text-muted">Only the account owner can export the account&apos;s data or close the account.</p>;
   return (
     <div className="max-w-2xl space-y-4">
-      <Panel title="Download your data">
+      <FoldPanel id="settings:data-download" title="Download your data" defaultOpen
+        guide={{ what: "A copy of everything in your account, to keep or to move elsewhere.", steps: ["Press Download my data.", "Open the ZIP file. Each part of your account is a spreadsheet (CSV) that Excel or Google Sheets can open."] }}>
         <p className="text-[13px] text-muted">One ZIP file with a spreadsheet (CSV) for each part of your account: leads, emails, campaigns, deals and more, plus your team list. Passwords, API keys and payment keys are never included.</p>
         <a href="/api/v1/account/export" className="mt-3 inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-line px-3 py-1.5 text-[13px] font-medium hover:bg-sunken"><Download className="size-4" /> Download my data</a>
-      </Panel>
-      <Panel title="Close the account">
+      </FoldPanel>
+      <FoldPanel id="settings:data-close" title="Close the account"
+        guide={{ what: "Deletes this account and all of its data for good.", steps: ["Download your data first if you want to keep it.", "Type your password and press Close account, then confirm."], note: "This can't be undone." }}>
         <p className="text-[13px] text-muted">Your plan is cancelled, everyone in the team is signed out, and the account&apos;s data is deleted from AdxLead. Encrypted backups are deleted within 30 days. This can&apos;t be undone, so download your data first if you want to keep it.</p>
         <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={async (e) => { e.preventDefault(); if (await confirm({ title: "Close the account and delete its data?", body: "Everything in this account is deleted and every login stops working. This can't be undone.", confirm: "Close account", danger: true })) close.mutate(); }}>
           <div className="min-w-60 flex-1"><Field label="Your password" htmlFor="close-pw"><PasswordInput id="close-pw" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field></div>
           <Button type="submit" variant="danger" loading={close.isPending} disabled={!pw}>Close account</Button>
         </form>
-      </Panel>
+      </FoldPanel>
     </div>
   );
 }

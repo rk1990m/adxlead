@@ -1,10 +1,12 @@
 "use client";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, CircleDashed, TriangleAlert } from "lucide-react";
+import { CheckCircle2, ChevronDown, CircleDashed, TriangleAlert } from "lucide-react";
 import { api } from "@/lib/api";
+import { useRememberedOpen } from "@/lib/hooks";
 import { Badge, Button, Field, Input, Panel, PasswordInput, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
+import { Guide, type GuideText } from "@/components/ui/fold";
 
 export type KeyField = { name: string; label: string; help: string; secret: boolean; group: string; value: string | null; is_set: boolean; masked: string | null; unreadable: boolean };
 
@@ -13,17 +15,56 @@ const GROUP_TEST: Record<string, { id: string; label: string }[]> = {
   Email: [{ id: "email", label: "Send test email" }, { id: "inbox", label: "Test inbox" }],
   Payments: [{ id: "razorpay", label: "Test Razorpay" }],
 };
-const GROUP_INFO: Record<string, string> = {
-  AI: "Writes emails, qualifies leads and reads replies.",
-  Email: "The main mailbox: its server and login. Sends what its role says and reads replies.",
-  Alerts: "Where escalations and the daily report go.",
-  Payments: "Creates payment links on proposals.",
-  Website: "Your own link address. Unsubscribe, report, proposal and payment links in your emails use it.",
-  Optional: "Extra data sources. Leave empty if you don't use them.",
+/** Plain instructions inside each group: what it is for, how to fill it, what is optional. */
+const GROUP_GUIDE: Record<string, GuideText> = {
+  AI: {
+    what: "The AI writes emails, checks if a lead fits and reads replies.",
+    steps: ["Open the website named under each key, create an API key and paste it here.", "A Claude key is enough to start. The other keys are backups if Claude fails.", "Leave the model fields empty to use the defaults."],
+    note: "Press Test AI keys after saving to check they work.",
+  },
+  Email: {
+    what: "Your main mailbox. It sends emails and reads the replies people send back.",
+    steps: [
+      "Press Set up (or Edit).",
+      "SMTP server and port: the sending server of your email provider. Gmail and Google Workspace: smtp.gmail.com and 587. Hostinger: smtp.hostinger.com and 465.",
+      "Email login and From address: your full email address.",
+      "Email app password: for Gmail, turn on 2-Step Verification in your Google account, then create an App password and paste it here. Other providers: your mailbox password.",
+      "IMAP server and port: the reading server, for example imap.gmail.com and 993.",
+      "Save, then press Send test email and Test inbox.",
+    ],
+    note: "From name is the name people see, for example Priya from Sharma Exports.",
+  },
+  Alerts: {
+    what: "Where we tell you about replies that need you, and send the daily report.",
+    steps: ["Your email for alerts: the address you read every day.", "Slack webhook: only if you want the same alerts in a Slack channel."],
+    note: "The Slack webhook is optional and must start with https://hooks.slack.com/.",
+  },
+  Payments: {
+    what: "Makes Razorpay payment links on your proposals, so clients can pay online.",
+    steps: ["In Razorpay: Account and Settings, API keys, Generate key.", "Copy the Key ID and the Key Secret and paste them here.", "Save, then press Test Razorpay."],
+    note: "Optional. Each campaign can also use Stripe, its own payment link or bank transfer instead.",
+  },
+  Website: {
+    what: "Your own link address. Unsubscribe, report, proposal and payment links in your emails open on it, so they show your domain and not ours.",
+    steps: [
+      "Pick an address on your own domain, for example https://link.yourbusiness.com.",
+      "Add the DNS record shown below where you bought your domain.",
+      "Put the address in Public address and save.",
+      "Press Check again until it says it works.",
+    ],
+    note: "Dashboard address is optional. Leave it empty unless you open this app on a different address.",
+  },
+  Optional: {
+    what: "Extra data sources that add more leads and facts.",
+    steps: ["Open the website named under each key, create a key and paste it here."],
+    note: "All optional. Leave them empty if you don't use them.",
+  },
 };
 
-/** One group of keys from Settings (AI, Email, Payments...): shows what is set, edit, test, disconnect. */
-export function IntegrationGroup({ group, fields }: { group: string; fields: KeyField[] }) {
+/** One group of keys from Settings (AI, Email, Payments...): shows what is set, edit, test, disconnect.
+ *  collapsible: the header (name, status, buttons) always shows and the saved values open and close on a click;
+ *  closed by default unless a value has to be entered again, and this browser remembers the choice. */
+export function IntegrationGroup({ group, fields, collapsible = false }: { group: string; fields: KeyField[]; collapsible?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
@@ -32,6 +73,9 @@ export function IntegrationGroup({ group, fields }: { group: string; fields: Key
   const connected = fields.filter((f) => !f.help.toLowerCase().includes("optional") || f.is_set).every((f) => f.is_set) && fields.some((f) => f.is_set);
   const anySet = fields.some((f) => f.is_set);
   const broken = fields.some((f) => f.unreadable);
+  const [remembered, setOpen] = useRememberedOpen(`group:${group}`, broken);
+  const open = !collapsible || editing || remembered || broken;
+  const bodyId = `group-${group.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`;
 
   function startEdit() {
     setVals(Object.fromEntries(fields.map((f) => [f.name, f.secret ? "" : f.value || ""])));
@@ -54,7 +98,13 @@ export function IntegrationGroup({ group, fields }: { group: string; fields: Key
   });
 
   return (
-    <Panel title={<span className="flex items-center gap-2">{group}
+    <Panel title={<span className="flex items-center gap-2">
+      {collapsible ? (
+        <button type="button" aria-expanded={open} aria-controls={bodyId} disabled={editing || broken} onClick={() => setOpen(!open)}
+          className="-my-1 -ml-1 flex items-center gap-1.5 rounded-md px-1 py-1 text-left hover:bg-sunken focus-visible:outline-2 disabled:hover:bg-transparent">
+          <ChevronDown className={cx("size-4 text-muted transition-transform", !open && "-rotate-90")} aria-hidden />{group}
+        </button>
+      ) : group}
       {broken ? <Badge tone="bg-danger-tint text-danger"><TriangleAlert className="size-3" /> Re-enter</Badge>
         : connected ? <Badge tone="bg-pine-tint text-pine"><CheckCircle2 className="size-3" /> Connected</Badge>
         : anySet ? <Badge tone="bg-amber-tint text-amber">Partly set up</Badge>
@@ -63,7 +113,8 @@ export function IntegrationGroup({ group, fields }: { group: string; fields: Key
         {anySet && (GROUP_TEST[group] || []).map((t) => <Button key={t.id} size="sm" loading={test.isPending && test.variables === t.id} onClick={() => test.mutate(t.id)}>{t.label}</Button>)}
         <Button size="sm" variant={anySet ? "secondary" : "primary"} onClick={startEdit}>{anySet ? "Edit" : "Set up"}</Button>
       </div>}>
-      <p className="mb-3 text-[13px] text-muted">{GROUP_INFO[group]}</p>
+      {open && <div id={bodyId}>
+      {GROUP_GUIDE[group] && <Guide guide={GROUP_GUIDE[group]} />}
       {editing ? (
         <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} className="space-y-3">
           {fields.map((f) => (
@@ -90,6 +141,7 @@ export function IntegrationGroup({ group, fields }: { group: string; fields: Key
         </dl>
       )}
       {group === "Website" && <LinkDns />}
+      </div>}
     </Panel>
   );
 }

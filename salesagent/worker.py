@@ -57,7 +57,8 @@ def _find_all(conn, cfg, payload, progress):
 def _master_scan(conn, cfg, payload, progress):
     from . import master_import
     progress("Looking at websites...")
-    return master_import.scan(conn, int(payload.get("count") or master_import.SCAN_MAX), progress)
+    return master_import.scan(conn, int(payload.get("count") or master_import.SCAN_MAX), progress,
+                              ids=payload.get("ids"), force=bool(payload.get("force")))
 
 
 JOBS = {"campaign_find": _campaign_find, "find_all": _find_all, "master_scan": _master_scan}

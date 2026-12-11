@@ -347,6 +347,97 @@ def phone_numbers(soup):
     return out[:3]
 
 
+GENERIC_TYPES = {"thing", "organization", "localbusiness", "corporation", "website", "webpage", "place", "brand",
+                 "onlinebusiness", "onlinestore", "store", "professionalservice", "person", "postaladdress", "imageobject",
+                 "breadcrumblist", "searchaction", "sitenavigationelement", "wpheader", "wpfooter", "collectionpage",
+                 "aboutpage", "contactpage", "faqpage", "article", "blogposting", "product", "offer", "review", "event"}
+PEOPLE_KEYS = ("founder", "founders", "employee", "employees", "member", "members", "ceo", "owner", "contactPoint")
+
+
+def _ld_nodes(soup):
+    """Every schema.org object in the page's JSON-LD blocks (an @graph is flattened)."""
+    out = []
+
+    def walk(v, depth=0):
+        if depth > 6 or len(out) > 200:
+            return
+        if isinstance(v, list):
+            for x in v[:50]:
+                walk(x, depth + 1)
+        elif isinstance(v, dict):
+            out.append(v)
+            if "@graph" in v:
+                walk(v["@graph"], depth + 1)
+    for tag in soup.find_all("script", attrs={"type": re.compile(r"^application/ld\+json$", re.I)})[:10]:
+        try:
+            walk(json.loads((tag.string or tag.get_text() or "")[:200000]))
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
+def _ld_text(v, size=80):
+    if isinstance(v, dict):
+        v = v.get("name") or v.get("@value") or ""
+    if isinstance(v, list):
+        v = next((x for x in v if isinstance(x, str)), "")
+    return " ".join(str(v or "").split())[:size] if isinstance(v, (str, int, float)) else ""
+
+
+def _ld_types(node):
+    t = node.get("@type")
+    return [x for x in (t if isinstance(t, list) else [t]) if isinstance(x, str)]
+
+
+def _readable_type(t):
+    t = t.rsplit("/", 1)[-1]
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", t).strip()[:60]
+
+
+def business_details(soup):
+    """What the business publishes about itself in schema.org JSON-LD (free, on its own pages):
+    {type, city, country, phone, email, contact_name, contact_role}. Only filled keys are returned."""
+    out = {}
+    nodes = _ld_nodes(soup)
+    orgs = [n for n in nodes if any(t.lower() not in ("person", "postaladdress", "website", "webpage", "breadcrumblist",
+                                                      "imageobject", "searchaction")
+                                    for t in _ld_types(n)) and (n.get("address") or n.get("telephone") or n.get("name"))]
+    for n in orgs:
+        types = [t for t in _ld_types(n) if t.lower() not in GENERIC_TYPES]
+        if types and "type" not in out:
+            out["type"] = _readable_type(types[0])
+        addr = n.get("address")
+        for a in (addr if isinstance(addr, list) else [addr]):
+            if isinstance(a, dict):
+                if a.get("addressLocality") and "city" not in out:
+                    out["city"] = _ld_text(a["addressLocality"])
+                if a.get("addressCountry") and "country" not in out:
+                    out["country"] = _ld_text(a["addressCountry"], 60)
+        if n.get("telephone") and "phone" not in out:
+            num = re.sub(r"[^\d+()\-. ]", "", _ld_text(n["telephone"], 40)).strip()
+            if 7 <= sum(ch.isdigit() for ch in num) <= 15:
+                out["phone"] = num
+        if n.get("email") and "email" not in out:
+            e = _ld_text(n["email"], 120).lower().removeprefix("mailto:")
+            if EMAIL_RE.fullmatch(e):
+                out["email"] = e
+        if "contact_name" not in out:
+            for key in PEOPLE_KEYS:
+                people = n.get(key)
+                for p in (people if isinstance(people, list) else [people])[:5]:
+                    if isinstance(p, dict) and "Person" in _ld_types(p) and _ld_text(p.get("name")):
+                        name = _ld_text(p.get("name"), 80)
+                        if 2 <= len(name.split()) <= 5 and not EMAIL_RE.search(name):
+                            out["contact_name"] = name
+                            role = _ld_text(p.get("jobTitle"), 80) or ("Founder" if key.startswith("founder") else "")
+                            if role:
+                                out["contact_role"] = role
+                            break
+                if "contact_name" in out:
+                    break
+    return {k: v for k, v in out.items() if v}
+
+
 def analyse_html(html_text, final_url, elapsed, slow_after):
     """Pure function: returns (issues, facts) for a fetched homepage."""
     soup = BeautifulSoup(html_text, "html.parser")
@@ -416,6 +507,7 @@ def analyse_html(html_text, final_url, elapsed, slow_after):
         add("no_analytics", "We found no visitor tracking (like Google Analytics), so the site's traffic isn't measured.")
     facts["socials"] = social_links(soup)
     facts["phones"] = phone_numbers(soup)
+    facts["business"] = business_details(soup)
     facts["has_social"] = bool(facts["socials"]) or bool(SOCIAL_RE.search(html_text))
     if not facts["has_social"]:
         add("no_social_links", "The homepage doesn't link to any social media pages.")
@@ -501,6 +593,8 @@ def fetch_site(website, timeout=15, slow_after=3.0, wanted=None, use_pagespeed=F
                     psoup = BeautifulSoup(page.text, "html.parser")
                     emails += extract_emails(page.text, psoup)
                     texts.append(visible_text(psoup))
+                    more = business_details(psoup)            # about / team pages often name the founder
+                    facts["business"] = {**more, **(facts.get("business") or {})}
                 except Exception:
                     pass
             if "fit" in wanted:               # a products / services page says what they buy and sell
@@ -573,6 +667,9 @@ def audit_lead(conn, lead, cfg):
             db.set_status(conn, lead["id"], "disqualified", "website address not allowed")
             return None
 
+    business = facts.get("business") or {}               # what the site says about itself (schema.org JSON-LD)
+    if business.get("email"):
+        emails.append(business["email"])
     if lead["email"]:
         emails.insert(0, lead["email"])  # e.g. found by the Google Maps scraper
     emails = clean_emails(emails, lead["domain"] or net.domain_of(website))
@@ -616,6 +713,13 @@ def audit_lead(conn, lead, cfg):
         update["phone"] = facts["phones"][0]
     if lead["company_id"] and (socials or facts.get("phones")):
         master.save_contacts(conn, lead["company_id"], socials, (facts.get("phones") or [None])[0])
+    for col, key in (("city", "city"), ("country", "country"), ("phone", "phone"), ("contact_name", "contact_name")):
+        if business.get(key) and not lead[col] and col not in update:
+            update[col] = business[key]
+    if update.get("contact_name") and business.get("contact_role") and not lead["contact_role"]:
+        update["contact_role"] = business["contact_role"]
+    if lead["company_id"] and business:
+        master.fill_details(conn, lead["company_id"], business)
     if not lead["audit_token"]:
         update["audit_token"] = secrets.token_urlsafe(16)
         db.register_token(conn, update["audit_token"], "audit")
