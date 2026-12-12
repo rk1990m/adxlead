@@ -104,7 +104,14 @@ them first and people who booked a call.
   replies until there are 3 wins, marking ones no active campaign targets yet) and the Weekly email switch. The weekly
   summary goes once a week to the alert email in Settings, Integrations; it is on by default.
 - Settings tabs: Your business (sender name, title, postal address, booking link), Integrations (alerts, payments,
-  link domain), Bulk email (Mailchimp or Brevo), Security (password), Team, Your data.
+  link domain, lead data keys), Bulk email (Mailchimp or Brevo), Security (password), Team, Your data.
+- Lead data keys (Settings, Integrations, all optional): the customer's own Google Places, Firecrawl, Reoon and
+  ZeroBounce keys. Own Places key = Google Maps searches run with it first; own Firecrawl key = business websites are
+  read through Firecrawl; own Reoon/ZeroBounce key = addresses are checked with it (Reoon first). The customer pays those
+  services directly. Without own keys the plan's included search and checks are used. The panel "Lead data use, last
+  30 days" counts calls per key. AI keys are never added by customers.
+- Website reads by AdxLead's own server follow the site's robots.txt (token AdxLeadAuditor) and are spaced out; a site
+  that asks tools not to read it gets no website findings.
 - "Autopilot" switch at the top: on = approved emails go out on their own; paused = nothing is sent.
 - New campaigns start in approval mode: every email waits in Today to be approved, edited or skipped. The first
   emails of every new campaign wait for approval even on autopilot.

@@ -1,4 +1,5 @@
-"""Check an address before the first cold email (Reoon or ZeroBounce, platform keys in Admin, group Optional).
+"""Check an address before the first cold email (Reoon or ZeroBounce). A customer account's own key (Settings,
+Integrations, Lead data keys) comes first; else the platform's (Admin), while the platform owner allows that.
 
 valid -> send. invalid (no mailbox, disabled, disposable, spam trap, do-not-mail) -> never sent: marked invalid in the
 master for everyone and the lead moves to the company's next known address (or stops). risky (catch-all, inbox full,
@@ -9,8 +10,8 @@ Each address is checked once per CACHE_DAYS (master_emails.verified / verified_a
 import logging
 from datetime import datetime, timedelta, timezone
 
-from . import db, master, net
-from .config import env
+from . import db, keyusage, master, net
+from .config import env, key_source
 
 log = logging.getLogger(__name__)
 
@@ -23,11 +24,17 @@ ZB_MAP = {"valid": "valid", "invalid": "invalid", "spamtrap": "invalid", "abuse"
           "catch-all": "risky", "unknown": "unknown"}
 
 
+KEYS = (("reoon", "REOON_API_KEY"), ("zerobounce", "ZEROBOUNCE_API_KEY"))
+
+
 def provider():
-    if env("REOON_API_KEY"):
-        return "reoon"
-    if env("ZEROBOUNCE_API_KEY"):
-        return "zerobounce"
+    """The account's own checker first (Reoon, then ZeroBounce), then the platform's."""
+    for name, key in KEYS:
+        if key_source(key) == "own":
+            return name
+    for name, key in KEYS:
+        if env(key):
+            return name
     return None
 
 
@@ -36,15 +43,21 @@ def ask(email, http_get=None):
     p, http_get = provider(), http_get or net.get
     if not p:
         return None
+    key = dict(KEYS)[p]
+    source = key_source(key)
     try:
         if p == "reoon":
-            r = http_get(REOON, params={"email": email, "key": env("REOON_API_KEY"), "mode": "power"}, timeout=60)
+            r = http_get(REOON, params={"email": email, "key": env(key), "mode": "power"}, timeout=60)
             raw = (r.json() or {}).get("status")
-            return REOON_MAP.get(str(raw or "").lower(), "unknown")
-        r = http_get(ZEROBOUNCE, params={"api_key": env("ZEROBOUNCE_API_KEY"), "email": email}, timeout=30)
-        return ZB_MAP.get(str((r.json() or {}).get("status") or "").lower(), "unknown")
+            out = REOON_MAP.get(str(raw or "").lower(), "unknown")
+        else:
+            r = http_get(ZEROBOUNCE, params={"api_key": env(key), "email": email}, timeout=30)
+            out = ZB_MAP.get(str((r.json() or {}).get("status") or "").lower(), "unknown")
+        keyusage.record(p, source)
+        return out
     except Exception as exc:
         log.warning("verify: %s check failed (%s)", p, type(exc).__name__)   # error text can hold the key from the URL
+        keyusage.record(p, source, failed=True)
         return "unknown"
 
 
@@ -62,6 +75,7 @@ def check(conn, email, now=None, http_get=None):
         except ValueError:
             pass
     res = ask(email, http_get)
+    keyusage.flush(conn)
     if res and res != "unknown":
         conn.execute("INSERT OR IGNORE INTO master_emails (company_id, email, status, first_seen) VALUES (NULL, ?, 'unknown', ?)",
                      (email, now.isoformat()))

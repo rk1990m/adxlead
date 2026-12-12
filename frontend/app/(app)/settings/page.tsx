@@ -9,6 +9,7 @@ import { useConfirm, useToast } from "@/components/ui/feedback";
 import { TwoStepPanel } from "@/components/two-step";
 import { DataTab, TeamTab } from "@/components/team-tab";
 import { useAuth } from "@/components/providers";
+import { KeyUsagePanel } from "@/components/key-usage";
 import { IntegrationGroup, type KeyField } from "@/components/integration-group";
 import { TelegramCard } from "@/components/booking-ui";
 import Link from "next/link";
@@ -123,7 +124,7 @@ function SettingsInner() {
     }
     return out;
   }, [data]);
-  const shown = groups.filter(([g]) => !["Email", "Bulk email", ...PLATFORM_GROUPS].includes(g));
+  const shown = groups.filter(([g]) => !["Email", "Bulk email", ...PLATFORM_GROUPS].includes(g) && !(me?.is_admin && g === "Lead data keys"));   // the owner sets lead data keys in Admin
   const setupCount = shown.filter(([, f]) => f.some((x) => x.is_set)).length;
 
   return (
@@ -141,6 +142,7 @@ function SettingsInner() {
             <div className="space-y-4">
               <p className="flex items-center gap-2 text-[13px] text-muted"><PlugZap className="size-4" /> {setupCount} of {shown.length} groups set up. Click a heading to open it and see how to fill it. Secrets are encrypted and never shown again after saving.</p>
               {shown.map(([g, f]) => <IntegrationGroup key={g} group={g} fields={f} collapsible />)}
+              {shown.some(([g]) => g === "Lead data keys") && <KeyUsagePanel />}
               <TelegramCard />
               <CalendlyCard canManage={!me || me.role !== "member"} />
               <p className="text-[13px] text-muted">Email accounts are set up in <Link href="/mailboxes" className="font-medium text-pine underline underline-offset-2">Mailboxes</Link>.

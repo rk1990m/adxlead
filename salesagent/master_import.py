@@ -218,6 +218,8 @@ def scan(pc, limit=SCAN_MAX, progress=None, sleep=time.sleep, ids=None, force=Fa
         if i + 1 < len(rows):
             sleep(SCAN_PAUSE)
     out["waiting"] = pc.execute("SELECT COUNT(*) " + _waiting_sql(), _cuts()).fetchone()[0]
+    from . import keyusage
+    keyusage.flush(pc)
     return out
 
 

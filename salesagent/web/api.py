@@ -3433,7 +3433,7 @@ def admin_overview():
         platform={"server_ips": server, "scraper_concurrency": ((conf.get("hunter") or {}).get("maps") or {}).get("scraper", {}).get("concurrency"),
                   "last_find": db.get_setting(c, "last_run:find"), "last_work": db.get_setting(c, "last_run:work"),
                   "autopilot_paused": db.autopilot_paused(c), "public_address": env("PUBLIC_BASE_URL") or "",
-                  "customers_paused": abuse.platform_paused(c), "signup_auto_approve": (db.get_setting(_app().platform_conn(), "signup_auto_approve") or "1") != "0", "tool_leads_campaign_id": db.get_setting(_app().platform_conn(), "tool_leads_campaign_id") or None, "platform_mail": platform_mail.configured(), "platform_mail_via": platform_mail.provider(),
+                  "customers_paused": abuse.platform_paused(c), "signup_auto_approve": (db.get_setting(_app().platform_conn(), "signup_auto_approve") or "1") != "0", "customer_platform_keys": ss.customers_use_platform_keys(_app().platform_conn()), "tool_leads_campaign_id": db.get_setting(_app().platform_conn(), "tool_leads_campaign_id") or None, "platform_mail": platform_mail.configured(), "platform_mail_via": platform_mail.provider(),
                   "offsite": _offsite_status(c)},
         limits={"bounce": abuse.MAX_BOUNCE_RATE, "unsubscribe": abuse.MAX_UNSUB_RATE, "min_sent": abuse.MIN_SENT, "days": abuse.HEALTH_DAYS})
 
@@ -3775,6 +3775,29 @@ def admin_signup_auto_approve():
     return jsonify(on=on)
 
 
+@bp.post("/admin/customer-platform-keys")
+@admin_required
+def admin_customer_platform_keys():
+    """Owner's switch: on = a customer without its own Places / Firecrawl / Reoon / ZeroBounce key uses the platform's
+    key (and the platform pays); off = such a customer gets the free search and this server's own website reads only."""
+    on = bool(body().get("on"))
+    db.set_setting(_app().platform_conn(), ss.PLATFORM_KEYS_SETTING, "1" if on else "0")
+    return jsonify(on=on)
+
+
+@bp.get("/settings/key-usage")
+@api_login_required
+def settings_key_usage():
+    """This account's calls with lead data keys, last 30 days: whose key paid (own / platform) or this server read it."""
+    from .. import keyusage
+    from ..config import ACCOUNT_OWN_KEYS
+    c = conn()
+    out = keyusage.summary(c, days=30)
+    out["own_keys"] = {n: bool(ss.get_env_value(c, n)) for n in sorted(ACCOUNT_OWN_KEYS)}
+    out["platform_keys"] = (not db.is_tenant(c)) or ss.customers_use_platform_keys(c)
+    return jsonify(out)
+
+
 @bp.post("/admin/customers-paused")
 @admin_required
 def admin_customers_paused():
@@ -3845,9 +3868,9 @@ def _link_https_ok(host):
 
 def _visible_env_fields():
     """Owner: every setting. Customer account: only its own settings (never platform AI or data keys)."""
-    from ..config import ACCOUNT_ENV
+    from ..config import ACCOUNT_ENV, ACCOUNT_OWN_KEYS
     tenant = db.is_tenant(conn())
-    return [f for f in ss.ENV_FIELDS if not tenant or f[0] in ACCOUNT_ENV]
+    return [f for f in ss.ENV_FIELDS if not tenant or f[0] in ACCOUNT_ENV or f[0] in ACCOUNT_OWN_KEYS]
 
 
 def _visible_config_fields():

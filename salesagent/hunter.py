@@ -43,6 +43,8 @@ def run(conn, cfg, only=None, campaign_id=None, target=None, progress=None):
             progress(f"Found {total} so far, searching more...")
         total += (_trial_from_master(conn, m, c, r, budget) if r.get("search") is False
                   else _run_one(conn, m, only, c["id"], budget))
+    from . import keyusage
+    keyusage.flush(conn)
     return total
 
 

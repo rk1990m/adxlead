@@ -112,6 +112,16 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+
+-- calls made with lead data keys (keyusage.py): service places|firecrawl|reoon|zerobounce|direct, source own|platform|server
+CREATE TABLE IF NOT EXISTS key_usage (
+    day TEXT NOT NULL,
+    service TEXT NOT NULL,
+    source TEXT NOT NULL,
+    calls INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, service, source)
+);
 CREATE TABLE IF NOT EXISTS waitlist (   -- early-access requests from the public home page
     id INTEGER PRIMARY KEY,
     email TEXT UNIQUE NOT NULL,

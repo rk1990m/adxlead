@@ -72,6 +72,22 @@ def fake_dns(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def polite_fetch_fast(monkeypatch):
+    """Website reads: no pacing gap in tests, fresh robots cache and resting keys, no left-over usage counts."""
+    from salesagent import keyusage, sitefetch
+    monkeypatch.setattr(sitefetch, "GAP_SECONDS", 0)
+    monkeypatch.setattr(sitefetch, "MAX_DELAY", 0)
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+    monkeypatch.delenv("REOON_API_KEY", raising=False)
+    monkeypatch.delenv("ZEROBOUNCE_API_KEY", raising=False)
+    sitefetch.reset()
+    keyusage._pending.clear()
+    yield
+    sitefetch.reset()
+    keyusage._pending.clear()
+
+
+@pytest.fixture(autouse=True)
 def reset_login_throttle():
     from salesagent.web import app as webapp
     webapp._fails.clear()
