@@ -54,6 +54,16 @@ const GROUP_GUIDE: Record<string, GuideText> = {
     ],
     note: "Dashboard address is optional. Leave it empty unless you open this app on a different address.",
   },
+  "Lead data keys": {
+    what: "Your own keys for finding and checking leads. With your own key, your searches, website reads and address checks run on your account with that service, and its limits are yours.",
+    steps: [
+      "Google Places: finds businesses on Google Maps. Google Cloud console, a project with Places API (New) on, Credentials, Create API key.",
+      "Firecrawl: reads business websites for you, so the sites see Firecrawl and not our server. firecrawl.dev, API Keys (starts with fc-).",
+      "Reoon or ZeroBounce: checks each address before the first email, so fewer emails bounce. Reoon is used first when both are saved.",
+      "Press Set up, paste only the keys you have and save. Each key shows only its last characters after saving.",
+    ],
+    note: "All optional. A service you leave empty uses what your plan includes. You pay those services directly for what your keys use; the counts below show what each key was used for.",
+  },
   Optional: {
     what: "Extra data sources that add more leads and facts.",
     steps: ["Open the website named under each key, create a key and paste it here."],
@@ -64,13 +74,14 @@ const GROUP_GUIDE: Record<string, GuideText> = {
 /** One group of keys from Settings (AI, Email, Payments...): shows what is set, edit, test, disconnect.
  *  collapsible: the header (name, status, buttons) always shows and the saved values open and close on a click;
  *  closed by default unless a value has to be entered again, and this browser remembers the choice. */
-export function IntegrationGroup({ group, fields, collapsible = false }: { group: string; fields: KeyField[]; collapsible?: boolean }) {
+export function IntegrationGroup({ group, fields, collapsible = false, guide }: { group: string; fields: KeyField[]; collapsible?: boolean; guide?: GuideText }) {
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
   const [editing, setEditing] = useState(false);
   const [vals, setVals] = useState<Record<string, string>>({});
-  const connected = fields.filter((f) => !f.help.toLowerCase().includes("optional") || f.is_set).every((f) => f.is_set) && fields.some((f) => f.is_set);
+  const allOptional = group === "Lead data keys";      // every key in it is optional: one saved key = connected
+  const connected = allOptional ? fields.some((f) => f.is_set) : fields.filter((f) => !f.help.toLowerCase().includes("optional") || f.is_set).every((f) => f.is_set) && fields.some((f) => f.is_set);
   const anySet = fields.some((f) => f.is_set);
   const broken = fields.some((f) => f.unreadable);
   const [remembered, setOpen] = useRememberedOpen(`group:${group}`, broken);
@@ -114,7 +125,7 @@ export function IntegrationGroup({ group, fields, collapsible = false }: { group
         <Button size="sm" variant={anySet ? "secondary" : "primary"} onClick={startEdit}>{anySet ? "Edit" : "Set up"}</Button>
       </div>}>
       {open && <div id={bodyId}>
-      {GROUP_GUIDE[group] && <Guide guide={GROUP_GUIDE[group]} />}
+      {(guide || GROUP_GUIDE[group]) && <Guide guide={guide || GROUP_GUIDE[group]} />}
       {editing ? (
         <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} className="space-y-3">
           {fields.map((f) => (

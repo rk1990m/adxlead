@@ -9,6 +9,7 @@ import { useRememberedOpen } from "@/lib/hooks";
 import { useAuth } from "@/components/providers";
 import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, Panel, SkeletonRows, cx } from "@/components/ui";
 import { useConfirm, useToast } from "@/components/ui/feedback";
+import { KeyUsagePanel } from "@/components/key-usage";
 import { IntegrationGroup, type KeyField } from "@/components/integration-group";
 import { BusinessForm, type BizField } from "@/components/settings-form";
 import { DemandTable } from "@/components/demand";
@@ -25,7 +26,7 @@ type Overview = {
     bulk: { stage: "test1" | "test2" | "full" | "paused"; paused_reason: string | null; sent_month: number; credits: number; monthly: number | null } | null }[];
   plans: { id: string; name: string; price_usd: number; for: string; limits: Limits; features?: string[] }[];
   ai: { order: string[]; ready: boolean; writer: string | null; reviewer: string | null };
-  platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string; customers_paused: boolean; signup_auto_approve: boolean; tool_leads_campaign_id: string | null; platform_mail: boolean; platform_mail_via: "resend" | "smtp" | "fallback";
+  platform: { server_ips: string[]; scraper_concurrency: number | null; last_find: string | null; last_work: string | null; autopilot_paused: boolean; public_address: string; customers_paused: boolean; signup_auto_approve: boolean; customer_platform_keys: boolean; tool_leads_campaign_id: string | null; platform_mail: boolean; platform_mail_via: "resend" | "smtp" | "fallback";
     offsite: { configured: boolean; last_at: string | null; ok: boolean; result: string | null } };
   limits: { bounce: number; unsubscribe: number; min_sent: number; days: number };
 };
@@ -90,6 +91,30 @@ function AutoApproveSwitch({ on }: { on: boolean }) {
   return (
     <button className="rounded-md border border-line px-3 py-1.5 text-[13px] font-medium hover:bg-sunken disabled:opacity-50"
       disabled={m.isPending} onClick={() => m.mutate(!on)}>{on ? "Approve new accounts myself" : "Open sign-up (auto-approve)"}</button>
+  );
+}
+
+const LEAD_KEYS_GUIDE = {
+  what: "The platform's keys for finding and checking leads: your own campaigns use them, and so do customers who haven't saved their own key (while the switch below is on).",
+  steps: [
+    "Google Places: Google Cloud console, a project with Places API (New) on, Credentials, Create API key.",
+    "Firecrawl: firecrawl.dev, API Keys (starts with fc-). Websites are then read through Firecrawl, so sites see Firecrawl and not this server.",
+    "Reoon or ZeroBounce: checks each address before the first email. Reoon is used first when both are saved.",
+  ],
+  note: "Customers can save their own keys in Settings, Integrations, Lead data keys. Their own key always goes first.",
+};
+
+function PlatformKeysSwitch({ on }: { on: boolean }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const m = useMutation({
+    mutationFn: (v: boolean) => api.post("/admin/customer-platform-keys", { on: v }),
+    onSuccess: (_r, v) => { qc.invalidateQueries({ queryKey: ["admin"] }); toast.success(v ? "Customers without a key use yours" : "Customers need their own keys"); },
+    onError: (e: Error) => toast.error(e),
+  });
+  return (
+    <button className="rounded-md border border-line px-3 py-1.5 text-[13px] font-medium hover:bg-sunken disabled:opacity-50"
+      disabled={m.isPending} onClick={() => m.mutate(!on)}>{on ? "Stop sharing my lead data keys" : "Share my lead data keys with customers"}</button>
   );
 }
 
@@ -238,6 +263,14 @@ export default function AdminPage() {
           </Panel>
           <IntegrationGroup collapsible group="AI" fields={keys("AI")} />
           {keys("Optional").length > 0 && <IntegrationGroup collapsible group="Optional" fields={keys("Optional")} />}
+          {keys("Lead data keys").length > 0 && <IntegrationGroup collapsible group="Lead data keys" fields={keys("Lead data keys")} guide={LEAD_KEYS_GUIDE} />}
+          <div className="flex flex-wrap items-center gap-3 py-1">
+            <PlatformKeysSwitch on={d.platform.customer_platform_keys} />
+            <p className="text-[12.5px] text-muted">{d.platform.customer_platform_keys
+              ? "Customers without their own key use these lead data keys, and you pay for what they use."
+              : "Customers without their own key get only the free search and this server's own website reads."}</p>
+          </div>
+          <KeyUsagePanel platformWord="Platform key" />
           <p className="pt-2 text-[13px] text-muted">How customers pay for AdxLead plans: Stripe in US dollars, Razorpay in rupees. Use keys separate from the Cloudesk Work ones.</p>
           {keys("SaaS billing").length > 0 && <IntegrationGroup collapsible group="SaaS billing" fields={keys("SaaS billing")} />}
         </AdminSection>

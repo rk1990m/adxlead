@@ -24,7 +24,7 @@ GOOD_PREFIXES = ("hello", "info", "contact", "hi", "team", "founder", "ceo", "sa
                  "enquiries", "inquiries", "admin")
 CONTACT_WORDS = ("contact", "about", "team", "get-in-touch", "reach")
 PEOPLE_WORDS = ("team", "people", "leadership", "management", "founder", "staff", "who-we-are", "meet", "our-story", "about")
-MAX_CONTACT_PAGES = 5
+MAX_CONTACT_PAGES = 3      # few pages per site: home, team/about, contact (owner 2026-12-12)
 
 # Base score from why they are a lead (before website problems are added)
 SOURCE_BASE = {"maps": 10, "hiring": 50, "funding": 50, "agency_reviews": 55}
@@ -560,13 +560,15 @@ def score_lead(source, issues):
 
 def fetch_site(website, timeout=15, slow_after=3.0, wanted=None, use_pagespeed=False):
     """Look at one business website: (issues, facts, emails found). The shared base audit: audit_lead and the
-    laptop data worker (dataworker.py) both use it. Raises net.BlockedURL for an internal address."""
+    laptop data worker (dataworker.py) both use it. Raises net.BlockedURL for an internal address.
+    Pages are read through sitefetch: Firecrawl when the account has a key, else directly, following robots.txt."""
+    from . import sitefetch
     wanted = set(wanted if wanted is not None else ALL_CHECKS)
     issues, facts, emails = [], {}, []
     try:
-        t0 = time.monotonic()
-        r = net.fetch_page(website, timeout=timeout)
-        elapsed = time.monotonic() - t0
+        r = sitefetch.fetch(website, timeout=timeout)
+        # how long the site took; through Firecrawl that isn't the site's own speed, so no slow-site finding
+        elapsed = getattr(r, "fetch_seconds", 0.0) if getattr(r, "via", "direct") == "direct" else 0.0
         if r.status_code >= 400:
             issues.append({"code": "unreachable", "text": f"The website returns an error (HTTP {r.status_code})."})
         else:
@@ -578,7 +580,7 @@ def fetch_site(website, timeout=15, slow_after=3.0, wanted=None, use_pagespeed=F
                 page = None if board else ats.careers_url(soup, r.url)
                 if page:
                     try:
-                        board = ats.find_board(net.fetch_page(page, timeout=timeout).text)
+                        board = ats.find_board(sitefetch.fetch(page, timeout=timeout).text)
                     except Exception:
                         board = None
                 if board:
@@ -589,7 +591,7 @@ def fetch_site(website, timeout=15, slow_after=3.0, wanted=None, use_pagespeed=F
             texts = [visible_text(soup)]
             for link in contact_links(soup, r.url):
                 try:
-                    page = net.fetch_page(link, timeout=timeout)
+                    page = sitefetch.fetch(link, timeout=timeout)
                     psoup = BeautifulSoup(page.text, "html.parser")
                     emails += extract_emails(page.text, psoup)
                     texts.append(visible_text(psoup))
@@ -601,7 +603,7 @@ def fetch_site(website, timeout=15, slow_after=3.0, wanted=None, use_pagespeed=F
                 plink = product_link(soup, r.url)
                 if plink:
                     try:
-                        texts.append(visible_text(BeautifulSoup(net.fetch_page(plink, timeout=timeout).text,
+                        texts.append(visible_text(BeautifulSoup(sitefetch.fetch(plink, timeout=timeout).text,
                                                                 "html.parser")))
                     except Exception:
                         pass
@@ -616,6 +618,10 @@ def fetch_site(website, timeout=15, slow_after=3.0, wanted=None, use_pagespeed=F
                                        "text": f"Google PageSpeed gives the mobile site {ps}/100."})
     except net.BlockedURL:
         raise
+    except sitefetch.RobotsDisallowed:
+        # the site asks tools like ours not to read it: no website findings (it may load fine for people)
+        facts["robots_disallowed"] = True
+        facts["error"] = "The site's robots.txt asks automated tools not to read it."
     except Exception as exc:
         issues.append({"code": "unreachable", "text": "The website did not load when we checked it."})
         facts["error"] = str(exc)[:200]
@@ -738,4 +744,6 @@ def run(conn, cfg, limit=50):
         except Exception as exc:
             log.warning("audit failed for %s: %s", lead["company"], exc)
     log.info("Auditor: audited %d leads", done)
+    from . import keyusage
+    keyusage.flush(conn)
     return done

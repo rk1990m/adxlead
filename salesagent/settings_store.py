@@ -18,6 +18,8 @@ from .config import ROOT
 
 log = logging.getLogger(__name__)
 
+LEAD_KEYS = "Lead data keys"      # a customer account may save its own (config.ACCOUNT_OWN_KEYS)
+
 # (env name, label, help, is_secret, group)
 ENV_FIELDS = [
     ("ANTHROPIC_API_KEY", "Claude API key", "console.anthropic.com -> API Keys. Used by every agent to write and read emails.", True, "AI"),
@@ -81,10 +83,11 @@ ENV_FIELDS = [
     ("SES_SNS_TOPIC_ARN", "SNS topic ARN", "The topic that set sends to, subscribed (HTTPS) to https://adxlead.com/webhooks/ses. Only this topic is accepted.", False, "Bulk email (Amazon SES)"),
     ("SES_TENANTS", "One SES tenant per customer", "on = each customer's reputation is kept apart in SES (needs tenant pricing on your SES account)", False, "Bulk email (Amazon SES)"),
     ("TELEGRAM_BOT_TOKEN", "Bot token", "From @BotFather in Telegram: /newbot, then copy the token. Users connect their own Telegram in Settings, Integrations and get only their booking notifications.", True, "Telegram bot"),
-    ("GOOGLE_PLACES_API_KEY", "Google Places API key (optional)", "Only used if the free Google Maps scraper is unavailable", True, "Optional"),
     ("PAGESPEED_API_KEY", "PageSpeed API key (optional)", "Adds Google speed scores to audits", True, "Optional"),
-    ("REOON_API_KEY", "Reoon email checker key (optional)", "reoon.com -> API. Checks each address before the first cold email; free plan 600 checks a month", True, "Optional"),
-    ("ZEROBOUNCE_API_KEY", "ZeroBounce key (optional)", "Used only when no Reoon key is set", True, "Optional"),
+    ("GOOGLE_PLACES_API_KEY", "Google Places API key (optional)", "Google Cloud console: a project with Places API (New) on, APIs and Services, Credentials, Create API key. Searches Google Maps for businesses.", True, LEAD_KEYS),
+    ("FIRECRAWL_API_KEY", "Firecrawl API key (optional)", "firecrawl.dev, sign in, API Keys (starts with fc-). Business websites are then read through Firecrawl instead of this server.", True, LEAD_KEYS),
+    ("REOON_API_KEY", "Reoon email checker key (optional)", "reoon.com, API. Checks each address before the first cold email; free plan 600 checks a month", True, LEAD_KEYS),
+    ("ZEROBOUNCE_API_KEY", "ZeroBounce key (optional)", "zerobounce.net, API. Used only when no Reoon key is set", True, LEAD_KEYS),
     ("GOOGLE_SERVICE_ACCOUNT_JSON", "Service account key (JSON)", "Google Cloud console: a project with the Google Sheets API on, "
      "IAM > Service accounts > Keys > Add key > JSON. Paste the whole file. Users share their lead sheet with its email "
      "(Viewer) - no Google sign-in for them.", True, "Google Sheets"),
@@ -161,13 +164,28 @@ def apply_env(conn):
     return True
 
 
+PLATFORM_KEYS_SETTING = "customers_use_platform_keys"
+
+
+def customers_use_platform_keys(conn):
+    """Platform switch (Admin): customers without their own lead data key use the platform's. Default on.
+    Works from the platform database or a customer database (which has the platform ATTACHed)."""
+    table = "platform.settings" if db.is_tenant(conn) else "settings"
+    try:
+        row = conn.execute(f"SELECT value FROM {table} WHERE key=?", (PLATFORM_KEYS_SETTING,)).fetchone()
+    except Exception:
+        return True
+    return (row[0] if row else "1") != "0"
+
+
 def account_values(conn):
     """A customer account's own settings for config.account_env(); None for the owner (process environment)."""
-    from .config import ACCOUNT_ENV
+    from .config import ACCOUNT_ENV, ACCOUNT_OWN_KEYS
     if not db.is_tenant(conn):
         return None
-    out = {name: get_env_value(conn, name) for name in ACCOUNT_ENV if name in ENV_NAMES}
+    out = {name: get_env_value(conn, name) for name in ACCOUNT_ENV | ACCOUNT_OWN_KEYS if name in ENV_NAMES}
     out["__account__"] = str(db.account_id_of(conn))
+    out["__platform_keys__"] = "1" if customers_use_platform_keys(conn) else "0"
     return out
 
 

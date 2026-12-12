@@ -2,9 +2,9 @@
 import logging
 import time
 
-from .. import net
+from .. import keyusage, net
 from . import gmaps_scraper
-from ..config import env
+from ..config import env, key_source
 
 log = logging.getLogger(__name__)
 
@@ -71,16 +71,14 @@ def guess_country(city):
 
 def search_google(niche, city, limit):
     key = env("GOOGLE_PLACES_API_KEY")
-    r = net.post(
-        PLACES_URL,
-        headers={
-            "X-Goog-Api-Key": key,
-            "X-Goog-FieldMask": "places.displayName,places.websiteUri,places.nationalPhoneNumber,"
-                                "places.formattedAddress,places.rating,places.userRatingCount",
-        },
-        json={"textQuery": f"{niche} in {city}" if city else niche, "pageSize": min(limit, 20)},
-    )
-    r.raise_for_status()
+    source = key_source("GOOGLE_PLACES_API_KEY")
+    try:
+        r = _places_post(key, niche, city, limit)
+        r.raise_for_status()
+    except Exception:
+        keyusage.record("places", source, failed=True)
+        raise
+    keyusage.record("places", source)
     out = []
     for p in r.json().get("places", []):
         out.append({
@@ -91,6 +89,18 @@ def search_google(niche, city, limit):
                       f"({p.get('userRatingCount', 0)} reviews); {p.get('formattedAddress', '')}",
         })
     return out
+
+
+def _places_post(key, niche, city, limit):
+    return net.post(
+        PLACES_URL,
+        headers={
+            "X-Goog-Api-Key": key,
+            "X-Goog-FieldMask": "places.displayName,places.websiteUri,places.nationalPhoneNumber,"
+                                "places.formattedAddress,places.rating,places.userRatingCount",
+        },
+        json={"textQuery": f"{niche} in {city}" if city else niche, "pageSize": min(limit, 20)},
+    )
 
 
 def search_osm(niche, city, limit):
@@ -121,8 +131,11 @@ out tags center {limit};"""
 
 
 def pick_engine(mcfg):
-    """scraper (free gosom Google Maps scraper) > google_places (API key) > osm (free)."""
+    """scraper (free gosom Google Maps scraper) > google_places (API key) > osm (free). A customer account that saved
+    its own Places key searches with it first (its searches then run on its own Google account, not this server)."""
     engine = mcfg.get("engine", "auto")
+    if engine in ("auto", "scraper") and key_source("GOOGLE_PLACES_API_KEY") == "own":
+        return "google_places"
     if engine in ("auto", "scraper") and gmaps_scraper.available(mcfg.get("scraper", {})):
         return "scraper"
     if engine == "scraper":

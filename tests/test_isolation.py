@@ -73,11 +73,15 @@ def test_customer_lists_and_ids_show_only_its_own_leads(client, world):  # noqa:
     assert r.status_code == 404
 
 
-def test_customer_settings_never_show_owner_or_platform_values(client, world):  # noqa: F811
+def test_customer_settings_never_show_owner_or_platform_values(client, world, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("GOOGLE_PLACES_API_KEY", "platform-places-key-1234")
     sign_in_as(client, 2)
     s = client.get("/api/v1/settings").get_json()
     names = {k["name"]: k for k in s["keys"]}
-    assert "ANTHROPIC_API_KEY" not in names and "GOOGLE_PLACES_API_KEY" not in names
+    assert "ANTHROPIC_API_KEY" not in names
+    # the customer may save its OWN Places key; the platform's is never shown or reported as set
+    assert names["GOOGLE_PLACES_API_KEY"]["is_set"] is False and not names["GOOGLE_PLACES_API_KEY"]["masked"]
+    assert "platform-places-key" not in str(s) and "1234" not in str(s)
     assert names["SMTP_USER"]["value"] == "sales@customer.example"
     assert "owner@cloudesk.example" not in str(s)
     assert "hunter.maps.scraper.concurrency" not in {b["path"] for b in s["business"]}
@@ -598,3 +602,31 @@ def test_customer_business_profile_is_its_own_and_not_copied_on_every_save(clien
     assert plans.usage(tc, 2)["business_profiles"] == 1
     owner = webapp.platform_conn()
     assert owner.execute("SELECT COUNT(*) FROM business_profiles WHERE account_id=2").fetchone()[0] == 0
+
+
+def test_customer_own_lead_keys_stay_in_its_own_account(client, world, monkeypatch):  # noqa: F811
+    from salesagent import keyusage
+    from salesagent.config import key_source
+    monkeypatch.setenv("REOON_API_KEY", "platform-reoon")
+    h = sign_in_as(client, 2)
+    r = client.put("/api/v1/settings/keys", json={"REOON_API_KEY": "customer-reoon-key"}, headers=h)
+    assert r.status_code == 200
+    k = {x["name"]: x for x in client.get("/api/v1/settings").get_json()["keys"]}["REOON_API_KEY"]
+    assert k["is_set"] and "customer-reoon-key" not in str(k)
+    assert os.environ["REOON_API_KEY"] == "platform-reoon"          # never written into the process environment
+    assert ss.get_env_value(webapp.platform_conn(), "REOON_API_KEY") in ("", None)   # nor the owner's settings
+    with account_env(ss.account_values(world["tc"])):
+        assert env("REOON_API_KEY") == "customer-reoon-key" and key_source("REOON_API_KEY") == "own"
+        keyusage.record("reoon", "own")
+    keyusage.flush(world["tc"])
+    u = client.get("/api/v1/settings/key-usage").get_json()
+    assert u["services"]["reoon"]["own"] == 1 and u["own_keys"]["REOON_API_KEY"] is True
+    client.post("/api/v1/auth/logout")
+    owner = Api(client)                                               # the owner's counts don't include it
+    assert owner.get("/settings/key-usage").get_json()["services"]["reoon"]["own"] == 0
+
+
+def test_customer_cannot_flip_the_platform_keys_switch(client, world):  # noqa: F811
+    h = sign_in_as(client, 2)
+    assert client.post("/api/v1/admin/customer-platform-keys", json={"on": False}, headers=h).status_code == 403
+    assert ss.customers_use_platform_keys(webapp.platform_conn()) is True
